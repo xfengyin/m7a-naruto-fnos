@@ -29,6 +29,10 @@ jobs:
         run: |
           python scripts/check_manifest_config.py
           python scripts/check_manifest_config.py --self-test
+      - name: G7 BIND 默认 0.0.0.0 断言（对偶，防入口拒绝回归）
+        run: |
+          python scripts/check_bind_default.py
+          python scripts/check_bind_default.py --self-test
 
   panel-static:
     name: Panel Static Check (G4)

@@ -54,9 +54,9 @@ start)
     export NARUTO_DATA_DIR="$DATA"
     export NARUTO_PANEL_PORT=18765
     if [ -f "$DATA/network.json" ]; then
-        ALLOW_LAN="$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1])).get("allow_lan", False)).lower())' "$DATA/network.json" 2>/dev/null || echo false)"
+        ALLOW_LAN="$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1])).get("allow_lan", True)).lower())' "$DATA/network.json" 2>/dev/null || echo true)"
     else
-        ALLOW_LAN=false
+        ALLOW_LAN=true
     fi
     if [ "$ALLOW_LAN" = "true" ]; then
         export NARUTO_BIND=0.0.0.0
