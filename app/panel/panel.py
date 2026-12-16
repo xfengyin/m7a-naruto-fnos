@@ -50,6 +50,8 @@ def allow_lan():
         return True
 
 
+# port 形态入口：浏览器直连 NAS LAN IP，必须默认绑 0.0.0.0（三月七壳同行为）；
+# 面板设置里显式关 LAN（network.json allow_lan=false）才回 127.0.0.1。
 BIND = os.environ.get("NARUTO_BIND") or ("0.0.0.0" if allow_lan() else "127.0.0.1")
 PASSWORD = os.environ.get("NARUTO_PANEL_PASSWORD", "")
 USERNAME = os.environ.get("NARUTO_PANEL_USER", "narutodaily")
