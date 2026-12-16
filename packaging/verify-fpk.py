@@ -62,25 +62,25 @@ def main() -> int:
                 report["app_entries"] = len(names)
                 if any("__pycache__" in n or n.endswith(".pyc") for n in names):
                     problems.append("app.tgz 含 __pycache__/.pyc")
-                # VERSION
+                # VERSION（fnpack 把 app/* 解到 app.tgz 根部，不带 app/ 前缀）
                 ver = None
-                for cand in ("app/panel/VERSION", "VERSION"):
+                for cand in ("panel/VERSION", "VERSION"):
                     if cand in names:
                         ver = at.extractfile(cand).read().decode("utf-8", "replace").strip()
                         break
                 report["app_version"] = ver
                 if args.expect_version and ver != args.expect_version:
-                    problems.append(f"app/panel/VERSION={ver!r}（应为 {args.expect_version}）")
+                    problems.append(f"panel/VERSION={ver!r}（应为 {args.expect_version}）")
                 # panel.py 红线
-                if "app/panel/panel.py" in names:
-                    py = at.extractfile("app/panel/panel.py").read().decode("utf-8", "replace")
+                if "panel/panel.py" in names:
+                    py = at.extractfile("panel/panel.py").read().decode("utf-8", "replace")
                     qr_defs = re.findall(r"QR_FILE\s*=\s*[^\n]*", py)
                     if any("PRIVATE" not in d for d in qr_defs):
                         problems.append(f"QR_FILE 未指向 private：{qr_defs}")
                     if re.search(r"LOGS\s*[^\"']*qrcode|qrcode_login\.png", py) and re.search(r"write_bytes|open\([^)]*[\"']w[bx]", py):
                         problems.append("panel.py 存在 qrcode/LOGS 落盘写入")
                 # templates 残留词
-                for tpl in ("app/panel/templates/index.html", "app/panel/templates/login.html"):
+                for tpl in ("panel/templates/index.html", "panel/templates/login.html"):
                     if tpl in names:
                         text = at.extractfile(tpl).read().decode("utf-8", "replace")
                         for i, line in enumerate(text.splitlines(), 1):
