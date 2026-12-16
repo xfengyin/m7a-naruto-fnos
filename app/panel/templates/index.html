@@ -307,8 +307,8 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
           <div class="content">
             <span class="tag" id="w-tag">待安装</span>
             <h1 id="w-title">还差一步就能开始</h1>
-            <p id="w-sub">源码、运行时和浏览器都可以在这里装好</p>
-            <button class="btn" id="w-btn">安装资源</button>
+            <p id="w-sub">引擎、运行时和浏览器都可以在这里装好</p>
+            <button class="btn" id="w-btn">安装引擎（火影 START）</button>
           </div>
         </div>
         <div class="security-banner" id="security-banner" hidden>面板未设访问密码，同一局域网内任何人都能打开并操作任务、账号和配置。<a id="security-open">去设置</a><a id="security-dismiss">暂不设置</a></div>
@@ -445,7 +445,7 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
         </div>
         <div class="panel" style="margin-bottom:12px">
           <h2>维护</h2>
-          <div class="switchrow"><div>更新源码<span class="sub">重新下载官方源码并同步依赖，配置和登录态保留</span></div><button class="btn ghost" id="update-src">更新</button></div>
+          <div class="switchrow"><div>更新引擎<span class="sub">同步火影引擎与依赖，配置和登录态保留</span></div><button class="btn ghost" id="update-src">更新</button></div>
           <div class="switchrow"><div>面板版本<span class="sub" id="ver-note">—</span></div><span class="badge" id="ver-badge">3.1.0</span></div>
         </div>
         <div class="panel">
@@ -799,11 +799,11 @@ function selectSetting(id) {
       const d = await r.json().catch(() => ({}));
       if (!d.ok) { $('upd-note').textContent = d.error || '检查失败'; return; }
       if (d.up_to_date) { $('upd-note').textContent = '已是最新：' + d.current + (d.source ? '（' + d.source + '）' : ''); return; }
-      $('upd-note').innerHTML = '发现新版本 ' + d.latest + '（当前 ' + d.current + (d.source ? '，来源 ' + d.source : '') + '）<div class="setting-desc">这是原版版本号。NAS 源码请用「更新源码」同步，不要下载客户端包。</div> <button class="btn mini" id="upd-source">更新源码</button>';
+      $('upd-note').innerHTML = '发现新版本 ' + d.latest + '（当前 ' + d.current + (d.source ? '，来源 ' + d.source : '') + '）<div class="setting-desc">这是基座版本号。引擎更新请用「更新引擎」同步，不要下载客户端包。</div> <button class="btn mini" id="upd-source">更新引擎</button>';
       $('upd-source').onclick = async () => {
-        if (!await askConfirm('更新源码', '从 GitHub 下载最新源码并重建菜单？运行时、浏览器和 OCR 会保留。')) return;
+        if (!await askConfirm('更新引擎', '同步火影引擎并重建菜单？运行时、浏览器和 OCR 会保留。')) return;
         const rr = await api('/api/update', {method:'POST'});
-        $('upd-note').textContent = rr.ok ? '已开始更新源码，去总览看进度' : '更新失败';
+        $('upd-note').textContent = rr.ok ? '已开始更新引擎，去总览看进度' : '更新失败';
       };
     };
     const clientCard = document.createElement('div'); clientCard.className = 'setting-card';
@@ -1306,7 +1306,7 @@ function renderInstall(s) {
   const running = inst.status === 'running';
   $('install-panel').hidden = s.installed && !running;
   const steps = $('steps'); steps.innerHTML = '';
-  [['source','下载源码'],['runtime','准备 Python 3.12'],['deps','安装依赖'],['browser','下载浏览器'],['ocr','初始化 OCR'],['finalize','收尾']].forEach(([key,label]) => {
+  [['source','准备引擎（火影 START）'],['runtime','准备 Python 3.12'],['deps','安装依赖'],['browser','下载浏览器'],['ocr','初始化 OCR'],['finalize','收尾']].forEach(([key,label]) => {
     const st = (inst.steps || {})[key] || 'pending';
     const row = document.createElement('div'); row.className = 'step ' + st;
     row.innerHTML = '<span class="dot"></span><span>' + label + '</span><span class="st">' + ({pending:'等待',running:'进行中',done:'完成',failed:'失败'}[st] || st) + '</span>';
@@ -1317,12 +1317,12 @@ function renderInstall(s) {
   if (!s.installed) {
     tag.textContent = running ? '安装中' : (inst.status === 'failed' ? '安装失败' : '待安装');
     title.textContent = running ? '正在把环境装好' : (inst.status === 'failed' ? '安装中断了，可以重试' : '还差一步就能开始');
-    sub.textContent = running ? '源码、运行时、浏览器和 OCR 会依次装好' : (inst.error || '源码、运行时和浏览器都可以在这里装好');
+    sub.textContent = running ? '引擎、运行时、浏览器和 OCR 会依次装好' : (inst.error || '引擎、运行时和浏览器都可以在这里装好');
     const arch = String(s.arch || '').toLowerCase();
     if (arch.includes('aarch64') || arch.includes('arm64')) {
       sub.textContent = '当前为 arm64：内置浏览器不可用，安装前请先装 chromium 和 chromium-driver';
     }
-    btn.textContent = running ? '安装中…' : (inst.status === 'failed' ? '重试安装' : '安装资源');
+    btn.textContent = running ? '安装中…' : (inst.status === 'failed' ? '重试安装' : '安装引擎（火影 START）');
     btn.disabled = running;
   } else {
     const t = s.task || {};
@@ -1857,9 +1857,9 @@ $('save-pass').onclick = async () => {
   else $('pass-msg').textContent = await r.text();
 };
 $('update-src').onclick = async () => {
-  if (!await askConfirm('更新源码', '重新下载源码并同步依赖？配置和登录态会保留。')) return;
+  if (!await askConfirm('更新引擎', '同步火影引擎与依赖？配置和登录态会保留。')) return;
   const r = await api('/api/update', {method:'POST'});
-  $('ver-note').textContent = r.ok ? '已开始更新，去总览看进度' : '更新失败';
+  $('ver-note').textContent = r.ok ? '已开始更新引擎，去总览看进度' : '更新失败';
   switchPage('overview');
 };
 $('logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); location.href = '/logout'; };
