@@ -1597,10 +1597,13 @@ def _version_key(value):
     return tuple(int(part) for part in re.findall(r"\d+", str(value or "")))
 
 
+ENGINE_REPO = "xfengyin/m7a-naruto-fnos"  # 火影二次开发仓：引擎/FPK 均随本仓发版（基座 Nosafari/March7thAssistant-fnos 仅作版权归属）
+
+
 def github_update():
     urls = (
-        "https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
-        "https://github.kotori.top/https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
+        "https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
+        "https://github.kotori.top/https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
     )
     for url in urls:
         try:
@@ -1689,7 +1692,7 @@ def uninstall_all(dry_run=True):
     return {"ok": True, "removed": removed}
 
 
-FPK_REPO = "Nosafari/March7thAssistant-fnos"
+FPK_REPO = ENGINE_REPO  # 本仓发版 FPK（基座版权归属见 LICENSE）
 
 
 def client_release():
