@@ -147,20 +147,9 @@ INDEX_MIRROR = {
 }
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone"
 TASKS = [
-    ("main", "完整运行", "日常 · 体力 · 领奖"),
-    ("daily", "每日实训", "实训 + 领奖"),
-    ("power", "清体力", "按体力计划"),
-    ("routine", "日常", "委托、支援、活动"),
-    ("currencywars", "货币战争", ""),
-    ("divergent", "差分宇宙", ""),
-    ("fight", "锄大地", "耗时较长"),
-    ("universe", "模拟宇宙", "耗时较长"),
-    ("forgottenhall", "混沌回忆", ""),
-    ("purefiction", "虚构叙事", ""),
-    ("apocalyptic", "末日幻影", ""),
-    ("character_export", "角色面板导出", "导出 characters.json"),
-    ("redemption", "兑换码", ""),
-    ("notify", "测试推送", ""),
+    ("mail", "邮箱", "领取邮件奖励"),
+    ("chest", "活跃宝箱", "领取活跃宝箱"),
+    ("sign", "月签到/一乐拉面", "签到与拉面领取"),
 ]
 TASK_NAME = {tid: name for tid, name, _ in TASKS}
 
@@ -742,28 +731,20 @@ def start_task(task_id):
     if state.get("status") == "running" and process_alive(state.get("pid")):
         return False, "已有任务在运行：%s" % state.get("name", state.get("task"))
     cleanup_browser()
-    ensure_headless_config()
     env = build_env({
-        "MARCH7TH_CLOUD_GAME_ENABLE": "true",
-        "MARCH7TH_BROWSER_HEADLESS_ENABLE": "true",
-        "MARCH7TH_DOCKER_STARTED": "true",
-        "MARCH7TH_LOG_LEVEL": "INFO",
         "TZ": os.environ.get("TZ", "Asia/Shanghai"),
     })
     env["PATH"] = str(VENV / "bin") + os.pathsep + env.get("PATH", "")
-    browser_env = read_json(DATA / "browser_env.json", {})
-    if isinstance(browser_env, dict):
-        for key, value in browser_env.items():
-            if value:
-                env[str(key)] = str(value)
+    env["NARUTO_DATA_DIR"] = str(DATA)
+    env["NARUTO_APP_DEST"] = str(APP_DEST)
     log_path = DATA / "task.log"
     handle = log_path.open("a", encoding="utf-8")
     handle.write("\n===== %s %s =====\n" % (now_text(), TASK_NAME[task_id]))
     handle.flush()
     try:
         proc = subprocess.Popen(
-            [str(py_exe()), "main.py", task_id, "--after-finish", "None"],
-            cwd=str(SRC), env=env, stdout=handle, stderr=subprocess.STDOUT,
+            [str(py_exe()), "engine/task/runner.py", task_id],
+            cwd=str(APP_DEST), env=env, stdout=handle, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
     except Exception as exc:
