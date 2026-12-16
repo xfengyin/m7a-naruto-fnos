@@ -1,0 +1,311 @@
+"""火影 START 云游戏协议层（L1 批 1，适配自基座壳壳引擎框架，只借机制不抄绕过逻辑）。
+
+把上游游戏云游戏协议层（上游 module/game/cloud.py 的 CloudGameController）换成火影 START：
+
+- 游戏入口：START 网页版 webpc `game_id=700724`（start.qq.com/webgame/gamedetail/700724）；
+- 登录：START 登录弹层 `.login-btn` → QQ OAuth graph.qq.com iframe（旧 spike qrrefresh_probe
+  已验证的路径）→ 二维码只写 **DATA/private/（0700）**（panel.py 已改读 private，取证红线）；
+- 扫码人工完成：只出码 + 轮询登录态，不自动登录、不点确认；
+- 进游戏：登录后点「启动游戏」→ 新窗口 video/canvas（start.qq.com/game/arm-game/）；
+- profile 复用旧方案 private/profiles/s2-webpc-6（run6 登录态，若在可免重扫）。
+
+安全红线（比上游更严）：**不注入** `--disable-blink-features=AutomationControlled` 等任何
+绕过/stealth 参数（上游 cloud.py 有，必须剔除）；浏览器参数经 `assert_no_bypass` 校验。
+
+CI 无真实浏览器：本模块真机验证在装机后（阶段 4）；单测覆盖常量/参数白名单/路径红线/逻辑。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+START_URL = "https://start.qq.com/webgame/gamedetail/700724"
+GAME_ENTRY_URL = "https://start.qq.com/game/arm-game/"
+
+# 面板 _debug_port() 按 cmdline 含 "naruto" + --remote-debugging-port= 找引擎浏览器抓帧。
+ENGINE_MARKER = "--naruto-daily-engine"
+BROWSER_ENV = "NARUTO_BROWSER"
+PROFILE_ENV = "NARUTO_PROFILE_DIR"
+
+# 浏览器启动参数（安全白名单：不含任何绕过检测项；与旧方案 flags 红线同思路）。
+BROWSER_FLAGS = (
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-dev-shm-usage",
+    "--disable-extensions",
+    "--mute-audio",
+    "--window-size=1280,720",
+    "--lang=zh-CN",
+)
+
+FORBIDDEN_MARKERS = (
+    "automationcontrolled",
+    "excludeswitches",
+    "enable-automation",
+    "stealth",
+    "disable-web-security",
+    "user-agent=",
+)
+
+
+class ForbiddenFlagError(ValueError):
+    """浏览器参数里出现绕过/不安全项。"""
+
+
+def assert_no_bypass(argv: list[str]) -> None:
+    for arg in argv:
+        low = str(arg).lower()
+        for marker in FORBIDDEN_MARKERS:
+            if marker in low:
+                raise ForbiddenFlagError(f"禁止的浏览器参数：{arg}")
+
+
+def resolve_browser() -> str | None:
+    """浏览器：环境变量优先，其次系统 chromium/chromium-browser/chrome。"""
+    env = os.environ.get(BROWSER_ENV)
+    if env and Path(env).is_file() and os.access(env, os.X_OK):
+        return env
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class StartCloudController:
+    """START 云游戏控制器（火影协议层）：起浏览器、出码、轮询登录、进游戏、抓帧。
+
+    QR 落点：由外部传入（面板 QR_FILE = DATA/private/qrcode_login.png，0700）；
+    本类绝不写 LOGS/ 或任何日志目录（取证红线）。
+    """
+
+    def __init__(self, *, data_dir: Path, qr_file: Path, browser: str | None = None,
+                 profile_dir: Path | None = None) -> None:
+        self.data_dir = Path(data_dir)
+        self.qr_file = Path(qr_file)
+        self.browser = browser or resolve_browser()
+        self.profile_dir = Path(profile_dir) if profile_dir is not None else Path(
+            os.environ.get(PROFILE_ENV, self.data_dir / "browser" / "profile"))
+        self.debug_port = _pick_free_port()
+        self.driver: Any = None  # selenium WebDriver，懒加载
+        self._launched = False
+
+    # ---- 浏览器 ----
+
+    def browser_args(self, *, headless: bool = True) -> list[str]:
+        """安全参数：白名单 + 引擎标记 + 调试端口 + profile（面板靠它抓帧）。"""
+        argv = list(BROWSER_FLAGS)
+        argv += [
+            ENGINE_MARKER,
+            f"--user-data-dir={self.profile_dir}",
+            f"--remote-debugging-port={self.debug_port}",
+            f"--app={START_URL}",
+        ]
+        if headless:
+            argv.append("--headless=new")
+        assert_no_bypass(argv)
+        return argv
+
+    def launch(self, *, headless: bool = True) -> None:
+        from selenium.webdriver.chrome.options import Options
+        from selenium.webdriver.chrome.service import Service
+        from selenium import webdriver
+
+        if self.browser is None:
+            raise RuntimeError("找不到浏览器：设置 NARUTO_BROWSER 或安装系统 chromium")
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.profile_dir, 0o700)
+        options = Options()
+        for flag in self.browser_args(headless=headless):
+            options.add_argument(flag)
+        service = Service(log_output=subprocess.DEVNULL)
+        self.driver = webdriver.Chrome(service=service, options=options)
+        self._launched = True
+
+    # ---- 登录与二维码 ----
+
+    LOGIN_BUTTON_JS = r"""
+(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && r.width>0 && r.height>0; }
+  const sel=['#start-login-box .login-btn','.login-btn','button.login-btn'];
+  for (const q of sel){ const el=document.querySelector(q); if(el && vis(el)){ const r=el.getBoundingClientRect();
+    return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } } return null; })()
+"""
+
+    QR_IFRAME_JS = r"""
+(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && r.width>0 && r.height>0; }
+  for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
+    try { const h=new URL(f.src).hostname;
+      if (h.includes('graph.qq.com') || h.includes('xui.ptlogin2.qq.com')){
+        const r=f.getBoundingClientRect(); return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
+    catch { /* 跨域 src */ } } return null; })()
+"""
+
+    LOGIN_OK_JS = r"""
+(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && r.width>0 && r.height>0; }
+  const btn=document.querySelector('#start-login-box .login-btn,.login-btn');
+  if (btn && vis(btn)) return false;
+  return !!document.querySelector('.user-nick,.nick-name,[class*=user][class*=name]'); })()
+"""
+
+    def ensure_login_dialog(self) -> bool:
+        """打开 START 登录弹层（有登录按钮才点；已登录不动）。"""
+        if self._evaluate_bool(self.LOGIN_OK_JS):
+            return False
+        rect = self._evaluate_rect(self.LOGIN_BUTTON_JS)
+        if rect is None:
+            return False
+        x, y, w, h = rect
+        self.driver.execute_script(
+            "document.elementFromPoint(arguments[0],arguments[1]).click();", x + w // 2, y + h // 2
+        )
+        return True
+
+    def extract_qr(self) -> bytes | None:
+        """从 graph.qq.com iframe 截取二维码 PNG（元素截图，跨域安全）。"""
+        rect = self._evaluate_rect(self.QR_IFRAME_JS)
+        if rect is None or not self.driver:
+            return None
+        from selenium.webdriver.common.by import By
+
+        x, y, w, h = rect
+        try:
+            shot = self.driver.get_screenshot_as_png()
+        except Exception:  # noqa: BLE001 - 截图失败返回 None，由调用方等待重试
+            return None
+        return self._crop_png(shot, x, y, w, h)
+
+    def save_qr(self, png: bytes) -> None:
+        """二维码只写 private/（0700）；绝不写 LOGS/（取证红线）。"""
+        self.qr_file.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.qr_file.parent, 0o700)
+        self.qr_file.write_bytes(png)
+        os.chmod(self.qr_file, 0o600)
+
+    def login_ok(self) -> bool:
+        return self._evaluate_bool(self.LOGIN_OK_JS)
+
+    # ---- 进游戏 ----
+
+    def enter_game(self, timeout: int = 60) -> bool:
+        """登录后点「启动游戏」，切到新窗口并等 video/canvas 就绪。"""
+        if not self.driver:
+            return False
+        try:
+            self.driver.execute_script(
+                "(() => { const b=[...document.querySelectorAll('button,a,div[role=button]')]"
+                ".find(e => /启动游戏|进入游戏/.test((e.innerText||'').trim()) && (e.innerText||'').trim().length<12);"
+                " if (b) b.click(); return !!b; })()"
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if len(self.driver.window_handles) >= 2:
+                self.driver.switch_to.window(self.driver.window_handles[-1])
+                break
+            time.sleep(1)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self._canvas_ready():
+                return True
+            time.sleep(1)
+        return False
+
+    def _canvas_ready(self) -> bool:
+        if not self.driver:
+            return False
+        try:
+            return bool(self.driver.execute_script(
+                "(() => { const v=document.querySelector('video'),c=document.querySelector('canvas');"
+                " return !!(v && v.videoWidth>0) || !!(c && c.width>0); })()"
+            ))
+        except Exception:  # noqa: BLE001
+            return False
+
+    # ---- 登录态持久化（profile 复用 s2-webpc-6 思路） ----
+
+    def save_cookies(self) -> bool:
+        if not self.driver:
+            return False
+        try:
+            raw = json.dumps(self.driver.get_cookies(), ensure_ascii=False)
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(self.profile_dir, 0o700)
+            (self.profile_dir / "start-cookies.json").write_text(raw, encoding="utf-8")
+            os.chmod(self.profile_dir / "start-cookies.json", 0o600)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def load_cookies(self) -> bool:
+        if not self.driver:
+            return False
+        path = self.profile_dir / "start-cookies.json"
+        if not path.is_file():
+            return False
+        try:
+            for cookie in json.loads(path.read_text(encoding="utf-8")):
+                try:
+                    self.driver.add_cookie(cookie)
+                except Exception:  # noqa: BLE001 - 无效 cookie 跳过
+                    pass
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    # ---- 工具 ----
+
+    def _evaluate_bool(self, js: str) -> bool:
+        if not self.driver:
+            return False
+        try:
+            return bool(self.driver.execute_script(js))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _evaluate_rect(self, js: str) -> list[int] | None:
+        if not self.driver:
+            return None
+        try:
+            value = self.driver.execute_script(js)
+        except Exception:  # noqa: BLE001
+            return None
+        if isinstance(value, list) and len(value) == 4:
+            return [int(v) for v in value]
+        return None
+
+    @staticmethod
+    def _crop_png(png: bytes, x: int, y: int, w: int, h: int) -> bytes:
+        """裁剪整页截图到二维码区域（Pillow 可选；无 Pillow 时整图返回）。"""
+        if w <= 0 or h <= 0:
+            return png
+        try:
+            from PIL import Image
+            from io import BytesIO
+
+            image = Image.open(BytesIO(png))
+            image = image.crop((x, y, x + w, y + h))
+            out = BytesIO()
+            image.save(out, format="PNG")
+            return out.getvalue()
+        except Exception:  # noqa: BLE001 - 无 Pillow 退整图，真机可装
+            return png

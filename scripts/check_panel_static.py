@@ -16,8 +16,12 @@ ASSETS = ROOT / "app" / "panel" / "assets"
 # 三月七/星铁特有词（版权链接与基座文档链接除外）
 RESIDUAL = ["三月七", "星穹铁道", "星铁", "开拓力", "每日实训", "历战余响", "拟造花萼",
             "花萼", "米游社", "清体力", "云·星穹", "mihoyo", "clgm", "hkrpg"]
+# 引擎代码的星铁协议残留（比中文词更硬的 URL/选择器/键名标记）
+ENGINE_RESIDUAL = ["sr.mihoyo.com", "#mihoyo-login-platform-iframe", "clgm_web_app_settings_hkrpg_cn",
+                   "hkrpg", "sr.mihoyo", "mihoyo-login"]
 # 允许出现的行（版权归属 / 基座链接）
 ALLOWED = ["Nosafari", "moesnow", "March7thAssistant", "三月七基座文档", "基座", "m7a-naruto-fnos"]
+ENGINE_ALLOWED = ["assert_no_bypass", "AutomationControlled", "stealth"]  # 黑名单/注释形态
 
 
 def main() -> int:
@@ -41,6 +45,12 @@ def main() -> int:
             for word in RESIDUAL:
                 if word in line and not any(a in line for a in ALLOWED):
                     fails.append(f"{tpl.name}:{i}: 残留词「{word}」")
+    # 引擎代码协议残留（app/engine/*.py）
+    for py in (ROOT / "app" / "engine").glob("*.py"):
+        for i, line in enumerate(py.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for word in ENGINE_RESIDUAL:
+                if word in line and not any(a in line for a in ENGINE_ALLOWED + ALLOWED):
+                    fails.append(f"{py.name}:{i}: 引擎残留「{word}」")
     for f in fails:
         print(f"PANEL-STATIC: FINDING {f}")
     if fails:

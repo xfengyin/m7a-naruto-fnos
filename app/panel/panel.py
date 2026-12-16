@@ -127,35 +127,12 @@ def load_settings():
     return data
 
 
-def resolve_source():
-    channel = load_settings().get("channel", "stable")
-    if channel == "beta":
-        return {
-            "channel": "beta",
-            "ref": "main",
-            "label": "公测版 main",
-            "url": TARBALL_MAIN,
-        }
-    try:
-        req = urllib.request.Request(RELEASES_API, headers={"User-Agent": "naruto-daily-panel"})
-        data = json.loads(urllib.request.urlopen(req, timeout=20).read())
-        tag = str(data.get("tag_name") or "").strip()
-        if tag:
-            return {
-                "channel": "stable",
-                "ref": tag,
-                "label": "正式版 %s" % tag,
-                "url": "https://codeload.github.com/moesnow/March7thAssistant/tar.gz/refs/tags/%s" % tag,
-            }
-    except Exception as exc:
-        append_log("[install] release lookup failed: %s" % exc)
-    return {
-        "channel": "stable",
-        "ref": "main",
-        "label": "正式版（未取到 tag，回退 main）",
-        "url": TARBALL_MAIN,
-    }
-
+def resolve_engine() -> Path:
+    """L1 批1：火影 START 协议层随包进仓（$APPDEST/engine），不再下载上游星铁源码。"""
+    engine = APP_DEST / "engine" / "start_cloud.py"
+    if not engine.is_file():
+        raise RuntimeError("引擎缺失：%s（L1 批1 应随包分发）" % engine)
+    return engine
 
 def index_url():
     mirror = load_settings().get("mirror", MIRROR)
@@ -169,9 +146,6 @@ INDEX_MIRROR = {
     "global": "https://pypi.org/simple",
 }
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone"
-TARBALL_MAIN = "https://codeload.github.com/moesnow/March7thAssistant/tar.gz/refs/heads/main"
-RELEASES_API = "https://api.github.com/repos/moesnow/March7thAssistant/releases/latest"
-
 TASKS = [
     ("main", "完整运行", "日常 · 体力 · 领奖"),
     ("daily", "每日实训", "实训 + 领奖"),
@@ -191,7 +165,7 @@ TASKS = [
 TASK_NAME = {tid: name for tid, name, _ in TASKS}
 
 INSTALL_STEPS = [
-    ("source", "下载源码"),
+    ("engine", "检查引擎（仓内 START 协议层）"),
     ("runtime", "准备 Python 3.12"),
     ("deps", "安装依赖"),
     ("browser", "下载浏览器"),
@@ -394,40 +368,23 @@ def ensure_uv():
     return uv
 
 
-def step_source(force=False):
+def step_engine(force=False):
+    """L1 批1：校验仓内引擎（app/engine/start_cloud.py）并备好依赖清单；不下载任何源码。"""
     DATA.mkdir(parents=True, exist_ok=True)
-    info = resolve_source()
-    append_log("[install] source %s" % info["label"])
-    tarball = DATA / "src.tar.gz"
-    with urllib.request.urlopen(info["url"], timeout=120) as resp, tarball.open("wb") as out:
-        shutil.copyfileobj(resp, out)
-    if tarball.stat().st_size < 1024 * 1024:
-        raise RuntimeError("源码包异常，大小不足 1MB")
-    tmp = DATA / "src_extract"
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True)
-    with tarfile.open(tarball, "r:gz") as tf:
-        try:
-            tf.extractall(tmp, filter="data")
-        except TypeError:
-            tf.extractall(tmp)
-    roots = [p for p in tmp.iterdir() if p.is_dir()]
-    if len(roots) != 1:
-        raise RuntimeError("源码包结构异常")
-    if SRC.exists():
-        # 保留数据软链目标，只删源码本体
-        shutil.rmtree(SRC, ignore_errors=True)
-    shutil.move(str(roots[0]), str(SRC))
-    shutil.rmtree(tmp, ignore_errors=True)
-    tarball.unlink(missing_ok=True)
-    state = load_install()
-    state["source_version"] = time.strftime("%Y-%m-%d %H:%M")
-    state["source_ref"] = info["ref"]
-    state["source_label"] = info["label"]
-    state["source_channel"] = info["channel"]
-    save_install(state)
-    append_log("[install] source ready: %s" % SRC)
+    engine = resolve_engine()
+    code = subprocess.run(
+        [sys.executable, "-m", "py_compile", str(engine)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if code.returncode != 0:
+        raise RuntimeError("引擎语法检查失败：%s" % code.stderr.strip()[-200:])
+    SRC.mkdir(parents=True, exist_ok=True)
+    requirements = SRC / "requirements-engine.txt"
+    in_repo = APP_DEST / "engine" / "requirements.txt"
+    if not in_repo.is_file():
+        raise RuntimeError("引擎依赖清单缺失：%s" % in_repo)
+    shutil.copy2(in_repo, requirements)
+    append_log("[install] engine ready: %s" % engine)
 
 
 def step_runtime():
@@ -446,14 +403,9 @@ def step_deps():
     code = run_cmd([str(uv), "venv", "--clear", "--python", "3.12", str(VENV)], cwd=SRC, env=env)
     if code != 0:
         raise RuntimeError("创建虚拟环境失败")
-    requirements = DATA / "requirements-docker.txt"
-    code = run_cmd(
-        [str(uv), "export", "--only-group", "docker", "--format", "requirements-txt",
-         "--no-hashes", "--frozen", "--output-file", str(requirements)],
-        cwd=SRC, env=env,
-    )
-    if code != 0:
-        raise RuntimeError("导出依赖清单失败")
+    requirements = SRC / "requirements-engine.txt"
+    if not requirements.is_file():
+        raise RuntimeError("缺少引擎依赖清单（先跑 engine 步骤）")
     code = run_cmd(
         [str(uv), "pip", "install", "-r", str(requirements),
          "--index-url", env["UV_DEFAULT_INDEX"],
@@ -646,7 +598,7 @@ def step_finalize():
 
 
 STEP_FUNCS = {
-    "source": step_source,
+    "engine": step_engine,
     "runtime": step_runtime,
     "deps": step_deps,
     "browser": step_browser,
@@ -664,7 +616,7 @@ def install_worker(force=False, update_only=False):
     state["error"] = None
     state["started_at"] = now_text()
     state["finished_at"] = None
-    steps = [item for item in INSTALL_STEPS if not update_only or item[0] in ("source", "finalize")]
+    steps = [item for item in INSTALL_STEPS if not update_only or item[0] in ("engine", "finalize")]
     if force:
         for key, _ in steps:
             state["steps"][key] = "pending"
@@ -1645,10 +1597,13 @@ def _version_key(value):
     return tuple(int(part) for part in re.findall(r"\d+", str(value or "")))
 
 
+ENGINE_REPO = "xfengyin/m7a-naruto-fnos"  # 火影二次开发仓：引擎/FPK 均随本仓发版（基座 Nosafari/March7thAssistant-fnos 仅作版权归属）
+
+
 def github_update():
     urls = (
-        "https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
-        "https://github.kotori.top/https://api.github.com/repos/moesnow/March7thAssistant/releases/latest",
+        "https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
+        "https://github.kotori.top/https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
     )
     for url in urls:
         try:
@@ -1737,7 +1692,7 @@ def uninstall_all(dry_run=True):
     return {"ok": True, "removed": removed}
 
 
-FPK_REPO = "Nosafari/March7thAssistant-fnos"
+FPK_REPO = ENGINE_REPO  # 本仓发版 FPK（基座版权归属见 LICENSE）
 
 
 def client_release():
