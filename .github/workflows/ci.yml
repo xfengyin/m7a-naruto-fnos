@@ -17,7 +17,7 @@ jobs:
           python-version: "3.12"
       - name: py_compile（面板/调度/模式生成）
         run: |
-          python -m py_compile app/panel/panel.py app/panel/scheduler.py app/panel/gen_schema_runtime.py
+          python -m py_compile app/panel/panel.py app/panel/scheduler.py app/panel/gen_schema_runtime.py app/engine/start_cloud.py app/engine/__init__.py
       - name: bash -n（生命周期脚本）
         run: |
           bash -n cmd/* scripts/*.sh packaging/*.sh
