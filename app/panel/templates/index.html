@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>三月七小助手</title>
+<title>火影日常小助手小助手</title>
 <style>
 :root{
   --pink:#c93a76; --pink-ink:#9e2459; --pink-tint:rgba(201,58,118,.08);
@@ -275,7 +275,7 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
   <div class="body">
     <aside class="side">
       <div class="account" id="account-card" style="cursor:pointer">
-        <img class="avatar" src="/assets/avatar.png" alt="三月七">
+        <img class="avatar" src="/assets/avatar.png" alt="火影日常小助手">
         <div><b id="acc-name">未登录</b><span id="acc-sub">点击扫码登录</span></div>
       </div>
       <div class="nav active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>总览</div>
@@ -302,7 +302,7 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
             <path d="M700 70 l4 9 10 1.5-7 7 2 10-9-5-9 5 2-10-7-7 10-1.5z" fill="#f6d3e4" opacity=".8"/>
             <g stroke="#fff" stroke-width="2" opacity=".95"><path d="M790 160 v18 M782 164 l16 10 M798 164 l-16 10"/><path d="M932 122 v14 M925 125 l14 8 M939 125 l-14 8"/></g>
           </svg>
-          <img class="mascot" id="mascot" src="/assets/poses/chibi_wave.webp" alt="三月七">
+          <img class="mascot" id="mascot" src="/assets/poses/chibi_wave.webp" alt="火影日常小助手">
           <div class="mascot-bubble" id="mascot-bubble"></div>
           <div class="content">
             <span class="tag" id="w-tag">待安装</span>
@@ -368,9 +368,9 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
         <div class="panel">
           <div class="page-head"><h2>帮助</h2><p>使用教程、常见问题和更新日志。</p></div>
           <div class="taskgrid">
-            <a class="taskbtn" href="https://m7a.top/docs/" target="_blank">使用教程<span class="task-desc">打开官方文档</span></a>
+            <a class="taskbtn" href="https://m7a.top/docs/" target="_blank">三月七基座文档<span class="task-desc">打开基座项目文档</span></a>
             <a class="taskbtn" href="https://github.com/moesnow/March7thAssistant" target="_blank">项目主页<span class="task-desc">GitHub 仓库</span></a>
-            <a class="taskbtn" href="https://m7a.top/docs/FAQ" target="_blank">常见问题<span class="task-desc">FAQ</span></a>
+            <a class="taskbtn" href="https://m7a.top/docs/FAQ" target="_blank">三月七基座 FAQ<span class="task-desc">基座项目 FAQ</span></a>
           </div>
         </div>
       </section>
@@ -770,7 +770,7 @@ function selectStaticSetting(id, name) {
     const ver = (STATUS && STATUS.panel_version) || '—';
     const src = (STATUS && STATUS.source_version) || '—';
     const srcTime = (STATUS && STATUS.install && STATUS.install.source_version) || '—';
-    el.innerHTML = '<div class="page-head"><h2>关于</h2><p>三月七小助手 · 飞牛NAS版</p></div>'
+    el.innerHTML = '<div class="page-head"><h2>关于</h2><p>火影日常小助手小助手 · 飞牛NAS版</p></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">飞牛客户端版本</div><div class="setting-desc">' + ver + '</div></div></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">原版服务版本</div><div class="setting-desc">' + src + '</div></div></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">源码更新时间</div><div class="setting-desc">' + srcTime + '</div></div></div>'
@@ -1349,7 +1349,7 @@ function renderInstall(s) {
       btn.disabled = false;
     } else {
       tag.textContent = '就绪';
-      title.textContent = '今天也交给三月七吧';
+      title.textContent = '今天也交给火影日常小助手吧';
       sub.textContent = '点下面开始完整运行，或先去任务页挑一个';
       btn.textContent = '开始完整运行';
       btn.disabled = false;

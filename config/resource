@@ -4,12 +4,12 @@
         "shares":
         [
             {
-                "name": "m7a/userdata",
+                "name": "narutodaily/userdata",
                 "permission":
                 {
                     "rw":
                     [
-                        "m7a"
+                        "narutodaily"
                     ]
                 }
             }

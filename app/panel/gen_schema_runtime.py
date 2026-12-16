@@ -9,8 +9,8 @@ from pathlib import Path
 
 import yaml
 
-SRC = Path(os.environ.get("M7A_SRC", "/vol1/@appdata/m7a/src"))
-OUT = Path(os.environ.get("M7A_SCHEMA_OUT", "/vol1/@appdata/m7a/schema.json"))
+SRC = Path(os.environ.get("NARUTO_SRC", "/vol1/@appdata/com.naruto.daily/src"))
+OUT = Path(os.environ.get("NARUTO_SCHEMA_OUT", "/vol1/@appdata/com.naruto.daily/schema.json"))
 
 
 def _load_choices():

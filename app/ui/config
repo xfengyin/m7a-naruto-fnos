@@ -1,11 +1,11 @@
 {
     ".url": {
-        "com.m7a.fnos.Application": {
-            "title": "三月七小助手",
+        "com.naruto.daily.Application": {
+            "title": "火影日常小助手",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "http",
-            "port": "8088",
+            "port": "18765",
             "url": "/",
             "allUsers": true
         }

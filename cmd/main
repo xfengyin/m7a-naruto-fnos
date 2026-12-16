@@ -6,10 +6,6 @@ LOG="$DATA/panel.log"
 PANEL="$TRIM_APPDEST/panel/panel.py"
 
 mkdir -p "$DATA"
-OLD_DATA="/vol1/@appdata/m7a"
-if [ "$DATA" != "$OLD_DATA" ] && [ -d "$OLD_DATA" ] && [ ! -f "$DATA/config.yaml" ]; then
-    cp -a "$OLD_DATA/." "$DATA/" 2>/dev/null || true
-fi
 
 SCHEDULER="$TRIM_APPDEST/panel/scheduler.py"
 
@@ -28,13 +24,13 @@ install_cron() {
         printf '%s scheduler: python interpreter not found\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> "$DATA/scheduler.log"
         return 0
     }
-    LINE="* * * * * M7A_DATA_DIR=$DATA M7A_APP_DEST=$TRIM_APPDEST $PYTHON $SCHEDULER >> $DATA/scheduler.log 2>&1"
+    LINE="* * * * * NARUTO_DATA_DIR=$DATA NARUTO_APP_DEST=$TRIM_APPDEST $PYTHON $SCHEDULER >> $DATA/scheduler.log 2>&1"
     ( crontab -l 2>/dev/null | grep -v "panel/scheduler.py"; echo "$LINE" ) | crontab - 2>/dev/null || true
 }
 
 remove_cron() {
     ( crontab -l 2>/dev/null | grep -v "panel/scheduler.py" ) | crontab - 2>/dev/null || true
-    rm -f /etc/cron.d/m7a 2>/dev/null || true
+    rm -f /etc/cron.d/naruto-daily 2>/dev/null || true
 }
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -54,23 +50,23 @@ start)
     sleep 1
     install_cron
     cd "$TRIM_APPDEST" || exit 1
-    export M7A_APP_DEST="$TRIM_APPDEST"
-    export M7A_DATA_DIR="$DATA"
-    export M7A_PANEL_PORT=8088
+    export NARUTO_APP_DEST="$TRIM_APPDEST"
+    export NARUTO_DATA_DIR="$DATA"
+    export NARUTO_PANEL_PORT=18765
     if [ -f "$DATA/network.json" ]; then
-        ALLOW_LAN="$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1])).get("allow_lan", True)).lower())' "$DATA/network.json" 2>/dev/null || echo true)"
+        ALLOW_LAN="$(python3 -c 'import json,sys;print(str(json.load(open(sys.argv[1])).get("allow_lan", False)).lower())' "$DATA/network.json" 2>/dev/null || echo false)"
     else
-        ALLOW_LAN=true
+        ALLOW_LAN=false
     fi
-    if [ "$ALLOW_LAN" = "false" ]; then
-        export M7A_BIND=127.0.0.1
+    if [ "$ALLOW_LAN" = "true" ]; then
+        export NARUTO_BIND=0.0.0.0
     else
-        export M7A_BIND=0.0.0.0
+        export NARUTO_BIND=127.0.0.1
     fi
-    export M7A_SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
-    export M7A_PANEL_PATH="$PANEL"
-    export M7A_PANEL_LOG="$LOG"
-    setsid bash -c 'while true; do python3 "$M7A_PANEL_PATH" >> "$M7A_PANEL_LOG" 2>&1; sleep 5; done' >/dev/null 2>&1 &
+    export NARUTO_SHARE_DIR="${TRIM_DATA_SHARE_PATHS:-}"
+    export NARUTO_PANEL_PATH="$PANEL"
+    export NARUTO_PANEL_LOG="$LOG"
+    setsid bash -c 'while true; do python3 "$NARUTO_PANEL_PATH" >> "$NARUTO_PANEL_LOG" 2>&1; sleep 5; done' >/dev/null 2>&1 &
     echo $! > "$PIDFILE" 2>/dev/null || true
     sleep 1
     exit 0

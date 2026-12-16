@@ -1,12 +1,7 @@
 #!/bin/bash
 
-DATA="${TRIM_PKGVAR:-/vol1/@appdata/com.m7a.fnos}"
-APPDEST="${TRIM_APPDEST:-/vol1/@appcenter/com.m7a.fnos}"
-OLD_DATA="/vol1/@appdata/m7a"
-if [ "$DATA" != "$OLD_DATA" ] && [ -d "$OLD_DATA" ] && [ ! -f "$DATA/config.yaml" ]; then
-    mkdir -p "$DATA"
-    cp -a "$OLD_DATA/." "$DATA/" 2>/dev/null || true
-fi
+DATA="${TRIM_PKGVAR:-/vol1/@appdata/com.naruto.daily}"
+APPDEST="${TRIM_APPDEST:-/vol1/@appcenter/com.naruto.daily}"
 SCHEDULER="$APPDEST/panel/scheduler.py"
 PYTHON="$DATA/src/.venv/bin/python"
 
@@ -20,7 +15,7 @@ pkill -f "panel/panel.py" 2>/dev/null || true
 sleep 1
 
 if [ -f "$SCHEDULER" ] && [ -x "$PYTHON" ]; then
-    LINE="* * * * * M7A_DATA_DIR=$DATA M7A_APP_DEST=$APPDEST $PYTHON $SCHEDULER >> $DATA/scheduler.log 2>&1"
+    LINE="* * * * * NARUTO_DATA_DIR=$DATA NARUTO_APP_DEST=$APPDEST $PYTHON $SCHEDULER >> $DATA/scheduler.log 2>&1"
     ( crontab -l 2>/dev/null | grep -v "panel/scheduler.py"; echo "$LINE" ) | crontab - 2>/dev/null || true
 fi
 

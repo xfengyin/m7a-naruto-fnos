@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""三月七小助手 · 飞牛原生控制台
+"""火影日常小助手 · 飞牛原生控制台（基于三月七飞牛NAS版二次开发）
 
 不依赖 Docker。面板负责：
 - 安装源码、Python 运行时、依赖、浏览器、OCR 模型
@@ -38,10 +38,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-APP_DEST = Path(os.environ.get("M7A_APP_DEST", Path(__file__).resolve().parent.parent))
-DATA = Path(os.environ.get("M7A_DATA_DIR", "/var/apps/m7a/var"))
+APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
+DATA = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
 PANEL_DIR = Path(__file__).resolve().parent
-PORT = int(os.environ.get("M7A_PANEL_PORT", "8088"))
+PORT = int(os.environ.get("NARUTO_PANEL_PORT", "18765"))
 def allow_lan():
     try:
         with open(DATA / "network.json", encoding="utf-8") as handle:
@@ -50,15 +50,18 @@ def allow_lan():
         return True
 
 
-BIND = os.environ.get("M7A_BIND") or ("0.0.0.0" if allow_lan() else "127.0.0.1")
-PASSWORD = os.environ.get("M7A_PANEL_PASSWORD", "")
-USERNAME = os.environ.get("M7A_PANEL_USER", "m7a")
-MIRROR = os.environ.get("M7A_MIRROR", "cn")
+BIND = os.environ.get("NARUTO_BIND") or ("0.0.0.0" if allow_lan() else "127.0.0.1")
+PASSWORD = os.environ.get("NARUTO_PANEL_PASSWORD", "")
+USERNAME = os.environ.get("NARUTO_PANEL_USER", "narutodaily")
+MIRROR = os.environ.get("NARUTO_MIRROR", "cn")
 
 SRC = DATA / "src"
 VENV = SRC / ".venv"
 LOGS = DATA / "logs"
 RUNS = LOGS / "runs"
+# 二维码只落 private/（0700，取证红线：码不落公共日志/证据目录）
+PRIVATE = DATA / "private"
+QR_FILE = PRIVATE / "qrcode_login.png"
 BROWSER = DATA / "browser"
 CONFIG = DATA / "config.yaml"
 INSTALL_STATE = DATA / "install_state.json"
@@ -82,7 +85,7 @@ def ensure_initial_password():
         pass
     if PASSWORD:
         return
-    password = "m7a-" + secrets.token_hex(4)
+    password = "naruto-" + secrets.token_hex(4)
     PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
     PASSWORD_FILE.write_text(password, encoding="utf-8")
     os.chmod(PASSWORD_FILE, 0o600)
@@ -110,7 +113,7 @@ def current_password():
 
 
 def session_token():
-    return hmac.new(current_password().encode("utf-8"), b"m7a-native-v1", hashlib.sha256).hexdigest()
+    return hmac.new(current_password().encode("utf-8"), b"narutodaily-v1", hashlib.sha256).hexdigest()
 
 
 def load_settings():
@@ -132,7 +135,7 @@ def resolve_source():
             "url": TARBALL_MAIN,
         }
     try:
-        req = urllib.request.Request(RELEASES_API, headers={"User-Agent": "m7a-panel"})
+        req = urllib.request.Request(RELEASES_API, headers={"User-Agent": "naruto-daily-panel"})
         data = json.loads(urllib.request.urlopen(req, timeout=20).read())
         tag = str(data.get("tag_name") or "").strip()
         if tag:
@@ -469,7 +472,7 @@ ARM64_BROWSER_VERSIONS = ("158.0.8127.107", "153.0.8001.0")
 
 def fetch_file(url, target, timeout=120):
     existing = target.stat().st_size if target.exists() else 0
-    headers = {"User-Agent": "m7a-fnos"}
+    headers = {"User-Agent": "naruto-daily-fnos"}
     if existing:
         headers["Range"] = "bytes=%d-" % existing
     request = urllib.request.Request(url, headers=headers)
@@ -598,7 +601,7 @@ def install_scheduler_cron():
     python = VENV / "bin" / "python"
     if not python.exists() or not scheduler.exists():
         return
-    line = "* * * * * M7A_DATA_DIR=%s M7A_APP_DEST=%s %s %s >> %s 2>&1" % (
+    line = "* * * * * NARUTO_DATA_DIR=%s NARUTO_APP_DEST=%s %s %s >> %s 2>&1" % (
         DATA, PANEL_DIR.parent, python, scheduler, DATA / "scheduler.log")
     try:
         result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
@@ -611,6 +614,8 @@ def install_scheduler_cron():
 
 def step_finalize():
     LOGS.mkdir(parents=True, exist_ok=True)
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    os.chmod(PRIVATE, 0o700)
     BROWSER.mkdir(parents=True, exist_ok=True)
     # config
     if not CONFIG.exists():
@@ -1309,7 +1314,7 @@ def regenerate_schema():
     gen = PANEL_DIR / "gen_schema_runtime.py"
     if not gen.exists():
         return False
-    env = build_env({"M7A_SRC": str(SRC), "M7A_SCHEMA_OUT": str(SCHEMA_RUNTIME)})
+    env = build_env({"NARUTO_SRC": str(SRC), "NARUTO_SCHEMA_OUT": str(SCHEMA_RUNTIME)})
     subprocess.run([str(py_exe()), str(gen)], cwd=str(PANEL_DIR), env=env, timeout=180,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     global _schema_cache
@@ -1556,7 +1561,7 @@ def _debug_port():
             raw = (pid_dir / "cmdline").read_bytes().decode("utf-8", "replace")
         except Exception:
             continue
-        if "m7a" not in raw:
+        if "naruto" not in raw:
             continue
         for arg in raw.split("\0"):
             if arg.startswith("--remote-debugging-port="):
@@ -1612,7 +1617,7 @@ def panel_version():
             return value
     except Exception:
         pass
-    for manifest in (Path(__file__).resolve().parents[1] / "manifest", Path("/var/apps/m7a/manifest")):
+    for manifest in (Path(__file__).resolve().parents[1] / "manifest", Path("/var/apps/naruto-daily/manifest")):
         try:
             match = re.search(r"^version\s*=\s*(\S+)", manifest.read_text(encoding="utf-8"), re.M)
             if match:
@@ -1645,7 +1650,7 @@ def github_update():
     )
     for url in urls:
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "m7a-fnos"})
+            request = urllib.request.Request(url, headers={"User-Agent": "naruto-daily-fnos"})
             with urllib.request.urlopen(request, timeout=10) as response:
                 data = json.loads(response.read())
             tag = str(data.get("tag_name") or "").strip()
@@ -1740,7 +1745,7 @@ def client_release():
     )
     for url in urls:
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "m7a-fnos"})
+            request = urllib.request.Request(url, headers={"User-Agent": "naruto-daily-fnos"})
             with urllib.request.urlopen(request, timeout=10) as response:
                 data = json.loads(response.read())
             tag = str(data.get("tag_name") or "").strip()
@@ -1780,7 +1785,7 @@ def download_client_update():
         return False, "没有找到 FPK 下载地址"
     target_dir = DATA / "updates"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / (info["name"] or ("m7a-native-" + info["latest"] + ".fpk"))
+    target = target_dir / (info["name"] or ("naruto-daily-" + info["latest"] + ".fpk"))
     with urllib.request.urlopen(info["url"], timeout=120) as response, target.open("wb") as out:
         shutil.copyfileobj(response, out)
     return True, str(target)
@@ -1898,7 +1903,7 @@ def render_template(name, **kwargs):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "m7a-native/3.0"
+    server_version = "naruto-daily/3.0"
 
     def log_message(self, fmt, *args):
         pass
@@ -2124,7 +2129,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_text(200, "".join(lines).lstrip("\ufeff"), headers={"X-Log-File": log_path.name})
             return
         if path == "/api/qrcode":
-            qr = LOGS / "qrcode_login.png"
+            qr = QR_FILE
             if qr.is_file():
                 stat = qr.stat()
                 self.send_json(200, {"exists": True, "mtime": int(stat.st_mtime), "mtime_text": fmt_ts(stat.st_mtime)})
@@ -2132,7 +2137,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"exists": False})
             return
         if path == "/api/qrcode.png":
-            qr = LOGS / "qrcode_login.png"
+            qr = QR_FILE
             if qr.is_file():
                 self.send_bytes(200, qr.read_bytes(), "image/png")
             else:
@@ -2448,12 +2453,14 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
     LOGS.mkdir(parents=True, exist_ok=True)
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    os.chmod(PRIVATE, 0o700)
     ensure_initial_password()
     stale_install_check()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     server = ThreadingHTTPServer((BIND, PORT), Handler)
     server.daemon_threads = True
-    print("m7a native panel listening on :%d, data=%s" % (PORT, DATA), flush=True)
+    print("naruto daily panel listening on :%d, data=%s" % (PORT, DATA), flush=True)
     server.serve_forever()
 
 
