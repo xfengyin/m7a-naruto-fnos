@@ -1,6 +1,6 @@
 #!/bin/bash
 
 ( crontab -l 2>/dev/null | grep -v "panel/scheduler.py" ) | crontab - 2>/dev/null || true
-rm -f /etc/cron.d/m7a 2>/dev/null || true
+rm -f /etc/cron.d/naruto-daily 2>/dev/null || true
 
 exit 0

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>三月七小助手</title>
+<title>火影日常小助手</title>
 <style>
 :root{
   --pink:#c93a76; --pink-ink:#9e2459; --pink-tint:rgba(201,58,118,.08);
@@ -268,14 +268,14 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
 <div class="window">
   <div class="titlebar">
     <div class="applogo"></div>
-    <div class="apptitle">March7th Assistant</div>
+    <div class="apptitle">火影日常小助手</div>
     <div class="appver">飞牛NAS版</div>
     <button class="themebtn" id="theme">长夜</button>
   </div>
   <div class="body">
     <aside class="side">
       <div class="account" id="account-card" style="cursor:pointer">
-        <img class="avatar" src="/assets/avatar.png" alt="三月七">
+        <img class="avatar" src="/assets/avatar.png" alt="火影日常小助手">
         <div><b id="acc-name">未登录</b><span id="acc-sub">点击扫码登录</span></div>
       </div>
       <div class="nav active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>总览</div>
@@ -302,7 +302,7 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
             <path d="M700 70 l4 9 10 1.5-7 7 2 10-9-5-9 5 2-10-7-7 10-1.5z" fill="#f6d3e4" opacity=".8"/>
             <g stroke="#fff" stroke-width="2" opacity=".95"><path d="M790 160 v18 M782 164 l16 10 M798 164 l-16 10"/><path d="M932 122 v14 M925 125 l14 8 M939 125 l-14 8"/></g>
           </svg>
-          <img class="mascot" id="mascot" src="/assets/poses/chibi_wave.webp" alt="三月七">
+          <img class="mascot" id="mascot" src="/assets/poses/chibi_wave.webp" alt="火影日常小助手">
           <div class="mascot-bubble" id="mascot-bubble"></div>
           <div class="content">
             <span class="tag" id="w-tag">待安装</span>
@@ -318,9 +318,9 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
           <div style="margin-top:10px"><pre id="install-log">等待开始…</pre></div>
         </div>
         <div class="metrics">
-          <div class="metric c1" data-go="power"><div class="mico"><svg viewBox="0 0 24 24"><path d="M4 8h13a3 3 0 0 1 3 3v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M7 8V6a2 2 0 0 1 2-2h2"/></svg></div><div style="flex:1"><div class="label">开拓力</div><div class="value" id="m-power">—</div><div class="bar"><i id="m-power-bar" style="width:0%"></i></div><div class="note" id="m-power-note">运行一次后更新</div></div></div>
-          <div class="metric c2" data-go="daily"><div class="mico"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></div><div style="flex:1"><div class="label">每日实训</div><div class="value" id="m-daily">—</div><div class="bar"><i id="m-daily-bar" style="width:0%"></i></div><div class="note" id="m-daily-note">运行一次后更新</div></div></div>
-          <div class="metric c3" data-go="challenge"><div class="mico"><svg viewBox="0 0 24 24"><path d="M12 4l2.2 5.4 5.8.5-4.4 3.8 1.3 5.7L12 16.8 7.1 19.4l1.3-5.7L4 9.9l5.8-.5z"/></svg></div><div style="flex:1"><div class="label">本周周常</div><div class="value" id="m-weekly">—</div><div class="bar"><i id="m-weekly-bar" style="width:0%"></i></div><div class="note" id="m-weekly-note">按启用项统计</div></div></div>
+          <div class="metric c1" data-go="mail"><div class="mico"><svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M3 6l9 6 9-6"/></svg></div><div style="flex:1"><div class="label">邮箱</div><div class="value" id="m-mail">—</div><div class="bar"><i id="m-mail-bar" style="width:0%"></i></div><div class="note" id="m-mail-note">运行一次后更新</div></div></div>
+          <div class="metric c2" data-go="chest"><div class="mico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M12 10v10M9 4v3M15 4v3"/></svg></div><div style="flex:1"><div class="label">活跃宝箱</div><div class="value" id="m-chest">—</div><div class="bar"><i id="m-chest-bar" style="width:0%"></i></div><div class="note" id="m-chest-note">运行一次后更新</div></div></div>
+          <div class="metric c3" data-go="sign"><div class="mico"><svg viewBox="0 0 24 24"><path d="M12 4l2.2 5.4 5.8.5-4.4 3.8 1.3 5.7L12 16.8 7.1 19.4l1.3-5.7L4 9.9l5.8-.5z"/></svg></div><div style="flex:1"><div class="label">月签到 / 一乐拉面</div><div class="value" id="m-sign">—</div><div class="bar"><i id="m-sign-bar" style="width:0%"></i></div><div class="note" id="m-sign-note">运行一次后更新</div></div></div>
           <div class="metric c4" data-go="schedule"><div class="mico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><div style="flex:1"><div class="label">下次定时运行</div><div class="value" id="m-next" style="font-size:16px">—</div><div class="note" id="m-next-note">到点自动运行</div></div></div>
         </div>
         <div class="cols">
@@ -335,10 +335,10 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
 
       <section class="page" id="page-account" hidden>
         <div class="panel" style="margin-bottom:12px">
-          <div class="page-head"><h2>云·星穹铁道账号</h2><p>无头浏览器登录，扫码一次长期有效</p></div>
+          <div class="page-head"><h2>火影 START 账号</h2><p>无头浏览器登录，扫码一次长期有效</p></div>
           <div class="setting-card"><div class="setting-info"><div class="setting-title">登录状态</div><div class="setting-desc" id="acc-state">—</div></div><span class="badge" id="acc-badge">—</span></div>
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">当前账号</div><div class="setting-desc">从抽卡记录或运行日志里识别</div></div><span id="acc-uid">—</span></div>
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">多账号</div><div class="setting-desc">云游戏模式同一时间只能运行一个账号。用下方账号存档切换。</div></div></div>
+          <div class="setting-card"><div class="setting-info"><div class="setting-title">当前账号</div><div class="setting-desc">从运行日志里识别</div></div><span id="acc-uid">—</span></div>
+          <div class="setting-card"><div class="setting-info"><div class="setting-title">单账号</div><div class="setting-desc">本版固定单账号；登录态自动保存，扫码一次长期有效。</div></div></div>
           <div class="row"><button class="btn" id="acc-relogin">重新扫码登录</button><button class="btn ghost" id="acc-clear">清除登录态</button><span class="msg" id="acc-msg"></span></div>
           <div class="setting-card" style="margin-top:10px"><div class="setting-info"><div class="setting-title">仅登录（预登录）</div><div class="setting-desc">只启动浏览器并生成二维码，不跑日常</div></div><button class="btn ghost" id="acc-prelogin">开始</button></div>
           <div class="setting-card block"><div class="setting-title">账号存档</div><div class="setting-desc">保存当前登录态，切换账号时直接换一套</div><div class="complex-row" style="grid-template-columns:1fr 92px 92px;margin-top:8px"><input id="acc-save-name" placeholder="存档名"><button class="btn ghost mini" id="acc-save">保存当前</button><button class="btn ghost mini" id="acc-switch">切换选中</button></div><select id="acc-list" style="width:100%;margin-top:8px;padding:7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></select></div>
@@ -368,9 +368,9 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
         <div class="panel">
           <div class="page-head"><h2>帮助</h2><p>使用教程、常见问题和更新日志。</p></div>
           <div class="taskgrid">
-            <a class="taskbtn" href="https://m7a.top/docs/" target="_blank">使用教程<span class="task-desc">打开官方文档</span></a>
-            <a class="taskbtn" href="https://github.com/moesnow/March7thAssistant" target="_blank">项目主页<span class="task-desc">GitHub 仓库</span></a>
-            <a class="taskbtn" href="https://m7a.top/docs/FAQ" target="_blank">常见问题<span class="task-desc">FAQ</span></a>
+            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos" target="_blank">使用教程<span class="task-desc">项目 README</span></a>
+            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos" target="_blank">项目主页<span class="task-desc">GitHub 仓库</span></a>
+            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos/issues" target="_blank">常见问题<span class="task-desc">提交 Issue</span></a>
           </div>
         </div>
       </section>
@@ -407,11 +407,11 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
             </div>
           </div>
           <div id="run-qr" hidden style="margin-bottom:12px">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">用米游社 App 扫码登录</div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">用 START App / QQ 扫码登录</div>
             <img id="run-qr-img" style="width:180px;border-radius:8px;background:#fff;padding:8px" alt="登录二维码">
           </div>
           <div id="live-panel" hidden style="margin-bottom:12px">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">运行画面 · 云·星穹铁道</div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">运行画面 · 火影 START 云游戏</div>
             <img id="live-img" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#111" alt="运行画面">
           </div>
           <div class="steps" id="run-steps" style="margin-bottom:12px"></div>
@@ -450,7 +450,7 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
         </div>
         <div class="panel">
           <h2>关于</h2>
-          <div class="switchrow"><div>运行方式<span class="sub">原生 Python + 无头浏览器，云·星穹铁道，单账号</span></div><span class="badge">飞牛NAS版</span></div>
+          <div class="switchrow"><div>运行方式<span class="sub">原生 Python + 无头浏览器，火影 START 云游戏，单账号</span></div><span class="badge">飞牛NAS版</span></div>
           <div class="switchrow"><div>退出登录</div><button class="btn ghost" id="logout">退出</button></div>
         </div>
       </section>
@@ -469,7 +469,7 @@ function api(path, opts) {
   opts.headers = Object.assign({}, opts.headers, TOKEN ? {'Authorization': 'Bearer ' + TOKEN} : {});
   return fetch(path, opts).then((r) => { if (r.status === 401) location.href = '/login'; return r; });
 }
-const TASKS = [["main","完整运行"],["daily","每日实训"],["power","清体力"],["routine","日常"],["currencywars","货币战争"],["divergent","差分宇宙"],["fight","锄大地"],["universe","模拟宇宙"],["forgottenhall","混沌回忆"],["purefiction","虚构叙事"],["apocalyptic","末日幻影"],["character_export","角色面板导出"],["redemption","兑换码"],["notify","测试推送"]];
+const TASKS = [["main","完整运行"],["mail","邮箱"],["chest","活跃宝箱"],["sign","月签到 / 一乐拉面"]];
 let STATUS = null, SCHEMA = {pages:[]}, VALUES = {}, scheduleData = [], currentPage = 'overview', mascotName = 'chibi_wave', INSTALLED = false, ACCOUNT = {};
 
 let currentPose = 'chibi_wave';
@@ -498,7 +498,7 @@ function showBubble(text) {
 
 function mascotPlay() {
   const poses = ['chibi_gift', 'chibi_cloud', 'chibi_search'];
-  const lines = ['今天也交给我吧', '开拓力还够吗？', '记得领奖励哦', '我在呢，别担心', '点我干嘛呀'];
+  const lines = ['今天也交给我吧', '日常领完了吗？', '记得领奖励哦', '我在呢，别担心', '点我干嘛呀'];
   const pose = poses[Math.floor(Math.random() * poses.length)];
   setMascot(pose);
   showBubble(lines[Math.floor(Math.random() * lines.length)]);
@@ -536,7 +536,7 @@ function renderPageInto(page, el, opts) {
     html += '<div class="page-head"><h2>运行方式</h2><p>选择游戏在哪里运行，以及小助手怎样操作它。切换后从下一次任务开始生效。</p></div>';
     html += '<div class="mode-grid">'
       + '<div class="mode-card disabled" data-mode="local"><span class="dot"></span><h3>本地客户端</h3><p>Windows 本机运行，NAS 不支持</p></div>'
-      + '<div class="mode-card active" data-mode="cloud"><span class="dot"></span><h3>云·星穹铁道</h3><p>云游戏 + 无头浏览器，当前固定</p></div>'
+      + '<div class="mode-card active" data-mode="cloud"><span class="dot"></span><h3>火影 START 云游戏</h3><p>云游戏 + 无头浏览器，当前固定</p></div>'
       + '<div class="mode-card disabled" data-mode="adb"><span class="dot"></span><h3>安卓设备</h3><p>ADB 连接，NAS 不支持</p></div>'
       + '</div>';
   } else {
@@ -545,9 +545,9 @@ function renderPageInto(page, el, opts) {
   if (opts.actions) html += opts.actions;
   page.groups.forEach((g) => {
     if (opts.skipHeader && g.id === 'header') return;
-    const collapse = ['战斗与高级', '特殊物品领取', '遗器清理'].includes(g.title);
+    const collapse = ['任务相关'].includes(g.title);
     if (collapse) html += '<details class="group-collapse"><summary>' + g.title + '</summary>';
-    else html += '<div class="group-title">' + (page.id === 'run_mode' && g.title === '云·星穹铁道' ? '云·星穹铁道' : g.title) + '</div>';
+    else html += '<div class="group-title">' + (page.id === 'run_mode' && g.title === '火影 START 云游戏' ? '火影 START 云游戏' : g.title) + '</div>';
     if (page.id === 'reward' && g.id === 'items') {
       html += '<div class="reward-grid">';
       g.fields.forEach((f) => { html += '<label class="reward-item"><input type="checkbox" data-key="' + f.key + '" data-type="switch"><span>' + f.label + '</span></label>'; });
@@ -561,7 +561,7 @@ function renderPageInto(page, el, opts) {
   bindFields(el);
   if (page.id === 'run_mode') {
     el.querySelectorAll('.mode-card.disabled').forEach((card) => {
-      card.onclick = () => toast('NAS 版固定使用云·星穹铁道');
+      card.onclick = () => toast('NAS 版固定使用火影 START 云游戏');
     });
   }
 }
@@ -573,17 +573,10 @@ function bindRunButtons() {
 }
 
 const TASK_DESC = {
-  power: '按体力计划、培养目标、默认副本的顺序消耗开拓力。',
-  echo: '每周只执行一次；到执行日后，本周内找时间完成。副本沿用清体力里的历战余响副本。',
-  daily: '完成每日实训并领取奖励。',
-  activity: '自动完成当前可做的活动项目。',
-  reward: '统一领取委托、邮件、支援、兑换码等奖励。',
-  currencywars: '按选定策略完成货币战争积分奖励。',
-  universe: '完成差分宇宙积分奖励。',
-  fight: '按地图顺序清理锄大地，耗时较长。',
-  challenge: '混沌回忆、虚构叙事、末日幻影的配队与挑战配置。',
-  assets: '每月兑换和遗器清理。',
-  unknowable: '模拟宇宙·不可知域玩法配置。',
+  main: '按固定顺序完成全部日常：邮箱 → 活跃宝箱 → 月签到 / 一乐拉面。',
+  mail: '领取游戏内邮件奖励。',
+  chest: '领取活跃宝箱（每日活跃度奖励）。',
+  sign: '完成月签到 / 一乐拉面领取。',
 };
 
 function selectTask(id) {
@@ -770,7 +763,7 @@ function selectStaticSetting(id, name) {
     const ver = (STATUS && STATUS.panel_version) || '—';
     const src = (STATUS && STATUS.source_version) || '—';
     const srcTime = (STATUS && STATUS.install && STATUS.install.source_version) || '—';
-    el.innerHTML = '<div class="page-head"><h2>关于</h2><p>三月七小助手 · 飞牛NAS版</p></div>'
+    el.innerHTML = '<div class="page-head"><h2>关于</h2><p>火影日常小助手 · 飞牛NAS版</p></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">飞牛客户端版本</div><div class="setting-desc">' + ver + '</div></div></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">原版服务版本</div><div class="setting-desc">' + src + '</div></div></div>'
       + '<div class="setting-card"><div class="setting-info"><div class="setting-title">源码更新时间</div><div class="setting-desc">' + srcTime + '</div></div></div>'
@@ -780,7 +773,7 @@ function selectStaticSetting(id, name) {
 }
 
 const SETTING_DESC = {
-  run_mode: '当前固定为云·星穹铁道，只能调整云游戏相关选项。',
+  run_mode: '当前固定为火影 START 云游戏，只能调整云游戏相关选项。',
   notify: '配置任务完成后的消息推送。',
   after_run: '配置任务完成后的动作。',
   advanced: '日志、OCR 和调试选项。',
@@ -1108,8 +1101,8 @@ function saveTeam(key) {
   renderTeam(key, list);
 }
 
-const PLAN_TYPES = ['拟造花萼（金）', '拟造花萼（赤）', '凝滞虚影', '侵蚀隧洞', '饰品提取', '历战余响'];
-const KV_KEYS = ['拟造花萼（金）', '拟造花萼（赤）', '凝滞虚影', '侵蚀隧洞', '饰品提取', '历战余响'];
+const PLAN_TYPES = ['邮箱', '活跃宝箱', '月签到 / 一乐拉面'];
+const KV_KEYS = ['邮箱', '活跃宝箱', '月签到 / 一乐拉面'];
 
 function planRow(item) {
   const row = document.createElement('div'); row.className = 'complex-row';
@@ -1292,12 +1285,11 @@ async function savePage(id) {
 function renderQuick() {
   const box = $('quick'); box.innerHTML = '';
   const icons = {
-    routine: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.7"/><path d="M4 18v-6h6"/></svg>',
-    power: '<svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>',
-    currencywars: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 8v8M9.5 9.5h5M9.5 14.5h5"/></svg>',
-    divergent: '<svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="3"/></svg>',
+    mail: '<svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M3 6l9 6 9-6"/></svg>',
+    chest: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M12 10v10M9 4v3M15 4v3"/></svg>',
+    sign: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.7"/><path d="M4 18v-6h6"/></svg>',
   };
-  [['routine','日常'],['power','清体力'],['currencywars','货币战争'],['divergent','差分宇宙']].forEach(([id,name]) => {
+  [['mail','邮箱'],['chest','活跃宝箱'],['sign','月签到 / 一乐拉面']].forEach(([id,name]) => {
     const b = document.createElement('button'); b.className='qbtn'; b.innerHTML=(icons[id]||'') + '<span>' + name + '</span>';
     b.onclick=()=>runTask(id); box.appendChild(b);
   });
@@ -1349,7 +1341,7 @@ function renderInstall(s) {
       btn.disabled = false;
     } else {
       tag.textContent = '就绪';
-      title.textContent = '今天也交给三月七吧';
+      title.textContent = '今天也把日常领完吧';
       sub.textContent = '点下面开始完整运行，或先去任务页挑一个';
       btn.textContent = '开始完整运行';
       btn.disabled = false;
@@ -1380,10 +1372,7 @@ function renderTask(s) {
 }
 
 const PLAN_NAMES = {
-  redemption: '兑换码', relic_cleanup: '每周遗器清理', support: '查询支援实训', activity: '活动',
-  power: '清体力', reward: '领取奖励', daily: '每日实训', echo: '历战余响', currencywars: '货币战争',
-  divergent: '差分宇宙', fight: '锄大地', universe: '模拟宇宙', forgottenhall: '混沌回忆',
-  purefiction: '虚构叙事', apocalyptic: '末日幻影', character_export: '角色面板导出', main: '完整运行',
+  mail: '邮箱', chest: '活跃宝箱', sign: '月签到 / 一乐拉面', main: '完整运行',
 };
 let RUN = null;
 
@@ -1413,40 +1402,18 @@ function readOverview(v) {
 
 function updateOverview(s) {
   const ov = (s && s.overview) || {};
-  const power = readOverview(ov.power);
-  const daily = readOverview(ov.daily);
-  if ($('m-power')) {
-    let powerValue = power ? Number(power.value) : null;
-    let powerNote = power ? ('上次读取 ' + power.note) : '运行一次后更新';
-    if (power && power.ts > 0) {
-      const elapsed = Math.max(0, Date.now() / 1000 - power.ts);
-      const base = Number(power.value) || 0;
-      const gained = Math.floor(elapsed / 360);
-      powerValue = Math.min(300, base + gained);
-      if (powerValue >= 300) {
-        powerNote = '已回满';
-      } else {
-        const remain = Math.max(0, 360 - (elapsed % 360));
-        const mm = Math.floor(remain / 60);
-        const ss = String(Math.floor(remain % 60)).padStart(2, '0');
-        const fullAt = new Date((power.ts + (300 - base) * 360) * 1000);
-        powerNote = '+1 · ' + mm + ':' + ss + ' · 约 ' + fullAt.toLocaleString('zh-CN', {month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false}) + ' 回满';
-      }
-    }
-    $('m-power').textContent = powerValue != null ? powerValue : '—';
-    $('m-power-bar').style.width = powerValue != null ? Math.min(100, (powerValue / 300) * 100) + '%' : '0%';
-    $('m-power-note').textContent = powerNote;
-  }
-  if ($('m-daily')) {
-    $('m-daily').textContent = daily ? daily.value : '—';
-    $('m-daily-bar').style.width = daily ? Math.min(100, (Number(daily.value) / 500) * 100) + '%' : '0%';
-    $('m-daily-note').textContent = daily ? ('上次读取 ' + daily.note) : '运行一次后更新';
-  }
-  const weekly = (s && s.weekly) || {done: 0, total: 0};
-  if ($('m-weekly')) {
-    $('m-weekly').textContent = weekly.total ? (weekly.done + '/' + weekly.total) : '—';
-    $('m-weekly-bar').style.width = weekly.total ? ((weekly.done / weekly.total) * 100) + '%' : '0%';
-    $('m-weekly-note').textContent = weekly.total ? ('本周完成 ' + weekly.done + ' / 启用 ' + weekly.total) : '还没有启用周常';
+  // L0 换皮：三任务状态。字段名与后端 status 契约对齐（后端定稿后复核 ov.mail/chest/sign）。
+  const mail = readOverview(ov.mail);
+  const chest = readOverview(ov.chest);
+  const sign = readOverview(ov.sign);
+  for (const [id, task] of [['mail', mail], ['chest', chest], ['sign', sign]]) {
+    const el = $('m-' + id);
+    if (!el) continue;
+    el.textContent = task ? task.value : '—';
+    const bar = $('m-' + id + '-bar');
+    if (bar) bar.style.width = task && Number(task.value) > 0 ? '100%' : '0%';
+    const note = $('m-' + id + '-note');
+    if (note) note.textContent = task ? ('上次读取 ' + task.note) : '运行一次后更新';
   }
   const jobs = (scheduleData || []).filter((j) => j.enabled !== false).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
   if ($('m-next')) {
@@ -1564,7 +1531,7 @@ async function loadLogs() {
   const mode = ($('log-filter') || {}).value || 'all';
   let lines = t.split('\n');
   if (mode === 'error') lines = lines.filter((line) => /ERROR|FAIL|失败|错误/.test(line));
-  else if (mode === 'important') lines = lines.filter((line) => /完成|ERROR|FAIL|失败|错误|开拓力|每日实训/.test(line));
+  else if (mode === 'important') lines = lines.filter((line) => /完成|ERROR|FAIL|失败|错误|邮箱|活跃宝箱|月签到|一乐拉面/.test(line));
   box.textContent = lines.join('\n') || '任务运行时，日志会显示在这里';
   const file = $('log-file'); if (file) file.textContent = r.headers.get('X-Log-File') || '—';
   box.scrollTop = box.scrollHeight;

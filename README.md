@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="./ICON_256.PNG" width="120" alt="三月七小助手">
-  <h1 align="center">三月七小助手 · 飞牛 NAS 版</h1>
+  <img src="./ICON_256.PNG" width="120" alt="火影日常小助手小助手">
+  <h1 align="center">火影日常小助手小助手 · 飞牛 NAS 版</h1>
   <p>把 <a href="https://github.com/moesnow/March7thAssistant">March7thAssistant</a> 装进飞牛 fnOS，用浏览器面板做配置、看运行、管定时。</p>
   <p>支持 x86_64 和 arm64 的飞牛 fnOS</p>
 </div>

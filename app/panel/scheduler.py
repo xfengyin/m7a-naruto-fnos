@@ -7,9 +7,9 @@ import sys
 PANEL_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, PANEL_DIR)
 
-if not os.environ.get("M7A_DATA_DIR"):
-    raise SystemExit("M7A_DATA_DIR not set")
-os.environ.setdefault("M7A_APP_DEST", os.path.dirname(PANEL_DIR))
+if not os.environ.get("NARUTO_DATA_DIR"):
+    raise SystemExit("NARUTO_DATA_DIR not set")
+os.environ.setdefault("NARUTO_APP_DEST", os.path.dirname(PANEL_DIR))
 
 import panel  # noqa: E402
 

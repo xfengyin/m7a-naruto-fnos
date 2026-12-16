@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    name: Lint (py/bash + 门禁 G3/G5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: py_compile（面板/调度/模式生成）
+        run: |
+          python -m py_compile app/panel/panel.py app/panel/scheduler.py app/panel/gen_schema_runtime.py
+      - name: bash -n（生命周期脚本）
+        run: |
+          bash -n cmd/* scripts/*.sh packaging/*.sh
+      - name: G3 出码落点红线（对偶）
+        run: |
+          python scripts/check_qr_disk_write.py
+          python scripts/check_qr_disk_write.py --self-test
+      - name: G5 manifest/ui-config 定稿断言（对偶）
+        run: |
+          python scripts/check_manifest_config.py
+          python scripts/check_manifest_config.py --self-test
+
+  panel-static:
+    name: Panel Static Check (G4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 面板静态/残留词检查
+        run: python scripts/check_panel_static.py
+
+  build-fpk:
+    name: Build FPK (L0 壳包)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install fnpack (official CDN, runner only)
+        run: |
+          set -euo pipefail
+          VERSION=1.3.4
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://static2.fnnas.com/fnpack/fnpack-${VERSION}-linux-amd64" \
+            -o /usr/local/bin/fnpack
+          chmod +x /usr/local/bin/fnpack
+          fnpack --help >/dev/null
+          echo "fnpack 已就绪（$VERSION）"
+      - name: Build FPK
+        run: bash packaging/build-fpk.sh dist
+      - name: Verify FPK
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -E '^version[[:space:]]*=' manifest | awk '{print $3}')
+          echo "PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          FPK=$(ls dist/*.fpk | head -1)
+          python packaging/verify-fpk.py "$FPK" --expect-version "$VERSION" | tee package-verify.txt
+      - name: Upload FPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: naruto-daily-${{ env.PACKAGE_VERSION }}
+          path: |
+            dist/*.fpk
+            package-verify.txt
+          retention-days: 30
+
+  summary:
+    name: CI Summary
+    needs: [lint, panel-static, build-fpk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "| job | 结论 |"
+          echo "|---|---|"
+          echo "| Lint (G1-G3/G5) | ${{ needs.lint.result }} |"
+          echo "| Panel Static (G4) | ${{ needs.panel-static.result }} |"
+          echo "| Build FPK | ${{ needs.build-fpk.result }} |"
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.panel-static.result }}" = success
+          test "${{ needs.build-fpk.result }}" = success
