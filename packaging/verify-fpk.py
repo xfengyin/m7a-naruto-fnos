@@ -71,14 +71,16 @@ def main() -> int:
                 report["app_version"] = ver
                 if args.expect_version and ver != args.expect_version:
                     problems.append(f"panel/VERSION={ver!r}（应为 {args.expect_version}）")
-                # panel.py 红线
+                # panel.py 红线（同行判定：qrcode/LOGS-png 路径 + 写调用同时出现）
                 if "panel/panel.py" in names:
                     py = at.extractfile("panel/panel.py").read().decode("utf-8", "replace")
                     qr_defs = re.findall(r"QR_FILE\s*=\s*[^\n]*", py)
                     if any("PRIVATE" not in d for d in qr_defs):
                         problems.append(f"QR_FILE 未指向 private：{qr_defs}")
-                    if re.search(r"LOGS\s*[^\"']*qrcode|qrcode_login\.png", py) and re.search(r"write_bytes|open\([^)]*[\"']w[bx]", py):
-                        problems.append("panel.py 存在 qrcode/LOGS 落盘写入")
+                    write_call = re.compile(r"write_bytes|open\([^)]*[\"']w[bx]|\.save\(|shutil\.(copy|move)")
+                    for i, line in enumerate(py.splitlines(), 1):
+                        if ("qrcode_login.png" in line or re.search(r"LOGS[^\"']*\.png", line)) and write_call.search(line):
+                            problems.append(f"panel.py:{i}: qrcode/LOGS 图片落盘写入")
                 # templates 残留词
                 for tpl in ("panel/templates/index.html", "panel/templates/login.html"):
                     if tpl in names:
