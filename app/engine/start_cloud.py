@@ -106,8 +106,9 @@ class StartCloudController:
         self.debug_port = _pick_free_port()
         self.driver: Any = None  # selenium WebDriver，懒加载
         self._launched = False
-        # 诊断日志：只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
-        self._log = log or (lambda msg: print(msg, flush=True))
+        # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
+        self._log = log or (lambda msg: print(
+            "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
 
     # ---- 浏览器 ----
 
