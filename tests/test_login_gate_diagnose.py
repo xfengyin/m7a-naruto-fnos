@@ -15,14 +15,33 @@ def test_controller_logs_steps_without_url_token(tmp_path: Path) -> None:
     class FakeDriver:
         def __init__(self, script: str) -> None:
             self._script = script
+            self._qr_open = False  # 0.1.14：弹层状态——点击后 OAuth iframe 才出现
 
         def execute_script(self, js: str, *args: object) -> object:
             self._script = js
             if "iframe" in js and "hosts" in js:  # QR_IFRAME_JS（含 hosts 诊断）
-                return [0, 0, 200, 300]
+                return [0, 0, 200, 300] if self._qr_open else None
+            if "img[src*=qr]" in js:  # QR_ELEMENT_JS（iframe 内）
+                return [0, 0, 100, 100] if self._qr_open else None
             if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS
+                self._qr_open = True  # 点击（elementFromPoint）后弹层开
                 return [10, 10, 100, 40]
             return None  # LOGIN_OK_JS → 未登录
+
+        def find_elements(self, by, value):  # noqa: ANN001
+            class FakeFrame:
+                def get_attribute(self, name):
+                    return "https://graph.qq.com/oauth2.0/authorize" if name == "src" else ""
+            return [FakeFrame()] if self._qr_open else []
+
+        def switch_to(self):
+            class FakeSwitch:
+                def frame(self, frame):  # noqa: ANN001
+                    pass
+
+                def default_content(self):
+                    pass
+            return FakeSwitch()
 
         def get_screenshot_as_png(self) -> bytes:
             return b"\x89PNG\r\n\x1a\n" + b"0" * 32

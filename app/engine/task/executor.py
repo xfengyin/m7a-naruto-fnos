@@ -20,6 +20,7 @@ from engine.task.flow import ClickExecutor
 
 EXECUTOR_ENV = "NARUTO_EXECUTOR"
 SCAN_TIMEOUT_SECONDS = 300  # 用户扫码等待上限（单任务 10 分钟预算内）
+QR_REFRESH_SECONDS = 90     # 0.1.14：QQ 登录码约 2 分钟过期，提前 ~30s 刷新保码可扫
 
 
 class StartCloudExecutor(ClickExecutor):
@@ -42,6 +43,7 @@ class StartCloudExecutor(ClickExecutor):
         self._controller: StartCloudController | None = None
         self._login_done = False
         self._qr_saved = False
+        self._qr_saved_at: float | None = None
         self._log = lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
@@ -121,17 +123,30 @@ class StartCloudExecutor(ClickExecutor):
                 if not ctl.relaunch():
                     time.sleep(2)
                     continue
+                # 浏览器重启后弹层/二维码已失效：重置，重新开弹层提码
+                self._qr_saved = False
+                self._qr_saved_at = None
                 time.sleep(2)  # 等新进程起稳
                 continue
             try:
                 if ctl.login_ok():
                     self._login_done = True
                     return True
-                if ctl.ensure_login_dialog():
+                if not self._qr_saved:
+                    # 首提：幂等开弹层（已开不重开）+ 提码存 private/0700（首存去重）
+                    if ctl.ensure_login_dialog():
+                        png = ctl.extract_qr()
+                        if png:
+                            ctl.save_qr(png)
+                            self._qr_saved = True
+                            self._qr_saved_at = time.monotonic()
+                elif (self._qr_saved_at is not None
+                      and time.monotonic() - self._qr_saved_at >= QR_REFRESH_SECONDS):
+                    # QR 过期刷新：弹层保持已开，不重开不重点，只重提码覆盖（保码可扫）
                     png = ctl.extract_qr()
-                    if png and not self._qr_saved:
+                    if png:
                         ctl.save_qr(png)
-                        self._qr_saved = True
+                        self._qr_saved_at = time.monotonic()
             except Exception:  # noqa: BLE001 - 出码失败下一轮重试
                 pass
             time.sleep(2)
