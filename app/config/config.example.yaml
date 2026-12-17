@@ -1,0 +1,27 @@
+# 火影日常小助手 · 面板配置模板（0.1.4 起随包进仓，不再依赖上游源码模板）
+# 只含火影三任务的设置子集；不含任何上游游戏项。安装时拷贝到 $DATA/config.yaml。
+
+panel:
+  port: 18765
+  bind: 0.0.0.0          # port 形态入口需直连 NAS 局域网 IP；传统密码登录兜底
+  auth: password         # 三月七传统密码登录（initial_password.txt 0600）
+
+tasks:
+  order: [mail, chest, sign]   # 固定顺序：邮箱 → 活跃宝箱 → 月签到/一乐拉面
+  enabled: true
+  mail: {enable: true}
+  chest: {enable: true}
+  sign: {enable: true}
+
+schedule:
+  daily_at: "20:00"      # 计划时间；错过计划不补跑
+  enabled: true
+
+engine:
+  start_url: "https://start.qq.com/webgame/gamedetail/700724"   # 火影 START（webpc）
+  profile: "private/profiles/s2-webpc-6"                        # 复用旧方案登录态（如可用）
+
+retention:
+  logs_days: 30
+  screenshots_days: 14
+  max_mb: 500

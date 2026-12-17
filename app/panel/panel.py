@@ -306,7 +306,7 @@ def installed():
     state = load_install()
     return state.get("status") == "done" and all(
         state["steps"].get(key) == "done" for key, _ in INSTALL_STEPS
-    ) and VENV.exists() and (CONFIG.exists() or (SRC / "assets/config/config.example.yaml").exists())
+    ) and VENV.exists() and CONFIG.exists()
 
 
 def run_cmd(cmd, cwd=None, env=None, logfile=None, timeout=None):
@@ -613,29 +613,24 @@ def step_finalize():
     PRIVATE.mkdir(parents=True, exist_ok=True)
     os.chmod(PRIVATE, 0o700)
     BROWSER.mkdir(parents=True, exist_ok=True)
-    # config
+    # config：从仓内模板生成（0.1.4 起不依赖上游源码模板）
     if not CONFIG.exists():
-        example = SRC / "assets/config/config.example.yaml"
+        example = APP_DEST / "config" / "config.example.yaml"
         if not example.exists():
-            raise RuntimeError("找不到配置模板")
+            raise RuntimeError("找不到配置模板（%s）" % example)
         shutil.copy2(example, CONFIG)
-    # logs 软链
-    link_or_copy(LOGS, SRC / "logs")
-    # config 软链
-    link_or_copy(CONFIG, SRC / "config.yaml")
-    # browser profile 软链
-    profile = SRC / "3rdparty/WebBrowser/UserProfile"
-    profile.parent.mkdir(parents=True, exist_ok=True)
-    link_or_copy(BROWSER, profile)
+    # logs/config 软链（SRC 为引擎工作目录，engine 步骤已建；不存在则跳过）
+    if SRC.is_dir():
+        link_or_copy(LOGS, SRC / "logs")
+        link_or_copy(CONFIG, SRC / "config.yaml")
+    # browser profile：火影引擎用 DATA/browser/profile，不再做上游 3rdparty 软链
+    BROWSER.mkdir(parents=True, exist_ok=True)
     try:
         install_scheduler_cron()
     except Exception:
         pass
-    try:
-        regenerate_schema()
-        append_log("[install] schema regenerated")
-    except Exception as exc:
-        append_log("[install] schema regenerate failed: %s" % exc)
+    # schema：随包分发（app/panel/schema.json 已重建为火影三任务），不再从 SRC 引擎生成
+    append_log("[install] schema in-repo (fire-naruto, not regenerated from upstream)")
     append_log("[install] finalize done")
 
 
@@ -895,7 +890,7 @@ def account_state():
     profile_exists = _profile_has_login()
     uid = None
     nickname = None
-    for folder in (SRC / "userdata" / "gacha", SRC / "gacha", DATA / "gacha"):
+    for folder in ([SRC / "userdata" / "gacha", SRC / "gacha"] if SRC.is_dir() else []) + [DATA / "gacha"]:
         if not folder.is_dir():
             continue
         for item in folder.glob("*.json"):
@@ -915,7 +910,7 @@ def account_state():
             break
     if not uid:
         for name in ("characters.json", "userdata/characters.json"):
-            data = read_json(SRC / name, None)
+            data = read_json(SRC / name, None) if SRC.is_dir() else None
             if isinstance(data, dict):
                 value = data.get("uid") or data.get("UID")
                 if value:
@@ -946,9 +941,9 @@ def account_relogin():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         BROWSER.rename(DATA / ("browser.bak." + stamp))
     BROWSER.mkdir(parents=True, exist_ok=True)
-    profile = SRC / "3rdparty/WebBrowser/UserProfile"
+    profile = SRC / "3rdparty/WebBrowser/UserProfile" if SRC.is_dir() else None
     try:
-        if profile.is_symlink() or profile.exists():
+        if profile is not None and (profile.is_symlink() or profile.exists()):
             if profile.is_symlink() or profile.is_file():
                 profile.unlink()
             else:
@@ -968,7 +963,7 @@ def account_clear():
     return True, None
 
 
-CHARACTER_NAMES = SRC / "assets/config/character_names.json"
+CHARACTER_NAMES = SRC / "assets/config/character_names.json" if SRC.is_dir() else None
 ACCOUNTS = DATA / "accounts"
 
 
@@ -1017,7 +1012,9 @@ def save_account(name):
 
 
 def _relink_profile():
-    profile = SRC / "3rdparty/WebBrowser/UserProfile"
+    profile = SRC / "3rdparty/WebBrowser/UserProfile" if SRC.is_dir() else None
+    if profile is None:
+        return
     try:
         if profile.is_symlink() or profile.exists():
             if profile.is_symlink() or profile.is_file():

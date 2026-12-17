@@ -45,6 +45,13 @@ def main() -> int:
             for word in RESIDUAL:
                 if word in line and not any(a in line for a in ALLOWED):
                     fails.append(f"{tpl.name}:{i}: 残留词「{word}」")
+    # schema.json 残留词（随包分发的面板模式文件；0.1.4 起重建为火影 schema 后纳入对偶）
+    schema = ROOT / "app" / "panel" / "schema.json"
+    if schema.is_file():
+        for i, line in enumerate(schema.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for word in RESIDUAL:
+                if word in line and not any(a in line for a in ALLOWED):
+                    fails.append(f"{schema.name}:{i}: 残留词「{word}」")
     # 引擎代码协议残留（app/engine/*.py）
     for py in (ROOT / "app" / "engine").glob("*.py"):
         for i, line in enumerate(py.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
