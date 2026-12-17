@@ -42,22 +42,33 @@ class RapidOcrDetector:
         return self._ocr
 
     def ocr_texts(self, rect: tuple[int, int, int, int]) -> list[str]:
-        frame = self._frame_provider()
-        if not frame:
-            return []
-        png = self._crop(frame, rect)
+        return [text for text, _box in self.ocr_items(rect)]
+
+    def ocr_items(self, rect: tuple[int, int, int, int]) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """OCR 文本 + 像素框（相对整帧）。0.1.15：锚点采集需框坐标生成 detections/ROI。"""
+        items: list[tuple[str, tuple[int, int, int, int]]] = []
         try:
+            frame = self._frame_provider()
+            if not frame:
+                return []
+            png = self._crop(frame, rect)
             result = self._ensure_ocr()(png)
-        except Exception:  # noqa: BLE001 - 识别失败按不命中处理（不重试风暴）
+        except Exception:  # noqa: BLE001 - 无模型/识别失败按不命中处理（不重试风暴）
             return []
-        texts: list[str] = []
+        ox, oy, _ow, _oh = rect
         if isinstance(result, (list, tuple)) and result and result[0]:
             for item in result[0]:
                 try:
-                    texts.append(str(item[1]))
+                    text = str(item[1])
+                    box = item[0]  # [x1,y1,x2,y2,...] 四点，取外接矩形
+                    xs = [float(p[0]) for p in box]
+                    ys = [float(p[1]) for p in box]
+                    x, y = ox + int(min(xs)), oy + int(min(ys))
+                    w, h = int(max(xs) - min(xs)), int(max(ys) - min(ys))
+                    items.append((text, (x, y, w, h)))
                 except Exception:  # noqa: BLE001
                     continue
-        return texts
+        return items
 
     def match_template(self, template: str, rect: tuple[int, int, int, int]) -> tuple[int, int] | None:
         # 骨架预留：真机火影模板资产与 OpenCV 匹配在阶段 4 实机落地。
