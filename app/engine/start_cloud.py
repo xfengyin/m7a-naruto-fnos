@@ -235,7 +235,9 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
     # 元素坐标相对 iframe 视口，由 _qr_element_rect 叠加 iframe 主页面偏移。
     QR_ELEMENT_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && r.width>0 && r.height>0; }
+  if (s.display==='none' || r.width<=0 || r.height<=0) return false;
+  if (e.tagName==='IMG' && !(e.complete && e.naturalWidth>0)) return false;  // 0.1.14：等码图加载完成，防裁白图
+  return true; }
   const sel=['#qrlogin_img','img.qrImg','img[src*="ptqrshow"]','img[src*="qr"]','img[class*="qr"]',
              'canvas','#qrcode','.qrcode','[class*="qrcode"] img'];
   for (const q of sel){ const el=document.querySelector(q);
@@ -363,8 +365,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         if not self.driver:
             return None
         try:
-            from selenium.webdriver.common.by import By
-            frames = self.driver.find_elements(By.TAG_NAME, "iframe")
+            frames = self.driver.find_elements("tag name", "iframe")
             target = None
             for f in frames:
                 try:
@@ -383,7 +384,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self.driver.switch_to.frame(target)
             try:
                 # 授权页内嵌套的 QQ 登录 iframe（xui/ssl.ptlogin2 或 qr.qq.com）→ 叠加其偏移
-                inner = self.driver.find_elements(By.TAG_NAME, "iframe")
+                inner = self.driver.find_elements("tag name", "iframe")
                 inner_target = None
                 for g in inner:
                     try:

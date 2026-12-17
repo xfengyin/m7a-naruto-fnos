@@ -1696,10 +1696,18 @@ def cdp_screenshot():
     except Exception:
         return None
     target = None
+    pages_info = []
     for page in pages:
-        if page.get("type") == "page" and page.get("webSocketDebuggerUrl"):
+        if page.get("type") != "page" or not page.get("webSocketDebuggerUrl"):
+            continue
+        url = page.get("url") or ""
+        pages_info.append(url)
+        # 0.1.14：只截 START 云游戏页（start.qq.com），绝不截 Chromium 新标签页/其他页面
+        if "start.qq.com" in url:
             target = page["webSocketDebuggerUrl"]
             break
+    append_log("[live] CDP targets=%d 命中=%s（只认 start.qq.com）" % (
+        len(pages_info), "yes" if target else "no"))
     if not target:
         return None
     parsed = urlparse(target)
