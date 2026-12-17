@@ -1,11 +1,14 @@
-"""三任务执行入口（L1 批 2）：面板 start_task 经子进程调用本 runner。
+"""三任务执行入口（0.1.7）：面板 start_task 经子进程调用本 runner。
 
-用法：NARUTO_DATA_DIR=<data> python engine/task/runner.py <task>
-- <task> 为 mail / chest / sign（面板 TASKS 三任务；固定顺序内部执行整轮）；
-- 加载 DATA/anchors.json（不存在则全 unset，预期 blocked + 0 点击）；
-- 执行器默认未接线（CI/骨架）：无引擎时点任何锚点都会被红线拒绝（预期）；
-  真机阶段由 executors/start_executor.py 注入 StartCloudController 适配。
-- 结果写 DATA/task_result.json（0600），退出码 0=成功 / 1=失败 / 3=blocked。
+用法：NARUTO_DATA_DIR=<data> python engine/task/runner.py <main|mail|chest|sign>
+- <task> 为 main（固定顺序三任务）/ mail / chest / sign；
+- 加载 DATA/anchors.json（不存在则全 unset，预期 blocked + 0 点击红线）；
+- `NARUTO_EXECUTOR=1` 启用真实执行器（浏览器自起 + CDP + 登录闸出码，面板 /api/qrcode.png
+  可出图、/api/live 出帧）；缺省走占位执行器（CI/未接线时 blocked + 0 点击，红线安全）；
+- Detector：真实执行器接 RapidOcrDetector（rapidocr-onnxruntime 自带模型、帧裁剪 ROI）；
+  NullDetector 仅占位/CI；
+- RUNS surfacing：结果写 logs/runs/active.json + <run_id>.json（面板 /api/run 可读真实状态）。
+- 退出码：0 成功 / 1 失败 / 2 参数或证据错误 / 3 blocked。
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import date as _date
 from pathlib import Path
 
 # cwd=APPDEST 直接跑 engine/task/runner.py 时，sys.path[0] 是 engine/task；
@@ -20,30 +24,44 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from engine.task.anchors import AnchorRegistry  # noqa: E402
-from engine.task.detector import NullDetector  # noqa: E402
-from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, ClickExecutor, RoundFlow  # noqa: E402
+from engine.task.detector import NullDetector, RapidOcrDetector  # noqa: E402
+from engine.task.executor import resolve_executor  # noqa: E402
+from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, RoundFlow  # noqa: E402
 from engine.task.pipelines import build_pipeline  # noqa: E402
 
-
-class NoopExecutor(ClickExecutor):
-    """骨架执行器：画面未就绪——所有点击都会被红线拒绝（CI/未真机验证时预期）。"""
-
-    def ready(self) -> bool:
-        return False
-
-    def click(self, x: int, y: int) -> None:
-        raise RuntimeError("NoopExecutor 不发送点击")
-
-    def content_rect(self) -> tuple[int, int, int, int]:
-        return (0, 0, 1280, 520)
-
-
-def resolve_executor() -> ClickExecutor:
-    """真机阶段替换为 StartCloudController 适配（画面就绪 + CDP 点击 + content_rect）。"""
-    return NoopExecutor()
-
-
 ALLOWED_TASKS = ("main", "mail", "chest", "sign")
+
+
+def _run_id() -> str:
+    import time as _time
+
+    return _date.today().strftime("%Y%m%d") + "-" + _time.strftime("%H%M%S")
+
+
+def surface_run(data_dir: Path, result: dict) -> None:
+    """RUNS surfacing：写 active.json + <run_id>.json（面板 /api/run 读真实状态）。"""
+    runs = data_dir / "logs" / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    run_id = _run_id()
+    state = {
+        "succeeded": "succeeded", "blocked": "blocked", "failed": "failed",
+    }.get(result.get("round"), "failed")
+    record = {
+        "id": run_id,
+        "date": result.get("date"),
+        "state": state,
+        "round": result.get("round"),
+        "clicks": result.get("clicks", 0),
+        "tasks": result.get("tasks", []),
+        "started_at": result.get("started_at"),
+        "finished_at": result.get("finished_at"),
+    }
+    (runs / "active.json").write_text(
+        json.dumps({"id": run_id, "state": state}, ensure_ascii=False), encoding="utf-8"
+    )
+    (runs / f"{run_id}.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
 
 
 def main() -> int:
@@ -63,20 +81,34 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"anchors.json 读取失败：{exc}", file=sys.stderr)
             return 2
-    # 流水线模式（narutomobile 流程思想）：入口→领取→确认；OCR 骨架用 NullDetector（真机接 RapidOcr）
+    qr_file = data_dir / "private" / "qrcode_login.png"
+    executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
+    # 真实执行器（NARUTO_EXECUTOR=1）：先过登录闸出码等扫码（人工），会话就绪再跑任务
+    if getattr(executor, "ensure_start_login", None) is not None:
+        print("[runner] 登录闸：启动浏览器出码，等待人工扫码…")
+        if not executor.ensure_start_login():
+            result = {
+                "date": _date.today().isoformat(),
+                "round": ROUND_BLOCKED,
+                "clicks": 0,
+                "tasks": [{"task": task, "status": "blocked", "reason": "login_timeout"}],
+            }
+            surface_run(data_dir, result)
+            print("BLOCKED: 扫码超时（START 会话未建立）")
+            return 3
+    detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
+        os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
+    ) else NullDetector()
     flow = RoundFlow(
-        executor=resolve_executor(),
+        executor=executor,
         registry=registry,
         audit_path=data_dir / "anchor-audit.log",
         state_path=data_dir / "task_result.json",
         task_pipelines=lambda t: build_pipeline(
-            t, registry=registry, executor=resolve_executor(),
-            detector=NullDetector(), audit_path=data_dir / "anchor-audit.log",
+            t, registry=registry, executor=executor,
+            detector=detector, audit_path=data_dir / "anchor-audit.log",
         ),
     )
-    # main = 按固定顺序执行 mail→chest→sign（整轮 30 分钟、单任务 10 分钟、错过不补跑）；
-    # 单任务 = 只跑该任务（固定顺序子集）。
-    from datetime import date as _date
     from engine.task.flow import TASK_ORDER as _ORDER
 
     selected = _ORDER if task == "main" else (task,)
@@ -84,6 +116,7 @@ def main() -> int:
     (data_dir / "task_result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
+    surface_run(data_dir, result)
     print(f"round={result['round']} clicks={result['clicks']} tasks={[t['status'] for t in result['tasks']]}")
     if result["round"] == ROUND_SUCCEEDED:
         return 0

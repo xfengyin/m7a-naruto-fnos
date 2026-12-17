@@ -1,0 +1,121 @@
+"""真实执行器接线单测：env 门控、登录闸状态机、RUNS surfacing、红线不变。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from engine.task.executor import NoopExecutor, StartCloudExecutor, resolve_executor
+from engine.task.runner import surface_run
+
+
+class FakeController:
+    """假 START 控制器：登录闸状态可编排（CI 无浏览器）。"""
+
+    def __init__(self, *, login_ok_first: int = 0, qr_png: bytes | None = b"\x89PNG") -> None:
+        self.calls = {"login_ok": 0, "dialog": 0, "extract": 0, "save": 0}
+        self._ok_after = login_ok_first
+        self._ok_count = 0
+        self.qr_png = qr_png
+        self.driver = None
+
+    def login_ok(self) -> bool:
+        self.calls["login_ok"] += 1
+        self._ok_count += 1
+        return self._ok_count > self._ok_after
+
+    def ensure_login_dialog(self) -> bool:
+        self.calls["dialog"] += 1
+        return True
+
+    def extract_qr(self) -> bytes | None:
+        self.calls["extract"] += 1
+        return self.qr_png
+
+    def save_qr(self, png: bytes) -> None:
+        self.calls["save"] += 1
+
+    def launch(self, headless: bool = True) -> None:
+        pass
+
+
+def test_resolve_executor_env_gated(monkeypatch, tmp_path: Path) -> None:
+    """NARUTO_EXECUTOR 缺省/关 -> 占位（红线安全）；=1 -> 真实执行器。"""
+    monkeypatch.delenv("NARUTO_EXECUTOR", raising=False)
+    ex = resolve_executor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
+    assert isinstance(ex, NoopExecutor), "缺省必须占位（CI/未接线，不拉浏览器）"
+    monkeypatch.setenv("NARUTO_EXECUTOR", "1")
+    ex = resolve_executor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
+    assert isinstance(ex, StartCloudExecutor)
+
+
+def test_login_gate_produces_qr_and_waits_scan(monkeypatch, tmp_path: Path) -> None:
+    ctl = FakeController(login_ok_first=2)  # 第 3 次轮询才登录成功
+    ex = StartCloudExecutor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
+    ex._controller = ctl
+    ex._ensure_controller = lambda: ctl  # type: ignore[method-assign]
+    ok = ex.ensure_start_login(scan_timeout=6)
+    assert ok is True
+    assert ctl.calls["extract"] >= 1, "必须提取过二维码"
+    assert ctl.calls["save"] >= 1, "二维码必须写 private（面板 /api/qrcode.png 出图）"
+    assert ctl.calls["login_ok"] >= 3
+    assert ex._login_done is True
+
+
+def test_login_gate_timeout_returns_false(monkeypatch, tmp_path: Path) -> None:
+    ctl = FakeController(login_ok_first=10**6)  # 永不登录
+    ex = StartCloudExecutor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
+    ex._controller = ctl
+    ex._ensure_controller = lambda: ctl  # type: ignore[method-assign]
+    ok = ex.ensure_start_login(scan_timeout=1)
+    assert ok is False, "扫码超时 -> 登录闸失败"
+
+
+def test_surface_run_writes_runs_format(tmp_path: Path) -> None:
+    result = {
+        "date": "2026-12-17", "round": "blocked", "clicks": 0,
+        "tasks": [{"task": "mail", "status": "blocked", "reason": "anchor_unverified"}],
+        "started_at": "2026-12-17T13:00:00+08:00", "finished_at": "2026-12-17T13:00:01+08:00",
+    }
+    surface_run(tmp_path, result)
+    runs = tmp_path / "logs" / "runs"
+    active = json.loads((runs / "active.json").read_text(encoding="utf-8"))
+    run_id = active["id"]
+    record = json.loads((runs / f"{run_id}.json").read_text(encoding="utf-8"))
+    assert record["state"] == "blocked"
+    assert record["tasks"][0]["reason"] == "anchor_unverified"
+    assert record["round"] == "blocked"
+
+
+def test_real_executor_red_line_unverified(tmp_path: Path) -> None:
+    """真实执行器下未验证锚点仍 0 点击：pipeline 入口 click 经 click_anchor 必 blocked。"""
+    from engine.task.anchors import AnchorRegistry
+    from engine.task.pipeline import ACT_CLICK, REC_WAIT, Pipeline, Step
+
+    class Recorder:
+        def __init__(self) -> None:
+            self.clicks: list[tuple[int, int]] = []
+
+        def ready(self) -> bool:
+            return True
+
+        def click(self, x: int, y: int) -> None:
+            self.clicks.append((x, y))
+
+        def content_rect(self) -> tuple[int, int, int, int]:
+            return (0, 0, 1280, 520)
+
+    reg = AnchorRegistry()  # 未验证
+    recorder = Recorder()
+    pipe = Pipeline(
+        task="mail",
+        steps={"mail_entry": Step(id="mail_entry", recognition=REC_WAIT, action=ACT_CLICK, anchor="mail_entry", next=[])},
+        start="mail_entry", registry=reg, executor=recorder,
+        detector=object(), audit_path=tmp_path / "anchor-audit.log",
+    )
+    status, reason = pipe.run(content_rect=(0, 0, 1280, 520))
+    assert status == "blocked"
+    assert "anchor_unverified" in (reason or "")
+    assert recorder.clicks == [], "未验证锚点零点击（红线）"
+    audit = (tmp_path / "anchor-audit.log").read_text(encoding="utf-8")
+    assert '"clicks": 0' in audit
