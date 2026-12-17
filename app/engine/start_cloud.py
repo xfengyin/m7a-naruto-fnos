@@ -230,6 +230,28 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   return !!document.querySelector('.user-nick,.nick-name,[class*=user][class*=name]'); })()
 """
 
+    # 0.1.14：在 OAuth iframe 内定位二维码元素本身（QR <img>/<canvas>），
+    # 只裁码区域——整块 iframe 是 QQ 授权确认页（含文案），观感=「网页展示错误」（真机 OCR 实证）。
+    # 元素坐标相对 iframe 视口，由 _qr_element_rect 叠加 iframe 主页面偏移。
+    QR_ELEMENT_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  if (s.display==='none' || r.width<=0 || r.height<=0) return false;
+  if (e.tagName==='IMG' && !(e.complete && e.naturalWidth>0)) return false;  // 0.1.14：等码图加载完成，防裁白图
+  return true; }
+  const sel=['#qrlogin_img','img.qrImg','img[src*="ptqrshow"]','img[src*="qr"]','img[class*="qr"]',
+             'canvas','#qrcode','.qrcode','[class*="qrcode"] img'];
+  for (const q of sel){ const el=document.querySelector(q);
+    if (el && vis(el)){ const r=el.getBoundingClientRect();
+      if (r.width>=80 && r.height>=80){ return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } } }
+  const cands=[];
+  for (const el of Array.from(document.querySelectorAll('img,canvas,#qr_area,[class*=qr]')).filter(vis)){
+    const r=el.getBoundingClientRect();
+    if (r.width>=60 && r.height>=60){ cands.push([Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]); }
+    if (cands.length>=6) break;
+  }
+  return {candidates: cands}; })()
+"""
+
     # 0.1.13：连续未命中登录按钮后 dump 页面现状（红线：URL 只记 host+path 不记 query/token，
     # 按钮只记短文本、域名可记——供真机校准选择器）。
     PAGE_DIAG_JS = r"""
@@ -253,11 +275,17 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
 """
 
     def ensure_login_dialog(self) -> bool:
-        """打开 START 登录弹层（有登录按钮才点；已登录不动）；点击后等 OAuth iframe。"""
+        """打开 START 登录弹层（幂等：OAuth iframe 已开不重开、不重刷日志）。
+
+        0.1.14 稳定化：登录闸每 2 秒轮询本方法，若不幂等则每轮都点登录、
+        弹层每 2 秒重开、二维码每 2 秒刷新——用户无法稳定扫码（真机 20:39 实证）。
+        """
         if self._evaluate_bool(self.LOGIN_OK_JS):
             self._login_miss = 0
             self._log("[login] 已登录（无需弹层）")
             return False
+        if self._dialog_open():
+            return True  # 已开：不重开、不刷「点击/裁剪」日志（幂等）
         rect = self._evaluate_rect(self.LOGIN_BUTTON_JS)
         if rect is None:
             self._login_miss += 1
@@ -284,8 +312,18 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         self._log("[login] 点击后 8s 未见 OAuth iframe")
         return True
 
+    def _dialog_open(self) -> bool:
+        """OAuth iframe 是否已开（幂等判定：QR_IFRAME_JS 命中 4 元 rect 即已开）。"""
+        found = self._evaluate(self.QR_IFRAME_JS)
+        return isinstance(found, list) and len(found) == 4
+
     def extract_qr(self) -> bytes | None:
-        """从 QQ OAuth iframe 截取二维码 PNG（iframe rect → 整页截图裁剪，跨域安全）。"""
+        """从 QQ OAuth iframe 截取二维码 PNG（元素级：只裁二维码元素区域）。
+
+        0.1.14：iframe 整块是 QQ 授权确认页（含权限文案），观感=「网页展示错误」；
+        改为进 iframe 定位二维码元素本身（QR img/canvas），叠加 iframe 主页面偏移后
+        只对码区域裁剪。元素未命中 → 回退 iframe 整块（保底出图）+ 候选诊断。
+        """
         value = self._evaluate(self.QR_IFRAME_JS)
         if isinstance(value, dict) and "hosts" in value:
             hosts = value.get("hosts") or []
@@ -297,8 +335,15 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             return None
         if not self.driver:
             return None
-        x, y, w, h = (int(v) for v in value)
-        self._log("[qr] OAuth iframe rect=[%d,%d,%d,%d]" % (x, y, w, h))
+        ix, iy, iw, ih = (int(v) for v in value)
+        self._log("[qr] OAuth iframe rect=[%d,%d,%d,%d]" % (ix, iy, iw, ih))
+        elem = self._qr_element_rect(ix, iy)
+        if elem is not None:
+            x, y, w, h = elem
+            self._log("[qr] 二维码元素 rect=[%d,%d,%d,%d]（元素级）" % (x, y, w, h))
+        else:
+            x, y, w, h = ix, iy, iw, ih
+            self._log("[qr] 二维码元素未命中，回退 iframe 整块 rect=[%d,%d,%d,%d]" % (x, y, w, h))
         try:
             shot = self.driver.get_screenshot_as_png()
         except Exception as exc:  # noqa: BLE001 - 截图失败返回 None，由调用方等待重试
@@ -307,6 +352,78 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         png = self._crop_png(shot, x, y, w, h)
         self._log("[qr] 裁剪后 %d 字节（原图 %d）" % (len(png), len(shot)))
         return png
+
+    def _qr_element_rect(self, iframe_x: int, iframe_y: int) -> tuple[int, int, int, int] | None:
+        """进 OAuth iframe 定位二维码元素，返回主页面坐标系下的裁剪 rect。
+
+        真机 DOM（20:52 诊断）：graph.qq.com/oauth2.0/authorize 授权页内还有一层嵌套
+        iframe（xui.ptlogin2.qq.com/cgi-bin/xlogin），二维码元素是其中的
+        IMG#qrlogin_img（87x87，src=ptqrshow）。坐标需逐层叠加偏移：
+        iframe_xy（主页面）→ xui iframe 在授权页内 rect → QR 元素在 xui 内 rect。
+        失败/未命中返回 None。
+        """
+        if not self.driver:
+            return None
+        try:
+            frames = self.driver.find_elements("tag name", "iframe")
+            target = None
+            for f in frames:
+                try:
+                    src = f.get_attribute("src") or ""
+                except Exception:  # noqa: BLE001
+                    src = ""
+                if any(h in src for h in (
+                        "graph.qq.com", "xui.ptlogin2.qq.com",
+                        "ssl.ptlogin2.qq.com", "qr.qq.com")):
+                    target = f
+                    break
+            if target is None:
+                self._log("[qr] 未找到 QQ OAuth iframe 元素（切 frame 失败，回退整块）")
+                return None
+            offset_x, offset_y = iframe_x, iframe_y
+            self.driver.switch_to.frame(target)
+            try:
+                # 授权页内嵌套的 QQ 登录 iframe（xui/ssl.ptlogin2 或 qr.qq.com）→ 叠加其偏移
+                inner = self.driver.find_elements("tag name", "iframe")
+                inner_target = None
+                for g in inner:
+                    try:
+                        gsrc = g.get_attribute("src") or ""
+                    except Exception:  # noqa: BLE001
+                        gsrc = ""
+                    if any(h in gsrc for h in (
+                            "xui.ptlogin2.qq.com", "ssl.ptlogin2.qq.com", "qr.qq.com")):
+                        inner_target = g
+                        break
+                if inner_target is not None:
+                    inner_rect = self.driver.execute_script(
+                        "const r=arguments[0].getBoundingClientRect();"
+                        "return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)];",
+                        inner_target,
+                    )
+                    if isinstance(inner_rect, list) and len(inner_rect) == 4:
+                        offset_x += int(inner_rect[0])
+                        offset_y += int(inner_rect[1])
+                    self.driver.switch_to.frame(inner_target)
+                value = self.driver.execute_script(self.QR_ELEMENT_JS)
+            finally:
+                for _ in range(3):  # 逐层退出回主文档
+                    try:
+                        self.driver.switch_to.default_content()
+                        break
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception as exc:  # noqa: BLE001 - 切 frame/求值失败回退整块
+            self._log("[qr] 元素级提取异常：%s（回退 iframe 整块）" % type(exc).__name__)
+            return None
+        if isinstance(value, list) and len(value) == 4:
+            ex, ey, ew, eh = (int(v) for v in value)
+            return offset_x + ex, offset_y + ey, ew, eh
+        if isinstance(value, dict) and value.get("candidates"):
+            cands = value["candidates"]
+            self._log("[qr] 二维码元素未命中，可见 img/canvas 候选=%s" % ",".join(
+                "[%d,%d,%d,%d]" % tuple(int(c) for c in cand) for cand in cands[:4]))
+        return None
 
     def save_qr(self, png: bytes) -> None:
         """二维码只写 private/（0700）；绝不写 LOGS/（取证红线）。"""
