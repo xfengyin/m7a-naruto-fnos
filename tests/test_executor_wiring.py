@@ -187,3 +187,14 @@ def test_start_task_runner_uses_unbuffered_python() -> None:
     source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
     text = source.read_text(encoding="utf-8")
     assert re.search(r'py_exe\(\)\)\s*,\s*"-u"', text), "start_task 必须 -u 启动 runner"
+
+
+def test_qr_logs_are_existence_only() -> None:
+    """出码日志只记存在性 + private 路径；绝不打印二维码 URL/token（三月七格式红线）。"""
+    from pathlib import Path as _P
+
+    for rel in ("app/engine/task/runner.py", "app/engine/task/executor.py", "app/engine/start_cloud.py"):
+        text = (_P(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+        assert "login-platform/mobile.html" not in text
+        assert "二维码图像" not in text
+        assert "?tk=" not in text
