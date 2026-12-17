@@ -49,6 +49,10 @@ jobs:
         run: |
           python scripts/check_qr_robustness.py
           python scripts/check_qr_robustness.py --self-test
+      - name: G14 日志源断言（对偶，防「日志写对读错文件」回归）
+        run: |
+          python scripts/check_log_source.py
+          python scripts/check_log_source.py --self-test
 
   panel-static:
     name: Panel Static Check (G4)
