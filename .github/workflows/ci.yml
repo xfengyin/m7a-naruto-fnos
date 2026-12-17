@@ -37,6 +37,10 @@ jobs:
         run: |
           python scripts/check_install_source.py
           python scripts/check_install_source.py --self-test
+      - name: G10 收尾模板断言（对偶，防上游模板路径回归）
+        run: |
+          python scripts/check_finalize_template.py
+          python scripts/check_finalize_template.py --self-test
 
   panel-static:
     name: Panel Static Check (G4)
