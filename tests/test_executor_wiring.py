@@ -24,6 +24,12 @@ class FakeController:
         self._ok_count += 1
         return self._ok_count > self._ok_after
 
+    def driver_alive(self) -> bool:
+        return True
+
+    def relaunch(self, *, headless: bool = True) -> bool:
+        return True
+
     def ensure_login_dialog(self) -> bool:
         self.calls["dialog"] += 1
         return True

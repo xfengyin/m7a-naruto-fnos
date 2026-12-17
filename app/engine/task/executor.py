@@ -42,6 +42,8 @@ class StartCloudExecutor(ClickExecutor):
         self._controller: StartCloudController | None = None
         self._login_done = False
         self._qr_saved = False
+        self._log = lambda msg: print(
+            "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
     def _ensure_controller(self) -> StartCloudController:
         if self._controller is None:
@@ -76,7 +78,7 @@ class StartCloudExecutor(ClickExecutor):
         ctl = self._ensure_controller()
         if ctl.driver is not None:
             try:
-                value = ctl.driver.execute_script("[window.innerWidth, window.innerHeight]")
+                value = ctl.driver.execute_script("return [window.innerWidth, window.innerHeight];")
                 if isinstance(value, list) and len(value) == 2:
                     return 0, 0, int(value[0]), int(value[1])
             except Exception:  # noqa: BLE001
@@ -106,7 +108,21 @@ class StartCloudExecutor(ClickExecutor):
             return True
         ctl = self._ensure_controller()
         deadline = time.monotonic() + scan_timeout
+        relaunch_count = 0
         while time.monotonic() < deadline:
+            # 0.1.13：浏览器进程退出后不再对死连接每 2 秒假报「未找到登录按钮」，
+            # 先健康检查，失效则重启（限 3 次），仍失败本轮 blocked。
+            if not ctl.driver_alive():
+                relaunch_count += 1
+                if relaunch_count > 3:
+                    self._log("[login] 浏览器连续重启仍失效，登录闸放弃（本轮 blocked）")
+                    return False
+                self._log("[login] 浏览器进程可能已退出，准备重启（第 %d 次）" % relaunch_count)
+                if not ctl.relaunch():
+                    time.sleep(2)
+                    continue
+                time.sleep(2)  # 等新进程起稳
+                continue
             try:
                 if ctl.login_ok():
                     self._login_done = True

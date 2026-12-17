@@ -1998,6 +1998,11 @@ def latest_run():
 
 
 def latest_log():
+    # 0.1.13：runner 实时输出在 DATA/task.log（start_task 写），优先返回它——
+    # 面板「等待输出…」根因是 latest_log 只扫 LOGS/ 与 SRC/logs，读不到 task.log。
+    task_log = DATA / "task.log"
+    if task_log.is_file():
+        return task_log
     candidates = []
     for folder in (LOGS, SRC / "logs"):
         if folder.is_dir():
