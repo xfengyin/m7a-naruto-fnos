@@ -20,7 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from engine.task.anchors import AnchorRegistry  # noqa: E402
+from engine.task.detector import NullDetector  # noqa: E402
 from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, ClickExecutor, RoundFlow  # noqa: E402
+from engine.task.pipelines import build_pipeline  # noqa: E402
 
 
 class NoopExecutor(ClickExecutor):
@@ -58,11 +60,16 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"anchors.json 读取失败：{exc}", file=sys.stderr)
             return 2
+    # 流水线模式（narutomobile 流程思想）：入口→领取→确认；OCR 骨架用 NullDetector（真机接 RapidOcr）
     flow = RoundFlow(
         executor=resolve_executor(),
         registry=registry,
         audit_path=data_dir / "anchor-audit.log",
         state_path=data_dir / "task_result.json",
+        task_pipelines=lambda t: build_pipeline(
+            t, registry=registry, executor=resolve_executor(),
+            detector=NullDetector(), audit_path=data_dir / "anchor-audit.log",
+        ),
     )
     result = flow.run_round(task)
     (data_dir / "task_result.json").write_text(

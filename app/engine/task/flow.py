@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.task.anchors import TASK_ANCHORS, UnverifiedAnchor, click_anchor
+from engine.task.pipeline import Pipeline
 
 TASK_ORDER = ("mail", "chest", "sign")
 TASK_TITLES = {"mail": "邮箱", "chest": "活跃宝箱", "sign": "月签到/一乐拉面"}
@@ -42,6 +43,10 @@ ROUND_BLOCKED = "blocked"
 
 class TaskTimeout(RuntimeError):
     pass
+
+
+class _AlreadyDoneFlow(RuntimeError):
+    """流水线判定该任务已领取（不点击，直接记 already_done）。"""
 
 
 class RoundTimeout(RuntimeError):
@@ -97,8 +102,10 @@ class RoundFlow:
         per_task_seconds: int = PER_TASK_SECONDS,
         round_seconds: int = ROUND_SECONDS,
         now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+        task_pipelines: Callable[[str], Pipeline] | None = None,
     ) -> None:
         self.executor = executor
+        self.task_pipelines = task_pipelines
         self.registry = registry
         self.audit_path = audit_path
         self.state_path = state_path
@@ -121,6 +128,16 @@ class RoundFlow:
             record = TaskRecord(task=task, status=STATE_RUNNING, started_at=self.now().isoformat(timespec="seconds"))
             records[task] = record
             if self.already_done(task):
+                record.status = STATE_ALREADY_DONE
+                record.finished_at = self.now().isoformat(timespec="seconds")
+                continue
+            try:
+                if self.task_pipelines is not None and task in TASK_ORDER:
+                    self._run_task(task, started)
+                    record.status = STATE_DONE
+                    record.finished_at = self.now().isoformat(timespec="seconds")
+                    continue
+            except _AlreadyDoneFlow:
                 record.status = STATE_ALREADY_DONE
                 record.finished_at = self.now().isoformat(timespec="seconds")
                 continue
@@ -160,6 +177,18 @@ class RoundFlow:
         if not self.executor.ready():
             raise UnverifiedAnchor("游戏画面未就绪，禁止点击")
         content_rect = self.executor.content_rect()
+        if self.task_pipelines is not None:
+            # 流水线模式（生产 runner）：入口→领取→确认，步骤判定沿有序 next 推进
+            pipeline = self.task_pipelines(task)
+            status, reason = pipeline.run(content_rect=content_rect)
+            self.clicks += pipeline.clicks
+            if status == "blocked":
+                raise UnverifiedAnchor(reason or f"{task} 流水线被阻塞")
+            if status == "failed":
+                raise TaskTimeout(f"{task} 流水线失败：{reason or '识别未命中'}")
+            if status == "already_done":
+                raise _AlreadyDoneFlow()
+            return
         for anchor_id in TASK_ANCHORS[task]:
             if time.monotonic() - round_started > self.round_seconds:
                 raise RoundTimeout("整轮超时")
