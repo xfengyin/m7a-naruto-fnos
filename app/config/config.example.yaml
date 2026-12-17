@@ -21,6 +21,8 @@ engine:
   start_url: "https://start.qq.com/webgame/gamedetail/700724"   # 火影 START（webpc）
   profile: "private/profiles/s2-webpc-6"                        # 复用旧方案登录态（如可用）
 
+manual_nav: false          # 采集辅助·人工导航开关（默认关闭；仅 stage5 锚点采集期改 true 开启）
+
 retention:
   logs_days: 30
   screenshots_days: 14

@@ -61,6 +61,7 @@ SRC = DATA / "src"
 VENV = SRC / ".venv"
 LOGS = DATA / "logs"
 RUNS = LOGS / "runs"
+CDP_INPUT_LOG = LOGS / "cdp-input.log"  # 0.1.15：人工导航审计（只记坐标/时间，不记页面内容）
 # 二维码只落 private/（0700，取证红线：码不落公共日志/证据目录）
 PRIVATE = DATA / "private"
 QR_FILE = PRIVATE / "qrcode_login.png"
@@ -1686,6 +1687,76 @@ def _debug_port():
     return None
 
 
+def manual_nav_enabled() -> bool:
+    """采集辅助·人工导航开关：默认关闭，仅采集期开启。
+
+    开启方式（二取一）：
+    - config.yaml 顶层键 `manual_nav: true`；
+    - 环境变量 `NARUTO_MANUAL_NAV=1`（面板进程 env）。
+    普通运行默认不可用；未开启时 /api/nav/click 一律 403。
+    """
+    if os.environ.get("NARUTO_MANUAL_NAV") == "1":
+        return True
+    try:
+        raw = CONFIG.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    import re as _re
+
+    for line in raw.splitlines():
+        m = _re.match(r"^\s*manual_nav\s*:\s*(true|yes|1)\s*(#.*)?$", line.strip())
+        if m:
+            return True
+    return False
+
+
+def _ws_click(port: int, x: int, y: int) -> bool:
+    """经 CDP 把一次鼠标点击转发到 start.qq.com 目标页（人工导航采集辅助）。
+
+    只认 start.qq.com 的 page target（与 /api/live 同口径，防截/点错页）；
+    mousePressed + mouseReleased 一次显式动作；不自动补点/连点。
+    """
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/json" % port, timeout=3) as resp:
+            pages = json.loads(resp.read())
+    except Exception:
+        return False
+    target = None
+    for page in pages:
+        if page.get("type") != "page" or not page.get("webSocketDebuggerUrl"):
+            continue
+        if "start.qq.com" in (page.get("url") or ""):
+            target = page["webSocketDebuggerUrl"]
+            break
+    if not target:
+        return False
+    parsed = urlparse(target)
+    sock = None
+    try:
+        sock = _ws_connect(parsed.hostname, parsed.port, parsed.path)
+        params = {"type": "mousePressed", "x": int(x), "y": int(y), "button": "left", "clickCount": 1}
+        _ws_send(sock, json.dumps({"id": 1, "method": "Input.dispatchMouseEvent", "params": params}))
+        for _ in range(10):
+            message = json.loads(_ws_recv(sock))
+            if message.get("id") == 1:
+                break
+        params2 = {"type": "mouseReleased", "x": int(x), "y": int(y), "button": "left", "clickCount": 1}
+        _ws_send(sock, json.dumps({"id": 2, "method": "Input.dispatchMouseEvent", "params": params2}))
+        for _ in range(10):
+            message = json.loads(_ws_recv(sock))
+            if message.get("id") == 2:
+                break
+        return True
+    except Exception:
+        return False
+    finally:
+        if sock:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+
 def cdp_screenshot():
     port = _debug_port()
     if not port:
@@ -2310,6 +2381,34 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self.read_body()
 
+        if path == "/api/nav/click":
+            if not manual_nav_enabled():
+                self.send_json(403, {"ok": False, "error": "manual_nav 未开启（采集辅助默认关闭）"})
+                return
+            try:
+                payload = json.loads(body or "{}")
+                x = int(payload["x"])
+                y = int(payload["y"])
+            except (ValueError, KeyError, TypeError):
+                self.send_json(400, {"ok": False, "error": "参数非法：需要 {x, y} 整数像素坐标"})
+                return
+            if x < 0 or y < 0:
+                self.send_json(400, {"ok": False, "error": "参数非法：坐标不能为负"})
+                return
+            # 截图原始像素 → 游戏页 CSS 坐标：截图即整页 viewport（DPR=1），
+            # 图片 naturalWidth 与游戏视口一致时坐标直接透传（前端已按比例换算）。
+            port = _debug_port()
+            if not port:
+                self.send_json(503, {"ok": False, "error": "未找到引擎浏览器（CDP 端口）"})
+                return
+            if not _ws_click(port, x, y):
+                self.send_json(502, {"ok": False, "error": "未找到 start.qq.com 页面或转发失败"})
+                return
+            LOGS.mkdir(parents=True, exist_ok=True)
+            with CDP_INPUT_LOG.open("a", encoding="utf-8") as fh:
+                fh.write("manual_click ts=%s x=%d y=%d source=manual\n" % (now_text(), x, y))
+            self.send_json(200, {"ok": True, "x": x, "y": y})
+            return
         if path == "/api/backup":
             ok, result = backup_data()
             if ok:
