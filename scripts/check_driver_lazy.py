@@ -31,9 +31,12 @@ def findings() -> list[str]:
     if "def ensure_chromedriver" not in text:
         out.append("缺 ensure_chromedriver 定义（运行前惰性补装）")
     else:
-        if "download_chromedriver(" not in text.split("def ensure_chromedriver")[1].split("def ")[0][:400]:
+        # 取 ensure_chromedriver 函数体（到下一个顶层 def 前）
+        body = text.split("def ensure_chromedriver", 1)[1]
+        body = body.split("\ndef ", 1)[0]
+        if "download_chromedriver(" not in body:
             out.append("ensure_chromedriver 未调用 download_chromedriver（补装逻辑缺失）")
-        if "browser_env.json" not in text:
+        if "browser_env.json" not in body:
             out.append("ensure_chromedriver 未写 browser_env.json")
     # start_task 放行前必须调用 ensure_chromedriver
     seg = text.split("def start_task")[1].split("def ", 1)[0] if "def start_task" in text else ""
