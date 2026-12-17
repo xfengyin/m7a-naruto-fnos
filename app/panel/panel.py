@@ -499,6 +499,73 @@ def download_arm64_browser():
     raise RuntimeError("arm64 内置浏览器下载失败: %s" % last_error)
 
 
+def detect_chromium_version(browser: str) -> str | None:
+    """`<browser> --version` 输出如 "Chromium 156.0.8078.79"，取版本号。"""
+    try:
+        out = subprocess.run([browser, "--version"], capture_output=True, text=True, timeout=15)
+        tokens = (out.stdout or out.stderr or "").split()
+        for i, tok in enumerate(tokens):
+            if i and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", tok):
+                return tok
+    except Exception:
+        pass
+    return None
+
+
+def _npmmirror_cf_versions() -> list[str]:
+    """GET npmmirror chrome-for-testing 版本目录，返回按版本号倒序的可用版本（新→旧）。"""
+    with urllib.request.urlopen(
+        "https://registry.npmmirror.com/-/binary/chrome-for-testing/", timeout=15
+    ) as resp:
+        data = json.loads(resp.read())
+    versions = [
+        str(entry["name"]).strip("/")
+        for entry in data
+        if isinstance(entry, dict) and entry.get("name")
+    ]
+    return sorted(versions, reverse=True)
+
+
+def download_chromedriver(version: str, dest_dir: Path) -> Path:
+    """从 npmmirror chrome-for-testing CDN 下载匹配 chromedriver-linux64（本机实测可达）。
+
+    先试精确版本；404/失败时 GET npmmirror 版本目录筛同主版本最新版重试（chromedriver 与
+    Chromium 同主版本兼容、selenium 可配对；本机 chromium 156.0.8078.79 在 npmmirror 无精确
+    版——实测 404，156 系列只有 8060–8065+，必须走模糊匹配）。"""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    candidates = [version]
+    try:
+        major = version.split(".", 1)[0]
+        fuzzy = [v for v in _npmmirror_cf_versions() if v.split(".", 1)[0] == major]
+        candidates += fuzzy[:3]
+    except Exception:
+        pass
+    last_error = None
+    for cand in candidates:
+        for base in (
+            "https://registry.npmmirror.com/-/binary/chrome-for-testing/%s/linux64/" % cand,
+            "https://storage.googleapis.com/chrome-for-testing-public/%s/linux64/" % cand,
+        ):
+            try:
+                archive = dest_dir / "chromedriver-linux64.zip"
+                append_log("[install] x86_64 下载 chromedriver %s（%s）" % (cand, base))
+                fetch_file(base + "chromedriver-linux64.zip", archive)
+                with zipfile.ZipFile(archive) as zf:
+                    zf.extractall(dest_dir)
+                archive.unlink(missing_ok=True)
+                driver = dest_dir / "chromedriver-linux64" / "chromedriver"
+                if not driver.is_file():
+                    raise RuntimeError("解压后找不到 chromedriver")
+                driver.chmod(0o755)
+                return driver
+            except Exception as exc:
+                last_error = exc
+                continue
+    raise RuntimeError(
+        "chromedriver %s 下载失败（含同主版本模糊匹配）：%s" % (version, last_error)
+    )
+
+
 def download_chrome_for_testing():
     """x86_64 Chrome for Testing 下载（仓内逻辑，不再依赖上游 build.py；镜像优先）。"""
     target = DATA / "browser_cft"
@@ -555,13 +622,26 @@ def step_browser():
     driver = os.environ.get("NARUTO_DRIVER") or shutil.which("chromedriver") or shutil.which("chromium-driver")
     if browser:
         BROWSER.mkdir(parents=True, exist_ok=True)
+        if not driver:
+            # 0.1.9：宿主系统 Chromium 但缺 chromedriver → 从 npmmirror 下载匹配版本
+            version = detect_chromium_version(browser)
+            try:
+                if version:
+                    driver = str(download_chromedriver(version, BROWSER / "chromedriver"))
+                else:
+                    raise RuntimeError("无法识别 chromium 版本")
+            except Exception as exc:
+                append_log("[install] chromedriver 获取失败（%s），回退 Chrome for Testing 双件套" % exc)
+                path = download_chrome_for_testing()
+                driver = str(download_chromedriver(detect_chromium_version(str(path)) or "", BROWSER / "chromedriver"))
         write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": browser, "NARUTO_DRIVER": driver or ""})
         write_json(DATA / "browser_ready.json", {"path": browser, "driver": driver or "", "at": now_text()})
-        append_log("[install] 浏览器使用宿主系统 Chromium: %s" % browser)
+        append_log("[install] 浏览器使用宿主系统 Chromium: %s / driver: %s" % (browser, driver or "<无>"))
         return
     path = download_chrome_for_testing()
-    write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": str(path), "NARUTO_DRIVER": driver or ""})
-    write_json(DATA / "browser_ready.json", {"path": str(path), "driver": driver or "", "at": now_text()})
+    driver2 = str(download_chromedriver(detect_chromium_version(str(path)) or "", BROWSER / "chromedriver"))
+    write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": str(path), "NARUTO_DRIVER": driver2})
+    write_json(DATA / "browser_ready.json", {"path": str(path), "driver": driver2, "at": now_text()})
     append_log("[install] 浏览器已下载: %s" % path)
 
 

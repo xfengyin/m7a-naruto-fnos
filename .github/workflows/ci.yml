@@ -91,9 +91,56 @@ jobs:
             package-verify.txt
           retention-days: 30
 
+  driver-smoke:
+    name: Driver Smoke (G11 chromedriver 配对)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install selenium
+        run: pip install selenium
+      - name: Download CfT chromium + chromedriver (npmmirror, 156 系)
+        # 与真实机 /usr/bin/chromium 156 同主版本的 CfT 双件套配对冒烟；
+        # 版本 156.0.8078.80 已实测 npmmirror 302 可用（精确 8078.79 404，见 G10 侧模糊匹配）。
+        run: |
+          set -euo pipefail
+          V=156.0.8078.80
+          BASE="https://registry.npmmirror.com/-/binary/chrome-for-testing/${V}/linux64"
+          curl -fsSL --retry 3 "${BASE}/chrome-linux64.zip" -o /tmp/chrome.zip
+          curl -fsSL --retry 3 "${BASE}/chromedriver-linux64.zip" -o /tmp/driver.zip
+          mkdir -p /tmp/cft && cd /tmp/cft
+          unzip -q -o /tmp/chrome.zip && unzip -q -o /tmp/driver.zip
+          echo "CHROME_BIN=/tmp/cft/chrome-linux64/chrome" >> "$GITHUB_ENV"
+          echo "NARUTO_DRIVER=/tmp/cft/chromedriver-linux64/chromedriver" >> "$GITHUB_ENV"
+          chmod +x /tmp/cft/chromedriver-linux64/chromedriver
+          /tmp/cft/chrome-linux64/chrome --version
+      - name: G11 配对冒烟（真拉起，对偶）
+        run: |
+          python scripts/check_driver_pairing.py
+          python scripts/check_driver_pairing.py --self-test
+
+  test:
+    name: Test (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run tests
+        env:
+          PYTHONPATH: app
+        run: python -m pytest tests/ -q --tb=short
+
   summary:
     name: CI Summary
-    needs: [lint, panel-static, build-fpk]
+    needs: [lint, panel-static, build-fpk, driver-smoke, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -103,6 +150,10 @@ jobs:
           echo "| Lint (G1-G3/G5) | ${{ needs.lint.result }} |"
           echo "| Panel Static (G4) | ${{ needs.panel-static.result }} |"
           echo "| Build FPK | ${{ needs.build-fpk.result }} |"
+          echo "| Driver Smoke (G11) | ${{ needs.driver-smoke.result }} |"
+          echo "| Test (pytest) | ${{ needs.test.result }} |"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.panel-static.result }}" = success
           test "${{ needs.build-fpk.result }}" = success
+          test "${{ needs.driver-smoke.result }}" = success
+          test "${{ needs.test.result }}" = success
