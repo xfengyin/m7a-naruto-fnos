@@ -43,12 +43,15 @@ def resolve_executor() -> ClickExecutor:
     return NoopExecutor()
 
 
+ALLOWED_TASKS = ("main", "mail", "chest", "sign")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: engine/task/runner.py <mail|chest|sign>", file=sys.stderr)
+        print("usage: engine/task/runner.py <main|mail|chest|sign>", file=sys.stderr)
         return 2
     task = sys.argv[1]
-    if task not in ("mail", "chest", "sign"):
+    if task not in ALLOWED_TASKS:
         print(f"未知任务：{task}", file=sys.stderr)
         return 2
     data_dir = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
@@ -71,7 +74,13 @@ def main() -> int:
             detector=NullDetector(), audit_path=data_dir / "anchor-audit.log",
         ),
     )
-    result = flow.run_round(task)
+    # main = 按固定顺序执行 mail→chest→sign（整轮 30 分钟、单任务 10 分钟、错过不补跑）；
+    # 单任务 = 只跑该任务（固定顺序子集）。
+    from datetime import date as _date
+    from engine.task.flow import TASK_ORDER as _ORDER
+
+    selected = _ORDER if task == "main" else (task,)
+    result = flow.run_round(_date.today().isoformat(), tasks=selected)
     (data_dir / "task_result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )

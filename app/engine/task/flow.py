@@ -115,12 +115,13 @@ class RoundFlow:
         self.now = now
         self.clicks = 0
 
-    def run_round(self, today: str) -> dict[str, Any]:
+    def run_round(self, today: str, tasks: tuple[str, ...] | None = None) -> dict[str, Any]:
         started_at = self.now().isoformat(timespec="seconds")
         started = time.monotonic()
         records: dict[str, TaskRecord] = {}
         round_state = ROUND_SUCCEEDED
-        for task in TASK_ORDER:
+        selected = tasks if tasks is not None else TASK_ORDER
+        for task in selected:
             if time.monotonic() - started > self.round_seconds:
                 records[task] = self._record(task, STATE_PENDING, "round_timeout")
                 round_state = ROUND_FAILED
@@ -141,6 +142,16 @@ class RoundFlow:
                 record.status = STATE_ALREADY_DONE
                 record.finished_at = self.now().isoformat(timespec="seconds")
                 continue
+            except UnverifiedAnchor as exc:
+                record.status = STATE_BLOCKED
+                record.reason = f"anchor_unverified: {exc}"
+                round_state = ROUND_BLOCKED
+                break
+            except TaskTimeout as exc:
+                record.status = STATE_FAILED
+                record.reason = f"task_timeout: {exc}"
+                round_state = ROUND_FAILED
+                break
             try:
                 self._run_task(task, started)
                 record.status = STATE_DONE
