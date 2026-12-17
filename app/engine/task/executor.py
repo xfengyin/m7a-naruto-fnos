@@ -36,7 +36,9 @@ class StartCloudExecutor(ClickExecutor):
         self.data_dir = Path(data_dir)
         self.qr_file = Path(qr_file)
         self.browser = browser
-        self.profile_dir = profile_dir
+        # profile 复用：默认 data_dir/private/profiles/s2-webpc-6（0700；旧 spike 登录态可拷入该处）
+        self.profile_dir = Path(profile_dir) if profile_dir is not None else Path(
+            os.environ.get("NARUTO_PROFILE_DIR", self.data_dir / "private" / "profiles" / "s2-webpc-6"))
         self._controller: StartCloudController | None = None
         self._login_done = False
 

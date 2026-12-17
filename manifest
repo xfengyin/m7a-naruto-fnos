@@ -1,5 +1,5 @@
 appname               = com.naruto.daily
-version               = 0.1.7
+version               = 0.1.8
 display_name          = 火影日常小助手
 desc                  = 《火影忍者》日常小助手的飞牛 NAS 版。基于三月七飞牛NAS版（Nosafari，GPL-3.0）二次开发，在 fnOS 上自动完成邮箱、活跃宝箱、月签到/一乐拉面三个纯领取任务，游戏在 START 云游戏运行。<br>1、三任务固定顺序自动领取；<br>2、定时任务，面板停止后仍能触发；<br>3、云游戏实时画面、运行日志和执行步骤；<br>4、账号扫码登录；<br>5、支持 x86_64。<br>基座项目：<a href="https://github.com/Nosafari/March7thAssistant-fnos" target="_blank">github.com/Nosafari/March7thAssistant-fnos</a>、<a href="https://github.com/moesnow/March7thAssistant" target="_blank">moesnow/March7thAssistant</a>
 source                = thirdparty
