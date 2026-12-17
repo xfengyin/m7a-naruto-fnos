@@ -1713,6 +1713,25 @@ function renderRunSteps(run) {
   });
 }
 
+/* START 登录闸结果为准：扫码/会话建立后账号卡显示已登录（不沿用基座旧壳 profile 路径） */
+function applyStartLogin() {
+  const name = $('acc-name'); if (name) name.textContent = '已登录（START）';
+  const sub = $('acc-sub'); if (sub) sub.textContent = '扫码已通过 · 会话已建立';
+  const badge = $('acc-badge'); if (badge) { badge.textContent = '已登录'; badge.className = 'badge ok'; }
+  const st = $('acc-state'); if (st) st.textContent = 'START 会话已建立，可运行任务';
+  const uid = $('acc-uid'); if (uid) uid.textContent = '—';
+}
+
+/* blocked reason 中文映射（后端 logs/runs/<id>.json 的 reason 原文展示） */
+function reasonText(r) {
+  if (r === 'login_timeout') return '扫码超时，START 会话未建立';
+  if (r && r.indexOf('anchor_unverified') === 0) {
+    const rest = r.split(':').slice(1).join(':').trim();
+    return '锚点未通过 stage5 验证，禁止点击' + (rest ? '（' + rest + '）' : '');
+  }
+  return r || '未知原因';
+}
+
 async function loadRunning() {
   const sr = await api('/api/status', {cache:'no-store'});
   if (!sr.ok) return;
@@ -1745,7 +1764,20 @@ async function loadRunning() {
     $('run-time').textContent = '没有运行中的任务';
   }
   const rr = await api('/api/run', {cache:'no-store'});
-  if (rr.ok) { const d = await rr.json(); renderRunSteps(d.run); }
+  let run = null;
+  if (rr.ok) { const d = await rr.json(); run = d.run || null; renderRunSteps(run); }
+  // START 登录闸结果为准：run 已放行（无 login_timeout 且进入任务阶段）→ 账号卡显示已登录
+  const tasks = (run && Array.isArray(run.tasks)) ? run.tasks : [];
+  const blockedTasks = tasks.filter((x) => x && x.status === 'blocked');
+  const loginTimedOut = blockedTasks.some((x) => x && x.reason === 'login_timeout');
+  if (tasks.length && !loginTimedOut) applyStartLogin();
+  if (blockedTasks.length && !loginTimedOut) {
+    const reason = blockedTasks.map((x) => x.reason || x.status).join('；');
+    const badge = $('run-badge');
+    if (badge) { badge.textContent = '已阻塞'; badge.className = 'badge warn'; }
+    const sub = $('run-sub');
+    if (sub) sub.textContent = 'BLOCKED: ' + reasonText(reason);
+  }
   const lr = await api('/api/logs?n=200', {cache:'no-store'});
   if (lr.ok) {
     const text = await lr.text();
@@ -1754,6 +1786,8 @@ async function loadRunning() {
     const first = pre.dataset.init !== '1';
     pre.textContent = text || '等待输出…';
     if (first || atBottom) { pre.scrollTop = pre.scrollHeight; pre.dataset.init = '1'; }
+    // 后端 0.1.15 登录闸成功会打「登录成功，START 会话已建立」：日志命中即刷新账号卡
+    if (text.includes('登录成功') || text.includes('会话已建立')) applyStartLogin();
   }
   const qr = await api('/api/qrcode', {cache:'no-store'});
   if (qr.ok) {
