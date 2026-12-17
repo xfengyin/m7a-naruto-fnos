@@ -262,6 +262,9 @@ body.dark .badge.ok{background:rgba(143,191,143,.14);color:#8fbf8f}
 body.dark .badge.warn{background:rgba(224,179,106,.14);color:#e0b36a}
 body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
 @media(max-width:820px){body{overflow:auto}.window{min-height:100vh}.cols{grid-template-columns:1fr}.metrics{grid-template-columns:1fr}.welcome .mascot{height:148px;width:140px;right:12px}.body{display:block}.side{width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.side-bottom{display:none}.main{overflow:visible}}
+.live-stage{position:relative;display:inline-block;width:100%}
+#nav-overlay{position:absolute;inset:0;cursor:crosshair;border:2px dashed var(--pink);border-radius:8px;z-index:5}
+#nav-overlay .nav-tip{position:absolute;top:4px;left:50%;transform:translateX(-50%);background:var(--pink);color:#fff;font-size:10px;padding:2px 8px;border-radius:10px;white-space:nowrap;z-index:6}
 </style>
 </head>
 <body>
@@ -412,7 +415,13 @@ body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
           </div>
           <div id="live-panel" hidden style="margin-bottom:12px">
             <div style="font-size:11px;color:var(--muted);margin-bottom:6px">运行画面 · 火影 START 云游戏</div>
-            <img id="live-img" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#111" alt="运行画面">
+            <div class="live-stage" id="live-stage">
+              <img id="live-img" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#111" alt="运行画面">
+              <div id="nav-overlay" hidden>
+                <div class="nav-tip">采集辅助 · 人工导航（仅采集期）· 点击画面即转发坐标</div>
+              </div>
+            </div>
+            <div class="switchrow" style="margin-top:8px"><div>采集辅助 · 人工导航<span class="sub">仅 stage5 锚点采集期使用；开启后点击上方画面，坐标经 CDP 转发到游戏页（仅用户触发，不自动点击）</span></div><label class="sw"><input type="checkbox" id="nav-toggle"><i></i></label></div>
           </div>
           <div class="steps" id="run-steps" style="margin-bottom:12px"></div>
           <div class="row" style="justify-content:space-between;margin-bottom:8px">
@@ -1731,6 +1740,36 @@ function reasonText(r) {
   }
   return r || '未知原因';
 }
+
+/* 采集辅助·人工导航（仅 stage5 采集期）：用户在画面上显式点击，
+   坐标换算为图片原始像素后经 POST /api/nav/click 转发（后端 CDP 落点）。
+   默认关闭；不自动点击/连点；不含任何绕过检测类参数。 */
+function setupManualNav() {
+  const toggle = $('nav-toggle'); if (!toggle) return;
+  const overlay = $('nav-overlay');
+  toggle.checked = localStorage.getItem('nav_manual') === '1';
+  const sync = () => { if (overlay) overlay.hidden = !toggle.checked; };
+  toggle.addEventListener('change', () => {
+    localStorage.setItem('nav_manual', toggle.checked ? '1' : '0');
+    sync();
+  });
+  if (overlay) overlay.addEventListener('click', async (e) => {
+    const img = $('live-img');
+    if (!img || img.hidden || !img.naturalWidth) { toast('画面尚未就绪，暂无法转发', true); return; }
+    const r = img.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const px = Math.round((e.clientX - r.left) / r.width * img.naturalWidth);
+    const py = Math.round((e.clientY - r.top) / r.height * img.naturalHeight);
+    try {
+      const res = await api('/api/nav/click', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({x: px, y: py})});
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && d.ok) toast('人工导航: 已转发 (' + px + ',' + py + ')' + (d.x != null ? ' → 游戏(' + d.x + ',' + d.y + ')' : ''));
+      else toast('转发失败: ' + (d.error || d.message || res.status), true);
+    } catch (err) { toast('转发失败: ' + (err.message || err), true); }
+  });
+  sync();
+}
+setupManualNav();
 
 async function loadRunning() {
   const sr = await api('/api/status', {cache:'no-store'});
