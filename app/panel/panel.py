@@ -526,7 +526,7 @@ def _npmmirror_cf_versions() -> list[str]:
     return sorted(versions, reverse=True)
 
 
-def download_chromedriver(version: str, dest_dir: Path) -> Path:
+def download_chromedriver(version: str, dest_dir: Path, *, timeout: int = 180) -> Path:
     """从 npmmirror chrome-for-testing CDN 下载匹配 chromedriver-linux64（本机实测可达）。
 
     先试精确版本；404/失败时 GET npmmirror 版本目录筛同主版本最新版重试（chromedriver 与
@@ -850,6 +850,25 @@ def ensure_headless_config():
         os.replace(tmp, CONFIG)
 
 
+def ensure_chromedriver(browser: str, driver: str | None, *, timeout: int = 180) -> tuple[str, str | None]:
+    """运行前确保 NARUTO_DRIVER 可执行；缺失则 npmmirror 补装（精确→模糊 156.x 回退）。
+
+    返回 (driver_path, error)。任何升级/重装路径都不再走 selenium-manager 联网（0.1.10）。
+    """
+    if driver and Path(driver).is_file() and os.access(driver, os.X_OK):
+        return driver, None
+    try:
+        version = detect_chromium_version(browser)
+        if not version:
+            return "", "无法识别 chromium 版本（%s）" % browser
+        driver_path = download_chromedriver(version, BROWSER / "chromedriver", timeout=timeout)
+        write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": browser, "NARUTO_DRIVER": str(driver_path)})
+        append_log("[run] chromedriver 自动补装: %s" % driver_path)
+        return str(driver_path), None
+    except Exception as exc:
+        return "", "chromedriver 获取失败：%s" % exc
+
+
 def start_task(task_id):
     global _task_proc
     if task_id not in TASK_NAME:
@@ -857,6 +876,8 @@ def start_task(task_id):
     if not installed():
         return False, "资源还没装好"
     state = task_snapshot()
+    # 基座 task_snapshot 已把「进程已死但状态 running」自动置 finished（已核实），
+    # 此处 running+alive 才拦——真悬死（如驱动获取挂起）由 ensure_chromedriver 前置防止。
     if state.get("status") == "running" and process_alive(state.get("pid")):
         return False, "已有任务在运行：%s" % state.get("name", state.get("task"))
     cleanup_browser()
@@ -873,6 +894,15 @@ def start_task(task_id):
         for key, value in browser_env.items():
             if value:
                 env[str(key)] = str(value)
+    # 0.1.10：运行前自动确保 chromedriver（升级未重跑安装步时补装，绝不悬死联网）
+    browser = env.get("NARUTO_BROWSER") or ""
+    driver = env.get("NARUTO_DRIVER") or ""
+    if browser:
+        driver_path, error = ensure_chromedriver(browser, driver)
+        if error:
+            return False, error
+        if driver_path:
+            env["NARUTO_DRIVER"] = driver_path
     log_path = DATA / "task.log"
     handle = log_path.open("a", encoding="utf-8")
     handle.write("\n===== %s %s =====\n" % (now_text(), TASK_NAME[task_id]))
