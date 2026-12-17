@@ -117,8 +117,13 @@ class StartCloudController:
             f"--remote-debugging-port={self.debug_port}",
             f"--app={START_URL}",
         ]
+        if os.environ.get("NARUTO_NO_SANDBOX") != "0":
+            # FNOS 环境无 SUID chrome-sandbox 且禁 user namespaces：不加秒退（旧方案真机实证）。
+            argv.append("--no-sandbox")
         if headless:
             argv.append("--headless=new")
+        # DPR 固定 1：getBoundingClientRect 是 CSS px，截图是设备 px，错位会让二维码裁剪落空
+        argv.append("--force-device-scale-factor=1")
         assert_no_bypass(argv)
         return argv
 
@@ -131,6 +136,14 @@ class StartCloudController:
             raise RuntimeError("找不到浏览器：设置 NARUTO_BROWSER 或安装系统 chromium")
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.profile_dir, 0o700)
+        # 0.1.11：清掉本 profile 的残留锁（快速重试/前一轮崩溃残留），避免启动即失败
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            lock = self.profile_dir / name
+            try:
+                if lock.exists() or lock.is_symlink():
+                    lock.unlink()
+            except OSError:
+                pass
         options = Options()
         browser_bin = os.environ.get("NARUTO_BROWSER") or self.browser
         options.binary_location = browser_bin
@@ -163,7 +176,8 @@ class StartCloudController:
   return s.display!=='none' && r.width>0 && r.height>0; }
   for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
     try { const h=new URL(f.src).hostname;
-      if (h.includes('graph.qq.com') || h.includes('xui.ptlogin2.qq.com')){
+      if (h.includes('graph.qq.com') || h.includes('xui.ptlogin2.qq.com')
+          || h.includes('ssl.ptlogin2.qq.com') || h.includes('qr.qq.com')){
         const r=f.getBoundingClientRect(); return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
     catch { /* 跨域 src */ } } return null; })()
 """

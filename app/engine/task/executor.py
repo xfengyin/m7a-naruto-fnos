@@ -50,6 +50,7 @@ class StartCloudExecutor(ClickExecutor):
             )
             ctl.launch(headless=True)
             self._controller = ctl
+            return self._controller
         return self._controller
 
     # ---- ClickExecutor 契约 ----
@@ -109,10 +110,10 @@ class StartCloudExecutor(ClickExecutor):
                 if ctl.login_ok():
                     self._login_done = True
                     return True
-                ctl.ensure_login_dialog()
-                png = ctl.extract_qr()
-                if png:
-                    ctl.save_qr(png)
+                if ctl.ensure_login_dialog():
+                    png = ctl.extract_qr()
+                    if png:
+                        ctl.save_qr(png)
             except Exception:  # noqa: BLE001 - 出码失败下一轮重试
                 pass
             time.sleep(2)
