@@ -41,6 +41,7 @@ class StartCloudExecutor(ClickExecutor):
             os.environ.get("NARUTO_PROFILE_DIR", self.data_dir / "private" / "profiles" / "s2-webpc-6"))
         self._controller: StartCloudController | None = None
         self._login_done = False
+        self._qr_saved = False
 
     def _ensure_controller(self) -> StartCloudController:
         if self._controller is None:
@@ -112,8 +113,9 @@ class StartCloudExecutor(ClickExecutor):
                     return True
                 if ctl.ensure_login_dialog():
                     png = ctl.extract_qr()
-                    if png:
+                    if png and not self._qr_saved:
                         ctl.save_qr(png)
+                        self._qr_saved = True
             except Exception:  # noqa: BLE001 - 出码失败下一轮重试
                 pass
             time.sleep(2)

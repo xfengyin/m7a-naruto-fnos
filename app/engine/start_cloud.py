@@ -96,7 +96,8 @@ class StartCloudController:
     """
 
     def __init__(self, *, data_dir: Path, qr_file: Path, browser: str | None = None,
-                 profile_dir: Path | None = None) -> None:
+                 profile_dir: Path | None = None,
+                 log: Callable[[str], None] | None = None) -> None:
         self.data_dir = Path(data_dir)
         self.qr_file = Path(qr_file)
         self.browser = browser or resolve_browser()
@@ -105,6 +106,8 @@ class StartCloudController:
         self.debug_port = _pick_free_port()
         self.driver: Any = None  # selenium WebDriver，懒加载
         self._launched = False
+        # 诊断日志：只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
+        self._log = log or (lambda msg: print(msg, flush=True))
 
     # ---- 浏览器 ----
 
@@ -166,20 +169,27 @@ class StartCloudController:
     LOGIN_BUTTON_JS = r"""
 (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
-  const sel=['#start-login-box .login-btn','.login-btn','button.login-btn'];
+  const sel=['#start-login-box .login-btn','.login-btn','button.login-btn','a.login-btn',
+             '[class*=login][class*=btn]','[class*=avatar][class*=login]'];
   for (const q of sel){ const el=document.querySelector(q); if(el && vis(el)){ const r=el.getBoundingClientRect();
-    return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } } return null; })()
+    return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
+  const all=Array.from(document.querySelectorAll('button,a,div[role=button],span,img')).filter(vis);
+  for (const el of all){ const t=(el.innerText||el.alt||'').trim();
+    if (/登录|扫码登录|点击登录/.test(t) && t.length<24){ const r=el.getBoundingClientRect();
+      return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
+  return null; })()
 """
 
     QR_IFRAME_JS = r"""
 (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
+  const hosts=[];
   for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
-    try { const h=new URL(f.src).hostname;
+    try { const h=new URL(f.src).hostname; hosts.push(h);
       if (h.includes('graph.qq.com') || h.includes('xui.ptlogin2.qq.com')
           || h.includes('ssl.ptlogin2.qq.com') || h.includes('qr.qq.com')){
         const r=f.getBoundingClientRect(); return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
-    catch { /* 跨域 src */ } } return null; })()
+    catch { /* 跨域 src */ } } if (hosts.length){ return {hosts: hosts}; } return null; })()
 """
 
     LOGIN_OK_JS = r"""
@@ -191,31 +201,53 @@ class StartCloudController:
 """
 
     def ensure_login_dialog(self) -> bool:
-        """打开 START 登录弹层（有登录按钮才点；已登录不动）。"""
+        """打开 START 登录弹层（有登录按钮才点；已登录不动）；点击后等 OAuth iframe。"""
         if self._evaluate_bool(self.LOGIN_OK_JS):
+            self._log("[login] 已登录（无需弹层）")
             return False
         rect = self._evaluate_rect(self.LOGIN_BUTTON_JS)
         if rect is None:
+            self._log("[login] 未找到登录按钮（等待 START 页面加载…）")
             return False
         x, y, w, h = rect
+        self._log("[login] 找到登录按钮 rect=[%d,%d,%d,%d]，点击" % (x, y, w, h))
         self.driver.execute_script(
             "document.elementFromPoint(arguments[0],arguments[1]).click();", x + w // 2, y + h // 2
         )
+        # 点击后等 OAuth iframe 出现（至多 ~8s），让 extract_qr 能命中
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            found = self._evaluate_rect(self.QR_IFRAME_JS)
+            if isinstance(found, list) and len(found) == 4:
+                self._log("[login] 登录弹层已开（iframe rect=[%d,%d,%d,%d]）" % tuple(found))
+                return True
+            time.sleep(0.5)
+        self._log("[login] 点击后 8s 未见 OAuth iframe")
         return True
 
     def extract_qr(self) -> bytes | None:
-        """从 graph.qq.com iframe 截取二维码 PNG（元素截图，跨域安全）。"""
-        rect = self._evaluate_rect(self.QR_IFRAME_JS)
-        if rect is None or not self.driver:
+        """从 QQ OAuth iframe 截取二维码 PNG（iframe rect → 整页截图裁剪，跨域安全）。"""
+        value = self._evaluate(self.QR_IFRAME_JS)
+        if isinstance(value, dict) and "hosts" in value:
+            hosts = value.get("hosts") or []
+            self._log("[qr] 有 %d 个可见 iframe（host: %s），未命中 QQ OAuth host" % (
+                len(hosts), ",".join(str(h) for h in hosts[:6])))
             return None
-        from selenium.webdriver.common.by import By
-
-        x, y, w, h = rect
+        if not isinstance(value, list) or len(value) != 4:
+            self._log("[qr] 无 OAuth iframe（等待登录弹层…）")
+            return None
+        if not self.driver:
+            return None
+        x, y, w, h = (int(v) for v in value)
+        self._log("[qr] OAuth iframe rect=[%d,%d,%d,%d]" % (x, y, w, h))
         try:
             shot = self.driver.get_screenshot_as_png()
-        except Exception:  # noqa: BLE001 - 截图失败返回 None，由调用方等待重试
+        except Exception as exc:  # noqa: BLE001 - 截图失败返回 None，由调用方等待重试
+            self._log("[qr] 截图失败：%s" % type(exc).__name__)
             return None
-        return self._crop_png(shot, x, y, w, h)
+        png = self._crop_png(shot, x, y, w, h)
+        self._log("[qr] 裁剪后 %d 字节（原图 %d）" % (len(png), len(shot)))
+        return png
 
     def save_qr(self, png: bytes) -> None:
         """二维码只写 private/（0700）；绝不写 LOGS/（取证红线）。"""
@@ -223,6 +255,7 @@ class StartCloudController:
         os.chmod(self.qr_file.parent, 0o700)
         self.qr_file.write_bytes(png)
         os.chmod(self.qr_file, 0o600)
+        self._log("[qr] 二维码已生成 → %s（等待人工扫码）" % self.qr_file)
 
     def login_ok(self) -> bool:
         return self._evaluate_bool(self.LOGIN_OK_JS)
@@ -297,6 +330,15 @@ class StartCloudController:
             return False
 
     # ---- 工具 ----
+
+    def _evaluate(self, js: str) -> object:
+        """原始求值（返回列表/字典/纯值）；异常返回 None。"""
+        if not self.driver:
+            return None
+        try:
+            return self.driver.execute_script(js)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _evaluate_bool(self, js: str) -> bool:
         if not self.driver:
