@@ -786,6 +786,8 @@ def start_task(task_id):
     env["PATH"] = str(VENV / "bin") + os.pathsep + env.get("PATH", "")
     env["NARUTO_DATA_DIR"] = str(DATA)
     env["NARUTO_APP_DEST"] = str(APP_DEST)
+    # 生产恒开真实执行器（浏览器拉起/出码/扫码）；门控保留给 CI/测试占位（红线安全）
+    env["NARUTO_EXECUTOR"] = "1"
     browser_env = read_json(DATA / "browser_env.json", {})
     if isinstance(browser_env, dict):
         for key, value in browser_env.items():

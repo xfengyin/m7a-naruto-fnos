@@ -87,6 +87,42 @@ def test_surface_run_writes_runs_format(tmp_path: Path) -> None:
     assert record["round"] == "blocked"
 
 
+def test_start_task_env_activates_executor() -> None:
+    """0.1.8 回归：start_task 生产 env 必须设 NARUTO_EXECUTOR=1（真机激活真实执行器）。"""
+    import re
+    from pathlib import Path as _P
+
+    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    text = source.read_text(encoding="utf-8")
+    assert re.search(r'env\[\"NARUTO_EXECUTOR\"\]\s*=\s*\"1\"', text), (
+        "start_task env 必须设 NARUTO_EXECUTOR=1（否则真机走占位执行器，0.1.7 事故）"
+    )
+
+
+def test_runner_login_gate_runs_when_executor_active(monkeypatch, tmp_path: Path) -> None:
+    """NARUTO_EXECUTOR=1 且执行器带 ensure_start_login -> runner 先过登录闸再跑任务。"""
+    import engine.task.runner as runner
+    from engine.task.executor import NoopExecutor
+
+    calls = {"gate": 0}
+
+    class StubExecutor(NoopExecutor):
+        def ensure_start_login(self, *, scan_timeout: int = 300) -> bool:  # type: ignore[override]
+            calls["gate"] += 1
+            return True  # 桩：登录成功（CI 不真拉浏览器）
+
+    monkeypatch.setenv("NARUTO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NARUTO_EXECUTOR", "1")
+    monkeypatch.setattr(runner, "resolve_executor", lambda **kw: StubExecutor())
+    monkeypatch.setattr(runner, "sys", None)  # 不触发
+    import sys as _sys
+    monkeypatch.setattr(runner, "sys", _sys)
+    monkeypatch.setattr(_sys, "argv", ["runner.py", "mail"])
+    rc = runner.main()
+    assert calls["gate"] >= 1, "真实执行器激活时必须先过登录闸（出码等扫码）"
+    assert rc in (0, 1, 3)
+
+
 def test_real_executor_red_line_unverified(tmp_path: Path) -> None:
     """真实执行器下未验证锚点仍 0 点击：pipeline 入口 click 经 click_anchor 必 blocked。"""
     from engine.task.anchors import AnchorRegistry
