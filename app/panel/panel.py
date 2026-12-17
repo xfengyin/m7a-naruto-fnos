@@ -512,30 +512,58 @@ def detect_chromium_version(browser: str) -> str | None:
     return None
 
 
+def _npmmirror_cf_versions() -> list[str]:
+    """GET npmmirror chrome-for-testing 版本目录，返回按版本号倒序的可用版本（新→旧）。"""
+    with urllib.request.urlopen(
+        "https://registry.npmmirror.com/-/binary/chrome-for-testing/", timeout=15
+    ) as resp:
+        data = json.loads(resp.read())
+    versions = [
+        str(entry["name"]).strip("/")
+        for entry in data
+        if isinstance(entry, dict) and entry.get("name")
+    ]
+    return sorted(versions, reverse=True)
+
+
 def download_chromedriver(version: str, dest_dir: Path) -> Path:
-    """从 npmmirror chrome-for-testing CDN 下载匹配 chromedriver-linux64（本机实测可达）。"""
+    """从 npmmirror chrome-for-testing CDN 下载匹配 chromedriver-linux64（本机实测可达）。
+
+    先试精确版本；404/失败时 GET npmmirror 版本目录筛同主版本最新版重试（chromedriver 与
+    Chromium 同主版本兼容、selenium 可配对；本机 chromium 156.0.8078.79 在 npmmirror 无精确
+    版——实测 404，156 系列只有 8060–8065+，必须走模糊匹配）。"""
     dest_dir.mkdir(parents=True, exist_ok=True)
+    candidates = [version]
+    try:
+        major = version.split(".", 1)[0]
+        fuzzy = [v for v in _npmmirror_cf_versions() if v.split(".", 1)[0] == major]
+        candidates += fuzzy[:3]
+    except Exception:
+        pass
     last_error = None
-    for base in (
-        "https://registry.npmmirror.com/-/binary/chrome-for-testing/%s/linux64/" % version,
-        "https://storage.googleapis.com/chrome-for-testing-public/%s/linux64/" % version,
-    ):
-        try:
-            archive = dest_dir / "chromedriver-linux64.zip"
-            append_log("[install] x86_64 下载 chromedriver %s（%s）" % (version, base))
-            fetch_file(base + "chromedriver-linux64.zip", archive)
-            with zipfile.ZipFile(archive) as zf:
-                zf.extractall(dest_dir)
-            archive.unlink(missing_ok=True)
-            driver = dest_dir / "chromedriver-linux64" / "chromedriver"
-            if not driver.is_file():
-                raise RuntimeError("解压后找不到 chromedriver")
-            driver.chmod(0o755)
-            return driver
-        except Exception as exc:
-            last_error = exc
-            continue
-    raise RuntimeError("chromedriver %s 下载失败：%s" % (version, last_error))
+    for cand in candidates:
+        for base in (
+            "https://registry.npmmirror.com/-/binary/chrome-for-testing/%s/linux64/" % cand,
+            "https://storage.googleapis.com/chrome-for-testing-public/%s/linux64/" % cand,
+        ):
+            try:
+                archive = dest_dir / "chromedriver-linux64.zip"
+                append_log("[install] x86_64 下载 chromedriver %s（%s）" % (cand, base))
+                fetch_file(base + "chromedriver-linux64.zip", archive)
+                with zipfile.ZipFile(archive) as zf:
+                    zf.extractall(dest_dir)
+                archive.unlink(missing_ok=True)
+                driver = dest_dir / "chromedriver-linux64" / "chromedriver"
+                if not driver.is_file():
+                    raise RuntimeError("解压后找不到 chromedriver")
+                driver.chmod(0o755)
+                return driver
+            except Exception as exc:
+                last_error = exc
+                continue
+    raise RuntimeError(
+        "chromedriver %s 下载失败（含同主版本模糊匹配）：%s" % (version, last_error)
+    )
 
 
 def download_chrome_for_testing():
