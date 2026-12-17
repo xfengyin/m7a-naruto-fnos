@@ -157,7 +157,7 @@ INSTALL_STEPS = [
     ("engine", "检查引擎（仓内 START 协议层）"),
     ("runtime", "准备 Python 3.12"),
     ("deps", "安装依赖"),
-    ("browser", "下载浏览器"),
+    ("browser", "准备浏览器"),
     ("ocr", "初始化 OCR"),
     ("finalize", "收尾"),
 ]
