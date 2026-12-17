@@ -122,6 +122,33 @@ def test_result_persisted_0600(tmp_path: Path) -> None:
     assert state.stat().st_mode & 0o777 == 0o600
 
 
+def test_main_runs_all_tasks_in_order(tmp_path: Path) -> None:
+    flow, _executor, _reg = make_flow(tmp_path, verified=True)
+    result = flow.run_round("2026-12-16", tasks=TASK_ORDER)
+    assert [t["task"] for t in result["tasks"]] == ["mail", "chest", "sign"]
+    assert [t["status"] for t in result["tasks"]] == ["done", "done", "done"]
+
+
+def test_single_task_runs_only_that_task(tmp_path: Path) -> None:
+    flow, _executor, _reg = make_flow(tmp_path, verified=True)
+    result = flow.run_round("2026-12-16", tasks=("mail",))
+    assert [t["task"] for t in result["tasks"]] == ["mail"], "单任务只跑该任务"
+    assert result["clicks"] == 2
+
+
+def test_main_registered_in_panel_tasks() -> None:
+    """TASKS 补 main（前端「开始完整运行」调 runTask('main')，0.1.5 接线遗漏回归）。"""
+    import re
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    text = source.read_text(encoding="utf-8")
+    block = text[text.index("TASKS = ["):text.index("TASK_NAME = {")]
+    assert re.search(r'\(\s*"main"\s*,\s*"完整运行"', block), "TASKS 必须含 main（完整运行）"
+    for tid in ("mail", "chest", "sign"):
+        assert f'"{tid}"' in block
+
+
 def test_run_once_no_catch_up_semantics(tmp_path: Path) -> None:
     """整轮只执行一次（错过计划不补跑由调度 fire-once 保证；本模块不自行重跑）。"""
     flow, executor, _reg = make_flow(tmp_path, verified=True)

@@ -147,6 +147,7 @@ INDEX_MIRROR = {
 }
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone"
 TASKS = [
+    ("main", "完整运行", "按固定顺序执行邮箱→活跃宝箱→月签到/一乐拉面"),
     ("mail", "邮箱", "领取邮件奖励"),
     ("chest", "活跃宝箱", "领取活跃宝箱"),
     ("sign", "月签到/一乐拉面", "签到与拉面领取"),
