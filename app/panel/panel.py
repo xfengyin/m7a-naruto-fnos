@@ -498,12 +498,48 @@ def download_arm64_browser():
     raise RuntimeError("arm64 内置浏览器下载失败: %s" % last_error)
 
 
+def download_chrome_for_testing():
+    """x86_64 Chrome for Testing 下载（仓内逻辑，不再依赖上游 build.py；镜像优先）。"""
+    target = DATA / "browser_cft"
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True, exist_ok=True)
+    last_error = None
+    for version in ARM64_BROWSER_VERSIONS:
+        for base in (
+            "https://registry.npmmirror.com/-/binary/chrome-for-testing/%s/linux64/" % version,
+            "https://storage.googleapis.com/chrome-for-testing-public/%s/linux64/" % version,
+        ):
+            try:
+                for name in ("chrome-linux64.zip",):
+                    archive = target / name
+                    append_log("[install] x86_64 下载 %s" % (base + name))
+                    fetch_file(base + name, archive)
+                    with zipfile.ZipFile(archive) as zf:
+                        zf.extractall(target)
+                    archive.unlink(missing_ok=True)
+                browser = target / "chrome-linux64" / "chrome"
+                if not browser.is_file():
+                    raise RuntimeError("解压后找不到 chrome")
+                browser.chmod(0o755)
+                append_log("[install] x86_64 内置浏览器就绪: %s" % version)
+                return browser
+            except Exception as exc:
+                last_error = exc
+                continue
+    raise RuntimeError("Chrome for Testing 下载失败: %s" % last_error)
+
+
 def step_browser():
+    """浏览器步（L1 接线残留修复，0.1.3）：不再依赖上游 build.py。
+
+    优先宿主系统 Chromium（本机 /usr/bin/chromium 156.0.8078.79 已实测可用），
+    未找到才回退 Chrome for Testing 下载（仓内逻辑，镜像可配）；就绪写标记。
+    """
     if platform.machine().lower() in ("aarch64", "arm64"):
-        browser = os.environ.get("MARCH7TH_BROWSER_PATH") or shutil.which("chromium") or shutil.which("chromium-browser")
-        driver = os.environ.get("MARCH7TH_DRIVER_PATH") or shutil.which("chromedriver") or shutil.which("chromium-driver")
+        browser = os.environ.get("NARUTO_BROWSER") or shutil.which("chromium") or shutil.which("chromium-browser")
+        driver = os.environ.get("NARUTO_DRIVER") or shutil.which("chromedriver") or shutil.which("chromium-driver")
         if browser and driver:
-            write_json(DATA / "browser_env.json", {"MARCH7TH_BROWSER_PATH": browser, "MARCH7TH_DRIVER_PATH": driver})
+            write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": browser, "NARUTO_DRIVER": driver})
             append_log("[install] arm64 使用系统浏览器: %s / %s" % (browser, driver))
             return
         try:
@@ -511,18 +547,35 @@ def step_browser():
             return
         except Exception as exc:
             append_log("[install] arm64 内置浏览器不可用: %s" % exc)
-        raise RuntimeError("arm64 内置浏览器下载失败，且未找到系统 chromium/chromedriver。请安装 chromium 和 chromium-driver，或设置 MARCH7TH_BROWSER_PATH / MARCH7TH_DRIVER_PATH")
-    env = build_env({"MARCH7TH_BROWSER_DOWNLOAD_USE_MIRROR": "true"})
-    code = run_cmd([str(py_exe()), "build.py", "--task", "browser"], cwd=SRC, env=env)
-    if code != 0:
-        raise RuntimeError("浏览器下载失败")
-    append_log("[install] browser ready")
+        raise RuntimeError("arm64 内置浏览器下载失败，且未找到系统 chromium/chromedriver。请安装 chromium 和 chromium-driver，或设置 NARUTO_BROWSER / NARUTO_DRIVER")
+    browser = os.environ.get("NARUTO_BROWSER") or (
+        shutil.which("chromium") or shutil.which("chromium-browser")
+        or shutil.which("google-chrome") or shutil.which("google-chrome-stable"))
+    driver = os.environ.get("NARUTO_DRIVER") or shutil.which("chromedriver") or shutil.which("chromium-driver")
+    if browser:
+        BROWSER.mkdir(parents=True, exist_ok=True)
+        write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": browser, "NARUTO_DRIVER": driver or ""})
+        write_json(DATA / "browser_ready.json", {"path": browser, "driver": driver or "", "at": now_text()})
+        append_log("[install] 浏览器使用宿主系统 Chromium: %s" % browser)
+        return
+    path = download_chrome_for_testing()
+    write_json(DATA / "browser_env.json", {"NARUTO_BROWSER": str(path), "NARUTO_DRIVER": driver or ""})
+    write_json(DATA / "browser_ready.json", {"path": str(path), "driver": driver or "", "at": now_text()})
+    append_log("[install] 浏览器已下载: %s" % path)
 
 
 def step_ocr():
-    code = run_cmd([str(py_exe()), "build.py", "--task", "ocr"], cwd=SRC, env=build_env())
+    """OCR 步（0.1.3）：rapidocr-onnxruntime 已随 deps 装；仓内校验导入+模型+实例化，
+    不再调用上游 build.py --task ocr。"""
+    code = run_cmd([
+        str(py_exe()), "-c",
+        "from rapidocr_onnxruntime import RapidOCR; import rapidocr_onnxruntime, pathlib;"
+        " m = pathlib.Path(rapidocr_onnxruntime.__file__).parent;"
+        " assert any(m.rglob('*.onnx')), 'rapidocr 模型文件缺失';"
+        " RapidOCR();",
+    ], cwd=str(APP_DEST), env=build_env())
     if code != 0:
-        raise RuntimeError("OCR 初始化失败")
+        raise RuntimeError("OCR 就绪校验失败（rapidocr 导入/模型缺失）")
     append_log("[install] ocr ready")
 
 
@@ -737,6 +790,11 @@ def start_task(task_id):
     env["PATH"] = str(VENV / "bin") + os.pathsep + env.get("PATH", "")
     env["NARUTO_DATA_DIR"] = str(DATA)
     env["NARUTO_APP_DEST"] = str(APP_DEST)
+    browser_env = read_json(DATA / "browser_env.json", {})
+    if isinstance(browser_env, dict):
+        for key, value in browser_env.items():
+            if value:
+                env[str(key)] = str(value)
     log_path = DATA / "task.log"
     handle = log_path.open("a", encoding="utf-8")
     handle.write("\n===== %s %s =====\n" % (now_text(), TASK_NAME[task_id]))
