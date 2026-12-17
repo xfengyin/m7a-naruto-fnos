@@ -96,6 +96,21 @@ def main() -> int:
             surface_run(data_dir, result)
             print("BLOCKED: 扫码超时（START 会话未建立）")
             return 3
+        print("[login] 登录成功，START 会话已建立")
+        # 0.1.15：登录后先进游戏（点「启动游戏」→ 切新窗口 → 等 video/canvas），
+        # 画面就绪后再跑任务流水线（锚点点击依赖游戏画面帧坐标）。
+        if getattr(executor, "enter_game", None) is not None:
+            if not executor.enter_game(timeout=60):
+                print("[runner] 进游戏失败：未等到游戏画面（本轮 blocked）")
+                result = {
+                    "date": _date.today().isoformat(),
+                    "round": ROUND_BLOCKED,
+                    "clicks": 0,
+                    "tasks": [{"task": task, "status": "blocked", "reason": "enter_game_timeout"}],
+                }
+                surface_run(data_dir, result)
+                return 3
+            print("[runner] 已进入游戏画面（video/canvas 就绪）")
     detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
         os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
     ) else NullDetector()
@@ -117,6 +132,11 @@ def main() -> int:
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
     surface_run(data_dir, result)
+    # 0.1.15：blocked 原因直出 task.log（面板日志可见，不再只 `round=blocked`）
+    for tr in result.get("tasks", []):
+        if tr.get("status") == "blocked":
+            reason = tr.get("reason") or "blocked"
+            print("BLOCKED: %s" % reason)
     print(f"round={result['round']} clicks={result['clicks']} tasks={[t['status'] for t in result['tasks']]}")
     if result["round"] == ROUND_SUCCEEDED:
         return 0
