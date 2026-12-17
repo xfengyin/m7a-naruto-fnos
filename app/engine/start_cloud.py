@@ -132,10 +132,20 @@ class StartCloudController:
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.profile_dir, 0o700)
         options = Options()
+        browser_bin = os.environ.get("NARUTO_BROWSER") or self.browser
+        options.binary_location = browser_bin
         for flag in self.browser_args(headless=headless):
             options.add_argument(flag)
-        service = Service(log_output=subprocess.DEVNULL)
-        self.driver = webdriver.Chrome(service=service, options=options)
+        # chromedriver：NARUTO_DRIVER（step_browser 已从 npmmirror 下载并写入 browser_env.json）；
+        # 缺省交 selenium-manager（可能联网失败——0.1.9 起生产必带 NARUTO_DRIVER）
+        driver_path = os.environ.get("NARUTO_DRIVER") or None
+        service = Service(executable_path=driver_path, log_output=subprocess.DEVNULL)
+        try:
+            self.driver = webdriver.Chrome(service=service, options=options)
+        except Exception as exc:
+            raise RuntimeError(
+                f"浏览器启动失败（chromedriver={driver_path or '<selenium-manager>'}）：{type(exc).__name__}: {exc}"
+            ) from exc
         self._launched = True
 
     # ---- 登录与二维码 ----
