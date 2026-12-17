@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from engine.start_cloud import StartCloudController
@@ -105,7 +106,7 @@ def test_login_gate_qr_refresh_after_interval(monkeypatch, tmp_path: Path) -> No
     ex.ensure_start_login(scan_timeout=4)
     assert calls["extract"] == 1
     # 模拟时间流逝超过刷新间隔 → 下一轮轮询应重提刷新
-    ex._qr_saved_at = 0  # 人为把首存时间拨回（超过 QR_REFRESH_SECONDS）
+    ex._qr_saved_at = time.monotonic() - QR_REFRESH_SECONDS - 1  # 相对时间（CI 新 VM uptime<90s 时绝对 0 不够旧）
     ex.ensure_start_login(scan_timeout=4)
     assert calls["extract"] == 2, "过期后应重提一次刷新"
     assert calls["save"] == 2
