@@ -1713,7 +1713,7 @@ function renderRunSteps(run) {
   });
 }
 
-/* START 登录闸结果为准：扫码/会话建立后账号卡显示已登录（不沿用三月七旧 profile 路径） */
+/* START 登录闸结果为准：扫码/会话建立后账号卡显示已登录（不沿用基座旧壳 profile 路径） */
 function applyStartLogin() {
   const name = $('acc-name'); if (name) name.textContent = '已登录（START）';
   const sub = $('acc-sub'); if (sub) sub.textContent = '扫码已通过 · 会话已建立';
