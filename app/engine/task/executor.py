@@ -1,0 +1,145 @@
+"""真实执行器（0.1.7）：把 START 协议层（engine/start_cloud.py）接到 runner 执行器与 Detector。
+
+- `NARUTO_EXECUTOR=1` 启用真实浏览器（生产）；缺省/CI 关 → 占位（红线安全，不拉浏览器）。
+- 登录闸 `ensure_start_login()`：起浏览器进 START → 登录弹层出二维码写 **private/0700**
+  （面板 /api/qrcode.png 读 QR_FILE 出图）→ 轮询登录态（扫码人工，不自动登录）→ 就绪。
+- 帧：`frame_provider()` 供 RapidOcrDetector 裁剪 ROI；面板 /api/live 靠引擎
+  `--naruto-daily-engine` 标记 + `--remote-debugging-port` 抓帧（start_cloud.py 已带）。
+- 点击：CDP `Input.dispatchMouseEvent`（游戏 canvas 上 elementFromPoint 不可靠，走帧坐标）。
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from engine.start_cloud import START_URL, StartCloudController
+from engine.task.flow import ClickExecutor
+
+EXECUTOR_ENV = "NARUTO_EXECUTOR"
+SCAN_TIMEOUT_SECONDS = 300  # 用户扫码等待上限（单任务 10 分钟预算内）
+
+
+class StartCloudExecutor(ClickExecutor):
+    """真实执行器：懒起 StartCloudController，CDP 帧坐标点击 + 画面就绪判定。"""
+
+    def __init__(
+        self,
+        *,
+        data_dir: Path,
+        qr_file: Path,
+        browser: str | None = None,
+        profile_dir: Path | None = None,
+    ) -> None:
+        self.data_dir = Path(data_dir)
+        self.qr_file = Path(qr_file)
+        self.browser = browser
+        self.profile_dir = profile_dir
+        self._controller: StartCloudController | None = None
+        self._login_done = False
+
+    def _ensure_controller(self) -> StartCloudController:
+        if self._controller is None:
+            ctl = StartCloudController(
+                data_dir=self.data_dir, qr_file=self.qr_file,
+                browser=self.browser, profile_dir=self.profile_dir,
+            )
+            ctl.launch(headless=True)
+            self._controller = ctl
+        return self._controller
+
+    # ---- ClickExecutor 契约 ----
+
+    def ready(self) -> bool:
+        if self._controller is None:
+            return False
+        try:
+            return self._controller._canvas_ready()
+        except Exception:  # noqa: BLE001 - 画面未就绪按 False 处理（不进点击）
+            return False
+
+    def click(self, x: int, y: int) -> None:
+        ctl = self._ensure_controller()
+        if ctl.driver is None:
+            raise RuntimeError("浏览器未启动，禁止点击")
+        params = {"type": "mousePressed", "x": int(x), "y": int(y), "button": "left", "clickCount": 1}
+        ctl.driver.execute_cdp_cmd("Input.dispatchMouseEvent", params)
+        ctl.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {**params, "type": "mouseReleased"})
+
+    def content_rect(self) -> tuple[int, int, int, int]:
+        ctl = self._ensure_controller()
+        if ctl.driver is not None:
+            try:
+                value = ctl.driver.execute_script("[window.innerWidth, window.innerHeight]")
+                if isinstance(value, list) and len(value) == 2:
+                    return 0, 0, int(value[0]), int(value[1])
+            except Exception:  # noqa: BLE001
+                pass
+        return 0, 0, 1280, 520
+
+    # ---- 帧 / 登录闸 ----
+
+    def frame_provider(self):
+        """供 RapidOcrDetector 取当前帧（CDP 整帧 PNG）。"""
+        def _frame() -> bytes | None:
+            ctl = self._controller
+            if ctl is None or ctl.driver is None:
+                return None
+            try:
+                return ctl.driver.get_screenshot_as_png()
+            except Exception:  # noqa: BLE001
+                return None
+        return _frame
+
+    def ensure_start_login(self, *, scan_timeout: int = SCAN_TIMEOUT_SECONDS) -> bool:
+        """登录闸：起浏览器 → START → 出二维码（private/0700）→ 等扫码（人工）。
+
+        返回 True=START 会话就绪（可继续三任务）；False=超时未登录（本轮 blocked）。
+        """
+        if self._login_done:
+            return True
+        ctl = self._ensure_controller()
+        deadline = time.monotonic() + scan_timeout
+        while time.monotonic() < deadline:
+            try:
+                if ctl.login_ok():
+                    self._login_done = True
+                    return True
+                ctl.ensure_login_dialog()
+                png = ctl.extract_qr()
+                if png:
+                    ctl.save_qr(png)
+            except Exception:  # noqa: BLE001 - 出码失败下一轮重试
+                pass
+            time.sleep(2)
+        return False
+
+
+def resolve_executor(
+    *,
+    data_dir: Path,
+    qr_file: Path,
+    browser: str | None = None,
+    profile_dir: Path | None = None,
+) -> ClickExecutor:
+    """生产接真实执行器（NARUTO_EXECUTOR=1）；缺省/CI 用占位（红线安全）。"""
+    if os.environ.get(EXECUTOR_ENV) == "1":
+        return StartCloudExecutor(
+            data_dir=data_dir, qr_file=qr_file, browser=browser, profile_dir=profile_dir,
+        )
+    return NoopExecutor()
+
+
+class NoopExecutor(ClickExecutor):
+    """占位执行器：画面未就绪——所有点击都会被红线拒绝（CI/未真机验证时预期）。"""
+
+    def ready(self) -> bool:
+        return False
+
+    def click(self, x: int, y: int) -> None:
+        raise RuntimeError("NoopExecutor 不发送点击")
+
+    def content_rect(self) -> tuple[int, int, int, int]:
+        return (0, 0, 1280, 520)
