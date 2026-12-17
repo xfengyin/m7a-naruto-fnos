@@ -811,24 +811,35 @@ def process_alive(pid):
 
 
 def cleanup_browser():
-    """清掉上次残留的 Chrome/驱动和用户目录锁，避免第二次启动失败。"""
-    profile = str(BROWSER)
-    patterns = [
-        "--user-data-dir=" + profile,
-        "chromedriver.*" + profile,
-    ]
+    """清掉上次残留的 Chrome/驱动和用户目录锁，避免第二次启动失败。
+
+    0.1.11：覆盖两类 profile——DATA/browser 与 executor 的 DATA/private/profiles/*，
+    并含引擎标记 `--naruto-daily-engine`（快速重试时前一轮残留是主要干扰源）。
+    """
+    patterns = []
+    for root in (BROWSER, DATA / "private" / "profiles"):
+        if not root.is_dir():
+            continue
+        for profile in [root] + sorted(root.glob("*")):
+            patterns.append("--user-data-dir=" + str(profile))
+            patterns.append("chromedriver.*" + str(profile))
+    patterns.append("--naruto-daily-engine")
     for pattern in patterns:
         try:
             subprocess.run(["pkill", "-f", "--", pattern], timeout=5)
         except Exception:
             pass
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-        target = BROWSER / name
-        try:
-            if target.is_symlink() or target.exists():
-                target.unlink()
-        except Exception:
-            pass
+    for root in (BROWSER, DATA / "private" / "profiles"):
+        if not root.is_dir():
+            continue
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            targets = [root / name] + [d / name for d in root.glob("*") if d.is_dir()]
+            for target in targets:
+                try:
+                    if target.exists() or target.is_symlink():
+                        target.unlink()
+                except OSError:
+                    pass
 
 
 def ensure_headless_config():
@@ -909,7 +920,7 @@ def start_task(task_id):
     handle.flush()
     try:
         proc = subprocess.Popen(
-            [str(py_exe()), "engine/task/runner.py", task_id],
+            [str(py_exe()), "-u", "engine/task/runner.py", task_id],
             cwd=str(APP_DEST), env=env, stdout=handle, stderr=subprocess.STDOUT,
             start_new_session=True,
         )

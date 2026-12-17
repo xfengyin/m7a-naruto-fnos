@@ -155,3 +155,46 @@ def test_real_executor_red_line_unverified(tmp_path: Path) -> None:
     assert recorder.clicks == [], "未验证锚点零点击（红线）"
     audit = (tmp_path / "anchor-audit.log").read_text(encoding="utf-8")
     assert '"clicks": 0' in audit
+
+
+def test_browser_args_have_no_sandbox_and_scale1(monkeypatch, tmp_path: Path) -> None:
+    """0.1.11：FNOS 无头必需 --no-sandbox + --force-device-scale-factor=1（DPR 错位→裁剪落空）。"""
+    monkeypatch.delenv("NARUTO_NO_SANDBOX", raising=False)
+    ctl = StartCloudExecutor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
+    from engine.start_cloud import StartCloudController as _C
+
+    argv = _C(data_dir=tmp_path, qr_file=tmp_path / "q.png").browser_args()
+    assert "--no-sandbox" in argv, "FNOS 无 SUID sandbox/userns，必须带 --no-sandbox"
+    assert "--force-device-scale-factor=1" in argv, "DPR 必须固定 1（截图裁剪依赖 CSS px=设备 px）"
+    monkeypatch.setenv("NARUTO_NO_SANDBOX", "0")
+    assert "--no-sandbox" not in _C(data_dir=tmp_path, qr_file=tmp_path / "q.png").browser_args()
+
+
+def test_qr_iframe_js_covers_qq_oauth_hosts() -> None:
+    """QR 判定 host 候选必须覆盖 QQ OAuth 全家（graph/xui/ssl.ptlogin2/qr）。"""
+    from engine.start_cloud import StartCloudController as _C
+
+    js = _C.QR_IFRAME_JS
+    for host in ("graph.qq.com", "xui.ptlogin2.qq.com", "ssl.ptlogin2.qq.com", "qr.qq.com"):
+        assert host in js, f"QR iframe 判定缺 {host}"
+
+
+def test_start_task_runner_uses_unbuffered_python() -> None:
+    """runner 必须 -u 运行（stdout 行缓冲，task.log 实时可见——0.1.10「无日志输出」根因）。"""
+    import re
+    from pathlib import Path as _P
+
+    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    text = source.read_text(encoding="utf-8")
+    assert re.search(r'py_exe\(\)\)\s*,\s*"-u"', text), "start_task 必须 -u 启动 runner"
+
+
+def test_qr_logs_are_existence_only() -> None:
+    """出码日志只记存在性 + private 路径；绝不打印二维码 URL/token（三月七格式红线）。"""
+    from pathlib import Path as _P
+
+    for rel in ("app/engine/task/runner.py", "app/engine/task/executor.py", "app/engine/start_cloud.py"):
+        text = (_P(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+        assert "login-platform/mobile.html" not in text
+        assert "二维码图像" not in text
+        assert "?tk=" not in text

@@ -19,6 +19,9 @@ RESIDUAL = ["三月七", "星穹铁道", "星铁", "开拓力", "每日实训", 
 # 引擎代码的星铁协议残留（比中文词更硬的 URL/选择器/键名标记）
 ENGINE_RESIDUAL = ["sr.mihoyo.com", "#mihoyo-login-platform-iframe", "clgm_web_app_settings_hkrpg_cn",
     "googlechromelabs",
+    "login-platform/mobile.html",
+    "二维码图像",
+    "?tk=",
                    "hkrpg", "sr.mihoyo", "mihoyo-login"]
 # 允许出现的行（版权归属 / 基座链接）
 ALLOWED = ["Nosafari", "moesnow", "March7thAssistant", "三月七基座文档", "基座", "m7a-naruto-fnos"]
