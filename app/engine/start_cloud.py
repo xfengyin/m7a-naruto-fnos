@@ -43,6 +43,7 @@ BROWSER_FLAGS = (
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
     "--disable-extensions",
+    "--disable-infobars",
     "--mute-audio",
     "--window-size=1280,720",
     "--lang=zh-CN",
@@ -106,6 +107,7 @@ class StartCloudController:
         self.debug_port = _pick_free_port()
         self.driver: Any = None  # selenium WebDriver，懒加载
         self._launched = False
+        self._login_miss = 0  # 0.1.13：连续未命中登录按钮计数（~20s 后 dump 页面诊断）
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
         self._log = log or (lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
@@ -165,10 +167,37 @@ class StartCloudController:
             ) from exc
         self._launched = True
 
+    def driver_alive(self) -> bool:
+        """浏览器连接是否存活（死连接不再每 2 秒假报「未找到登录按钮」）。"""
+        if self.driver is None:
+            return False
+        try:
+            self.driver.execute_script("return 1;")
+            return True
+        except Exception:  # noqa: BLE001 - 连接失效/进程退出
+            return False
+
+    def relaunch(self, *, headless: bool = True) -> bool:
+        """浏览器进程退出后重启（0.1.13：避免对死连接无限轮询刷屏）。"""
+        try:
+            if self.driver is not None:
+                self.driver.quit()
+        except Exception:  # noqa: BLE001 - 死连接 quit 可能报错，忽略
+            pass
+        self.driver = None
+        self._launched = False
+        try:
+            self.launch(headless=headless)
+            self._log("[login] 浏览器已重启（CDP 端口 %d）" % self.debug_port)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self._log("[login] 浏览器重启失败：%s" % exc)
+            return False
+
     # ---- 登录与二维码 ----
 
     LOGIN_BUTTON_JS = r"""
-(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
   const sel=['#start-login-box .login-btn','.login-btn','button.login-btn','a.login-btn',
              '[class*=login][class*=btn]','[class*=avatar][class*=login]'];
@@ -182,7 +211,7 @@ class StartCloudController:
 """
 
     QR_IFRAME_JS = r"""
-(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
   const hosts=[];
   for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
@@ -194,22 +223,51 @@ class StartCloudController:
 """
 
     LOGIN_OK_JS = r"""
-(() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
   const btn=document.querySelector('#start-login-box .login-btn,.login-btn');
   if (btn && vis(btn)) return false;
   return !!document.querySelector('.user-nick,.nick-name,[class*=user][class*=name]'); })()
 """
 
+    # 0.1.13：连续未命中登录按钮后 dump 页面现状（红线：URL 只记 host+path 不记 query/token，
+    # 按钮只记短文本、域名可记——供真机校准选择器）。
+    PAGE_DIAG_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && r.width>0 && r.height>0; }
+  const out={title:(document.title||'').slice(0,80)};
+  try{ const u=new URL(location.href); out.host=u.hostname; out.path=u.pathname; }catch(e){ out.host=''; out.path=''; }
+  const btns=[];
+  for (const el of Array.from(document.querySelectorAll('button,a,div[role=button],span,[class*=btn]')).filter(vis)){
+    const t=(el.innerText||el.alt||'').trim();
+    if(t && t.length<24 && !btns.includes(t)) btns.push(t);
+    if(btns.length>=12) break;
+  }
+  out.buttons=btns;
+  const hosts=[];
+  for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
+    try{ hosts.push(new URL(f.src).hostname); }catch(e){}
+  }
+  out.iframe_hosts=hosts.slice(0,8);
+  return out; })()
+"""
+
     def ensure_login_dialog(self) -> bool:
         """打开 START 登录弹层（有登录按钮才点；已登录不动）；点击后等 OAuth iframe。"""
         if self._evaluate_bool(self.LOGIN_OK_JS):
+            self._login_miss = 0
             self._log("[login] 已登录（无需弹层）")
             return False
         rect = self._evaluate_rect(self.LOGIN_BUTTON_JS)
         if rect is None:
-            self._log("[login] 未找到登录按钮（等待 START 页面加载…）")
+            self._login_miss += 1
+            if self._login_miss >= 10:  # ~20s（2s 轮询）仍未命中 → dump 页面诊断
+                self._login_miss = 0
+                self._dump_page_diagnostics()
+            else:
+                self._log("[login] 未找到登录按钮（等待 START 页面加载…）")
             return False
+        self._login_miss = 0
         x, y, w, h = rect
         self._log("[login] 找到登录按钮 rect=[%d,%d,%d,%d]，点击" % (x, y, w, h))
         self.driver.execute_script(
@@ -269,7 +327,7 @@ class StartCloudController:
             return False
         try:
             self.driver.execute_script(
-                "(() => { const b=[...document.querySelectorAll('button,a,div[role=button]')]"
+                "return (() => { const b=[...document.querySelectorAll('button,a,div[role=button]')]"
                 ".find(e => /启动游戏|进入游戏/.test((e.innerText||'').trim()) && (e.innerText||'').trim().length<12);"
                 " if (b) b.click(); return !!b; })()"
             )
@@ -293,7 +351,7 @@ class StartCloudController:
             return False
         try:
             return bool(self.driver.execute_script(
-                "(() => { const v=document.querySelector('video'),c=document.querySelector('canvas');"
+                "return (() => { const v=document.querySelector('video'),c=document.querySelector('canvas');"
                 " return !!(v && v.videoWidth>0) || !!(c && c.width>0); })()"
             ))
         except Exception:  # noqa: BLE001
@@ -359,6 +417,23 @@ class StartCloudController:
         if isinstance(value, list) and len(value) == 4:
             return [int(v) for v in value]
         return None
+
+    def _dump_page_diagnostics(self) -> None:
+        """连续未命中登录按钮后 dump 页面现状（红线内：只记域名/文本/存在性）。"""
+        value = self._evaluate(self.PAGE_DIAG_JS)
+        if not isinstance(value, dict):
+            self._log("[login] 页面诊断：求值失败（浏览器可能无响应）")
+            return
+        title = str(value.get("title") or "?").strip() or "?"
+        host = str(value.get("host") or "?").strip() or "?"
+        path = str(value.get("path") or "").strip()
+        buttons = value.get("buttons") or []
+        hosts = value.get("iframe_hosts") or []
+        self._log("[login] 页面诊断: title=%s url=%s%s 可见按钮候选=[%s] iframe_hosts=[%s]" % (
+            title, host, path,
+            ",".join(str(b) for b in buttons[:8]),
+            ",".join(str(h) for h in hosts[:8]),
+        ))
 
     @staticmethod
     def _crop_png(png: bytes, x: int, y: int, w: int, h: int) -> bytes:
