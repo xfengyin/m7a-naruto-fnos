@@ -1519,8 +1519,15 @@ async function runTask(id) {
   if (!await askConfirm('运行任务', '运行「' + ((TASKS.find((t) => t[0] === id) || [id,id])[1]) + '」？')) return;
   const r = await api('/api/task/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({task:id})});
   const d = await r.json().catch(() => ({}));
+  const name = (TASKS.find((t) => t[0] === id) || [id, id])[1];
   const msg = $('task-msg'); if (msg) msg.textContent = r.ok ? '已启动' : (d.error || '启动失败');
-  if (r.ok) { switchPage('running'); runStartedAt = Date.now(); startRunningPoll(); }
+  if (r.ok) {
+    toast('已启动：' + name);
+    switchPage('running'); runStartedAt = Date.now(); startRunningPoll();
+  } else {
+    // 失败信息必须在当前页可见：之前只写任务页 task-msg，概览/运行页点击会「没反应」
+    toast((d.error || '启动失败') + '（' + name + '）', true);
+  }
   setTimeout(refreshStatus, 1200);
 }
 async function loadLogs() {
