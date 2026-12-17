@@ -22,6 +22,10 @@ ENGINE_RESIDUAL = ["sr.mihoyo.com", "#mihoyo-login-platform-iframe", "clgm_web_a
 # 允许出现的行（版权归属 / 基座链接）
 ALLOWED = ["Nosafari", "moesnow", "March7thAssistant", "三月七基座文档", "基座", "m7a-naruto-fnos"]
 ENGINE_ALLOWED = ["assert_no_bypass", "AutomationControlled", "stealth"]  # 黑名单/注释形态
+# AGPL 源头资产标记（narutomobile 仅借流程思想；复制其资产/代码结构必红）。
+# 概念讨论行（借鉴/思想/AGPL/参考仓）放行。
+AGPL_RESIDUAL = ["SharedNode", "assets/tasks", "custom/reco", "pipeline.json", "MaaFw/pipeline", "recognition/roi"]
+AGPL_ALLOWED = ["借鉴", "思想", "AGPL", "参考", "ref-narutomobile", "概念", "narutomobile"]
 
 
 def main() -> int:
@@ -58,6 +62,9 @@ def main() -> int:
             for word in ENGINE_RESIDUAL:
                 if word in line and not any(a in line for a in ENGINE_ALLOWED + ALLOWED):
                     fails.append(f"{py.name}:{i}: 引擎残留「{word}」")
+            for word in AGPL_RESIDUAL:
+                if word in line and not any(a in line for a in AGPL_ALLOWED + ENGINE_ALLOWED):
+                    fails.append(f"{py.name}:{i}: AGPL 源头资产标记「{word}」")
     for f in fails:
         print(f"PANEL-STATIC: FINDING {f}")
     if fails:
