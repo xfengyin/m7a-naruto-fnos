@@ -107,17 +107,27 @@ class StartCloudExecutor(ClickExecutor):
 
         return RapidOcrDetector(frame_provider=self.frame_provider())
 
-    def enter_game(self, *, timeout: int = 60) -> bool:
-        """0.1.16：进游戏桥接——登录后点「启动游戏」→切新窗口→等 video/canvas。
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
+        """0.1.17：进游戏桥接——真实点击「启动游戏」→ /game/ 窗口 → 画面就绪。
 
-        0.1.15 缺此桥接：runner/collect 的 `getattr(executor, "enter_game", None)`
-        恒为 None → 登录后直奔 pipeline、从未进游戏（22:27/04:00 实证）。
-        与 ensure_start_login 同一条惰性起浏览器路径（_ensure_controller）。
-        注意：进游戏后 controller.driver 已 switch 到游戏新窗口，content_rect/
-        frame_provider 取的就是游戏窗口（锚点点击/采集都以游戏画面为基准）。
+        0.1.16 假成功（真机实证）：JS .click() 不触发跳转、详情页 canvas 假阳性，
+        导致 content_rect/frame_provider 仍是详情页画面——本版由 controller 改为
+        CDP 真实鼠标点击 + URL/窗口判定 + 排队识别（详见 start_cloud.enter_game）。
+        timeout=进游戏页（拿到 /game/ 窗口）；ready_timeout=画面就绪（排队可数十分钟，
+        实测约 25min，默认 1800s）。失败原因可区分：见 last_enter["reason"]，
+        "queue_timeout" = 排队未轮到。
+        返回后调用方必须立刻开始动作（游戏长时间不操作会被踢出，真机实测）。
         """
         ctl = self._ensure_controller()
-        return ctl.enter_game(timeout=timeout)
+        return ctl.enter_game(timeout=timeout, ready_timeout=ready_timeout)
+
+    @property
+    def last_enter(self) -> dict[str, Any] | None:
+        """最近一次 enter_game 诊断（controller.last_enter；未起控制器为 None）。"""
+        ctl = self._controller
+        if ctl is None:
+            return None
+        return getattr(ctl, "last_enter", None)
 
     def ensure_start_login(self, *, scan_timeout: int = SCAN_TIMEOUT_SECONDS) -> bool:
         """登录闸：起浏览器 → START → 出二维码（private/0700）→ 等扫码（人工）。

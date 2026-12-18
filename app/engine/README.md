@@ -16,7 +16,11 @@
    面板 `_debug_port` 靠 `--naruto-daily-engine` 标记 + `--remote-debugging-port` 抓帧）；
 2. `ensure_login_dialog()` + `extract_qr()` + `save_qr(png)`：出码（private/0700，扫码人工）；
 3. `login_ok()` 轮询登录态；`save_cookies()/load_cookies()`：profile 持久化；
-4. `enter_game()`：点「启动游戏」→ 新窗口 → video/canvas 就绪（start.qq.com/game/arm-game/）。
+4. `enter_game(timeout, ready_timeout)`：CDP 真实鼠标点击「启动游戏」（0.1.16 的 JS
+   .click() 不触发跳转、详情页 canvas 假阳性——已修）→ 等 /game/ 新窗口/tab（或同标签
+   跳转，以 URL 含 `/game/` 判定）→ 等 video/canvas 就绪（start.qq.com/game/arm-game/；
+   排队可能数十分钟，每 ~30s 打位次，超时区分「排队未轮到」）。失败原因见
+   `executor.last_enter["reason"]`；返回后调用方必须立刻开始动作（长时间不操作会被踢出）。
 
 ## 安全红线（比上游更严）
 

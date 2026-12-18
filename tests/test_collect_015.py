@@ -27,7 +27,7 @@ class FakeExecutor:
     def ensure_start_login(self, *, scan_timeout: int = 60) -> bool:
         return True
 
-    def enter_game(self, timeout: int = 60) -> bool:
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
         return True
 
 
@@ -93,4 +93,3 @@ def test_detector_ocr_items_return_boxes() -> None:
     assert hasattr(det, "ocr_items")
     # 无 OCR 模型时 _ensure_ocr 抛错被吞 → 返回 []（接口契约）
     assert det.ocr_items((0, 0, 100, 100)) == []
-

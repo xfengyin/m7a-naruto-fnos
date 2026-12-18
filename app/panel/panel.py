@@ -892,6 +892,9 @@ def start_task(task_id):
     # 此处 running+alive 才拦——真悬死（如驱动获取挂起）由 ensure_chromedriver 前置防止。
     if state.get("status") == "running" and process_alive(state.get("pid")):
         return False, "已有任务在运行：%s" % state.get("name", state.get("task"))
+    # 0.1.17 采集互斥：collect 采集中禁止运行任务（防另起 chromium 抢 profile 顶掉采集）
+    if collecting_active():
+        return False, "采集进行中，禁止运行任务（collect 采集中）"
     cleanup_browser()
     env = build_env({
         "TZ": os.environ.get("TZ", "Asia/Shanghai"),
@@ -1710,6 +1713,25 @@ def manual_nav_enabled() -> bool:
     return False
 
 
+def collecting_active() -> bool:
+    """0.1.17 采集互斥：DATA/collecting.lock 存在且 pid 存活 → 采集中。"""
+    lock = DATA / "collecting.lock"
+    if not lock.is_file():
+        return False
+    try:
+        payload = json.loads(lock.read_text(encoding="utf-8"))
+        pid = int(payload.get("pid") or 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)  # 探活：进程存在才认采集中（残留锁不拦）
+    except OSError:
+        return False
+    return True
+
+
 def _ws_click(port: int, x: int, y: int) -> bool:
     """经 CDP 把一次鼠标点击转发到 start.qq.com 目标页（人工导航采集辅助）。
 
@@ -2229,6 +2251,7 @@ class Handler(BaseHTTPRequestHandler):
                 "auth_enabled": bool(current_password()),
                 "panel_version": panel_version(),
                 "arch": platform.machine(),
+                "collecting": collecting_active(),
                 "source_version": (latest_run() or {}).get("version") or state.get("source_version") or "",
             })
             return

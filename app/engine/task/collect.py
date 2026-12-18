@@ -76,7 +76,10 @@ def collect_anchor(
     frames: int,
     cold_starts: int,
     confirm: bool,
+    round_prompts: tuple[str, ...] | None = None,
 ) -> int:
+    """采集单锚点。round_prompts：每轮提示后缀（批次采集第 2/3 轮用「离开再进入目标页」，
+    默认 None = 原「进入目标页」语义，collect.py 单锚点契约不变）。"""
     if anchor_id not in ANCHOR_IDS:
         print(f"COLLECT-REJECTED: 未定稿锚点 {anchor_id}", file=sys.stderr)
         return 2
@@ -103,8 +106,12 @@ def collect_anchor(
     per_cold_hits: dict[int, list[tuple[int, int]]] = {}
     all_boxes: list[tuple[int, int, int, int]] = []
     for cold in range(1, cold_starts + 1):
-        wait_user(confirm, "[collect] 第 %d/%d 轮：请在游戏画面里进入「%s」目标页，就位后确认（冷启动轮）" % (
-            cold, cold_starts, hint))
+        if round_prompts and cold - 1 < len(round_prompts):
+            action = round_prompts[cold - 1]
+        else:
+            action = "进入"
+        wait_user(confirm, "[collect] 第 %d/%d 轮：请在游戏画面里%s「%s」目标页，就位后确认（冷启动轮）" % (
+            cold, cold_starts, action, hint))
         got = 0
         attempts = 0
         while got < frames and attempts < frames + 6:
@@ -167,6 +174,48 @@ def collect_anchor(
     return 0
 
 
+def _acquire_collecting_lock(data_dir: Path) -> Path:
+    """0.1.17 采集互斥：写 DATA/collecting.lock（含 pid），面板 /api/status 据此暴露
+    collecting=true、start_task 据此拒绝运行任务（防误触「开始完整运行」顶掉采集浏览器）。"""
+    lock = data_dir / "collecting.lock"
+    lock.write_text(
+        json.dumps({"pid": os.getpid(), "started_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                   ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        os.chmod(lock, 0o600)
+    except OSError:
+        pass
+    return lock
+
+
+def _release_collecting_lock(data_dir: Path) -> None:
+    lock = data_dir / "collecting.lock"
+    try:
+        lock.unlink()
+    except OSError:
+        pass
+
+
+def _reset_session_dir(session_dir: Path) -> None:
+    """0.1.17：重跑自清该锚点 session 中间产物（保留目录结构），避免新旧轮帧混淆。"""
+    if not session_dir.exists():
+        return
+    for name in ("session.json", "candidates.json"):
+        p = session_dir / name
+        try:
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    frames = session_dir / "frames"
+    if frames.is_dir():
+        for f in frames.glob("*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="锚点真机采集（stage5 证据生成）")
     parser.add_argument("--anchor", required=True)
@@ -186,15 +235,37 @@ def main() -> int:
     if os.environ.get("NARUTO_EXECUTOR") != "1":
         print("COLLECT-REJECTED: 采集必须 NARUTO_EXECUTOR=1（真实浏览器）", file=sys.stderr)
         return 2
+    lock = _acquire_collecting_lock(data_dir)
+    print("[collect] 采集互斥已开（collecting.lock pid=%d，面板将拒绝运行任务）" % os.getpid())
+    try:
+        return _run_collect(data_dir, qr_file, args)
+    finally:
+        _release_collecting_lock(data_dir)
+        print("[collect] 采集互斥已释放")
+
+
+def _run_collect(data_dir: Path, qr_file: Path, args: argparse.Namespace) -> int:
+    _reset_session_dir(args.session)
     executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
     print("[collect] 连接 START 会话（已登录不扫码）…")
     if not executor.ensure_start_login(scan_timeout=60):
         print("COLLECT-REJECTED: 登录闸未放行（会话未建立）", file=sys.stderr)
         return 3
     print("[collect] 登录成功，进入游戏…")
-    if not executor.enter_game(timeout=60):
-        print("COLLECT-REJECTED: 进游戏失败（未等到 video/canvas）", file=sys.stderr)
+    # 0.1.17：真实点击「启动游戏」→ /game/ 窗口（timeout）→ 画面就绪
+    # （ready_timeout，排队可数十分钟）；失败原因可区分（queue_timeout=排队未轮到）。
+    if not executor.enter_game(timeout=60, ready_timeout=1800):
+        _le = getattr(executor, "last_enter", None) or {}
+        _reason = str(_le.get("reason") or "unknown")
+        if _reason == "queue_timeout":
+            _q = _le.get("queue")
+            _pos = "（最后位次=%s）" % _q["position"] if isinstance(_q, dict) and _q.get("position") is not None else ""
+            print("COLLECT-REJECTED: 进游戏失败：排队未轮到%s" % _pos, file=sys.stderr)
+        else:
+            print("COLLECT-REJECTED: 进游戏失败（%s）" % _reason, file=sys.stderr)
         return 3
+    # content_rect 在切窗后重取（0.1.16 假成功时取到的是详情页 1280x720）
+    print("[collect] 已进入游戏画面（切窗后 content_rect=%s）" % (executor.content_rect(),))
     detector = executor.detector() if hasattr(executor, "detector") else None
     if detector is None:
         from engine.task.detector import RapidOcrDetector  # noqa: PLC0415
