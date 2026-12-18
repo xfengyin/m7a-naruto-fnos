@@ -1713,6 +1713,20 @@ def manual_nav_enabled() -> bool:
     return False
 
 
+def _nav_audit(x: int, y: int, result: str) -> None:
+    """0.1.19：人工导航审计——每次 /api/nav/click 都写一行（含失败分支），只记坐标/结果。
+
+    0.1.15 只在成功转发时写审计，403/400/503/502 全不留痕（故障无现场可查）。
+    本函数各出口都调用：result=ok / 403_manual_nav_off / 400_bad_args /
+    503_no_cdp / 502_no_target。红线：只记 ts、x、y、result（参数解析失败 x/y=-1），
+    不记页面内容、URL、二维码值、账号密码（沿用不记码值纪律）。
+    """
+    LOGS.mkdir(parents=True, exist_ok=True)
+    with CDP_INPUT_LOG.open("a", encoding="utf-8") as fh:
+        fh.write("manual_click ts=%s x=%d y=%d source=manual result=%s\n" % (
+            now_text(), int(x), int(y), result))
+
+
 def collecting_active() -> bool:
     """0.1.17 采集互斥：DATA/collecting.lock 存在且 pid 存活 → 采集中。"""
     lock = DATA / "collecting.lock"
@@ -2406,6 +2420,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/nav/click":
             if not manual_nav_enabled():
+                _nav_audit(-1, -1, "403_manual_nav_off")
                 self.send_json(403, {"ok": False, "error": "manual_nav 未开启（采集辅助默认关闭）"})
                 return
             try:
@@ -2413,23 +2428,25 @@ class Handler(BaseHTTPRequestHandler):
                 x = int(payload["x"])
                 y = int(payload["y"])
             except (ValueError, KeyError, TypeError):
+                _nav_audit(-1, -1, "400_bad_args")
                 self.send_json(400, {"ok": False, "error": "参数非法：需要 {x, y} 整数像素坐标"})
                 return
             if x < 0 or y < 0:
+                _nav_audit(x, y, "400_bad_args")
                 self.send_json(400, {"ok": False, "error": "参数非法：坐标不能为负"})
                 return
             # 截图原始像素 → 游戏页 CSS 坐标：截图即整页 viewport（DPR=1），
             # 图片 naturalWidth 与游戏视口一致时坐标直接透传（前端已按比例换算）。
             port = _debug_port()
             if not port:
+                _nav_audit(x, y, "503_no_cdp")
                 self.send_json(503, {"ok": False, "error": "未找到引擎浏览器（CDP 端口）"})
                 return
             if not _ws_click(port, x, y):
+                _nav_audit(x, y, "502_no_target")
                 self.send_json(502, {"ok": False, "error": "未找到 start.qq.com 页面或转发失败"})
                 return
-            LOGS.mkdir(parents=True, exist_ok=True)
-            with CDP_INPUT_LOG.open("a", encoding="utf-8") as fh:
-                fh.write("manual_click ts=%s x=%d y=%d source=manual\n" % (now_text(), x, y))
+            _nav_audit(x, y, "ok")
             self.send_json(200, {"ok": True, "x": x, "y": y})
             return
         if path == "/api/backup":
