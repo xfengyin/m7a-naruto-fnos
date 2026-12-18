@@ -60,6 +60,8 @@ def main() -> int:
             with tarfile.open(Path(td) / "app.tgz", "r:*") as at:
                 names = at.getnames()
                 report["app_entries"] = len(names)
+                if "NOTICE" not in names:
+                    problems.append("app.tgz 缺 NOTICE（三方来源署名）")
                 if any("__pycache__" in n or n.endswith(".pyc") for n in names):
                     problems.append("app.tgz 含 __pycache__/.pyc")
                 # VERSION（fnpack 把 app/* 解到 app.tgz 根部，不带 app/ 前缀）
