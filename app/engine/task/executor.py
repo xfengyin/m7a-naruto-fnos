@@ -101,6 +101,24 @@ class StartCloudExecutor(ClickExecutor):
                 return None
         return _frame
 
+    def detector(self):
+        """0.1.15 采集端：真机 OCR 检测器（frame_provider 注入），供 collect.py 用。"""
+        from engine.task.detector import RapidOcrDetector  # noqa: PLC0415
+
+        return RapidOcrDetector(frame_provider=self.frame_provider())
+
+    def enter_game(self, *, timeout: int = 60) -> bool:
+        """0.1.16：进游戏桥接——登录后点「启动游戏」→切新窗口→等 video/canvas。
+
+        0.1.15 缺此桥接：runner/collect 的 `getattr(executor, "enter_game", None)`
+        恒为 None → 登录后直奔 pipeline、从未进游戏（22:27/04:00 实证）。
+        与 ensure_start_login 同一条惰性起浏览器路径（_ensure_controller）。
+        注意：进游戏后 controller.driver 已 switch 到游戏新窗口，content_rect/
+        frame_provider 取的就是游戏窗口（锚点点击/采集都以游戏画面为基准）。
+        """
+        ctl = self._ensure_controller()
+        return ctl.enter_game(timeout=timeout)
+
     def ensure_start_login(self, *, scan_timeout: int = SCAN_TIMEOUT_SECONDS) -> bool:
         """登录闸：起浏览器 → START → 出二维码（private/0700）→ 等扫码（人工）。
 

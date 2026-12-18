@@ -41,6 +41,14 @@ ROUND_FAILED = "failed"
 ROUND_BLOCKED = "blocked"
 
 
+def _dedupe_reason(exc: Exception, prefix: str) -> str:
+    """reason 去重：pipeline 已带 `anchor_unverified:` 前缀时不再重复包（0.1.15 日志整洁）。"""
+    text = str(exc)
+    if text.startswith(prefix + ":"):
+        return text
+    return f"{prefix}: {text}"
+
+
 class TaskTimeout(RuntimeError):
     pass
 
@@ -144,7 +152,7 @@ class RoundFlow:
                 continue
             except UnverifiedAnchor as exc:
                 record.status = STATE_BLOCKED
-                record.reason = f"anchor_unverified: {exc}"
+                record.reason = _dedupe_reason(exc, "anchor_unverified")
                 round_state = ROUND_BLOCKED
                 break
             except TaskTimeout as exc:
@@ -157,7 +165,7 @@ class RoundFlow:
                 record.status = STATE_DONE
             except UnverifiedAnchor as exc:
                 record.status = STATE_BLOCKED
-                record.reason = f"anchor_unverified: {exc}"
+                record.reason = _dedupe_reason(exc, "anchor_unverified")
                 round_state = ROUND_BLOCKED
                 break
             except TaskTimeout as exc:
