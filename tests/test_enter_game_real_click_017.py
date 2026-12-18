@@ -101,30 +101,41 @@ def _cdp_pressed(d: FakeDriver) -> list[dict[str, Any]]:
 
 
 def test_enter_game_uses_cdp_real_click_on_button_center(tmp_path: Path) -> None:
-    """0.1.17 根因 1：不用 JS .click()，用 CDP 真实鼠标事件打在按钮中心。"""
+    """0.1.17 根因 1：不用 JS .click()，用 CDP 真实鼠标事件打在按钮中心。
+
+    0.1.19 注：点击后窗口等待已延至 180s（生产排队设计，见 test_window_dump_019），
+    「无新窗口」的失败分类改由 _dump_window_failure 直接验证（下两个用例），
+    本用例走成功路径快速验证点击行为本身。
+    """
     d = FakeDriver()
-    d.click_opens_game = False  # 点击后不开新 tab（模拟 0.1.16 不跳转，仅验点击行为）
+    d.canvas_ready = True  # 点击后开游戏 tab + 画面就绪 → 快速成功
     ctl = _ctl(d, tmp_path)
-    ok = ctl.enter_game(timeout=1, ready_timeout=1)
-    assert ok is False
+    ok = ctl.enter_game(timeout=5, ready_timeout=5)
+    assert ok is True
     kinds = [p["type"] for cmd, p in d.cdp_calls if cmd == "Input.dispatchMouseEvent"]
     assert kinds == ["mousePressed", "mouseReleased"], "必须 mousePressed+mouseReleased 一对"
     pressed = _cdp_pressed(d)
     assert pressed, "必须发出 Input.dispatchMouseEvent mousePressed"
     # 按钮 rect=[100,100,200,50] → 中心 (200, 125)
     assert pressed[0]["x"] == 200 and pressed[0]["y"] == 125
-    assert ctl.last_enter and ctl.last_enter["reason"] == "no_game_window"
+    assert ctl.last_enter and ctl.last_enter["reason"] == "canvas_ready"
 
 
 def test_no_new_window_never_returns_true_even_with_detail_canvas(tmp_path: Path) -> None:
-    """根因 2+3 回归：没有 /game/ 新窗口时不得返回 True，哪怕详情页 canvas 就绪。"""
+    """根因 2+3 回归：没有 /game/ 新窗口时不得返回 True，哪怕详情页 canvas 就绪。
+
+    0.1.19 注：生产上点击后窗口等待延至 180s 再 dump 分类（queued_in_page /
+    no_window_with_modal / no_window_unknown，见 test_window_dump_019）；本用例
+    直接调用失败分类 + URL 门联合，快速验证「无新窗口 + 详情页 canvas ≠ 成功」。
+    """
     d = FakeDriver()
-    d.click_opens_game = False
     d.canvas_ready = True  # 详情页横幅 canvas（0.1.16 假阳性来源）
     ctl = _ctl(d, tmp_path)
-    ok = ctl.enter_game(timeout=1, ready_timeout=1)
-    assert ok is False
-    assert ctl.last_enter and ctl.last_enter["reason"] == "no_game_window"
+    assert ctl._canvas_ready() is False, "详情页 canvas 不得算就绪（URL 门联合）"
+    ctl.last_enter = {"phase": "window", "reason": "pending", "ok": False, "queue": None}
+    ok = ctl._dump_window_failure(set())
+    assert ok is False, "无 /game/ 新窗口时必须失败（不得因详情页 canvas 假成功）"
+    assert ctl.last_enter["reason"] in ("no_window_unknown", "no_window_with_modal")
 
 
 def test_canvas_ready_gated_by_game_url(tmp_path: Path) -> None:
@@ -147,14 +158,17 @@ def test_game_window_switch_and_canvas_ready_returns_true(tmp_path: Path) -> Non
 
 
 def test_new_tab_that_is_not_game_page_not_accepted(tmp_path: Path) -> None:
-    """新 tab 不是游戏页（广告/空白）→ 不得切过去当成功。"""
+    """新 tab 不是游戏页（广告/空白）→ 不得切过去当成功（URL 门联合，快速直验）。"""
     d = FakeDriver()
     d.canvas_ready = True
-    d.new_tab_url = "https://ads.example.com/promo"
     ctl = _ctl(d, tmp_path)
-    ok = ctl.enter_game(timeout=1, ready_timeout=1)
-    assert ok is False
-    assert ctl.last_enter and ctl.last_enter["reason"] == "no_game_window"
+    # 造一个非游戏页的新 tab（广告），_switch_to_game_window 必须不把它当成功
+    d.handles.append("h-ad")
+    d.urls["h-ad"] = "https://ads.example.com/promo"
+    assert ctl._switch_to_game_window({"h-detail"}) is False, "非 /game/ 新 tab 不得算进游戏页"
+    ctl.last_enter = {"phase": "window", "reason": "pending", "ok": False, "queue": None}
+    assert ctl._dump_window_failure({"h-detail"}) is False
+    assert ctl.last_enter["reason"] == "no_window_unknown"
 
 
 def test_queue_timeout_reports_queue_not_reached(tmp_path: Path) -> None:
