@@ -167,6 +167,48 @@ def collect_anchor(
     return 0
 
 
+def _acquire_collecting_lock(data_dir: Path) -> Path:
+    """0.1.17 采集互斥：写 DATA/collecting.lock（含 pid），面板 /api/status 据此暴露
+    collecting=true、start_task 据此拒绝运行任务（防误触「开始完整运行」顶掉采集浏览器）。"""
+    lock = data_dir / "collecting.lock"
+    lock.write_text(
+        json.dumps({"pid": os.getpid(), "started_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                   ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        os.chmod(lock, 0o600)
+    except OSError:
+        pass
+    return lock
+
+
+def _release_collecting_lock(data_dir: Path) -> None:
+    lock = data_dir / "collecting.lock"
+    try:
+        lock.unlink()
+    except OSError:
+        pass
+
+
+def _reset_session_dir(session_dir: Path) -> None:
+    """0.1.17：重跑自清该锚点 session 中间产物（保留目录结构），避免新旧轮帧混淆。"""
+    if not session_dir.exists():
+        return
+    for name in ("session.json", "candidates.json"):
+        p = session_dir / name
+        try:
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    frames = session_dir / "frames"
+    if frames.is_dir():
+        for f in frames.glob("*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="锚点真机采集（stage5 证据生成）")
     parser.add_argument("--anchor", required=True)
@@ -186,6 +228,17 @@ def main() -> int:
     if os.environ.get("NARUTO_EXECUTOR") != "1":
         print("COLLECT-REJECTED: 采集必须 NARUTO_EXECUTOR=1（真实浏览器）", file=sys.stderr)
         return 2
+    lock = _acquire_collecting_lock(data_dir)
+    print("[collect] 采集互斥已开（collecting.lock pid=%d，面板将拒绝运行任务）" % os.getpid())
+    try:
+        return _run_collect(data_dir, qr_file, args)
+    finally:
+        _release_collecting_lock(data_dir)
+        print("[collect] 采集互斥已释放")
+
+
+def _run_collect(data_dir: Path, qr_file: Path, args: argparse.Namespace) -> int:
+    _reset_session_dir(args.session)
     executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
     print("[collect] 连接 START 会话（已登录不扫码）…")
     if not executor.ensure_start_login(scan_timeout=60):
