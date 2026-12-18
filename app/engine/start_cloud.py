@@ -470,6 +470,22 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; })()
 """
 
+    # 0.1.18：按钮未命中时的页面诊断——URL + 前 5 个可见候选文案（截断 20 字），
+    # 区分「页面没渲染完（SPA 登录后重渲染晚）」与「选择器不对（文案不同）」。
+    ENTER_DIAG_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
+  const out={url:(location.href||'').slice(0,120), ready:document.readyState};
+  const cands=[];
+  for (const el of Array.from(document.querySelectorAll('body *')).filter(vis)){
+    const t=(el.innerText||el.alt||'').trim().replace(/\s+/g,' ');
+    if (t && t.length<24 && !cands.includes(t)) cands.push(t.slice(0,20));
+    if (cands.length>=5) break;
+  }
+  out.candidates=cands;
+  return out; })()
+"""
+
     # 0.1.17：排队识别（游戏页排队时没有 video/canvas，文案含「排队/等候/当前玩家」）。
     # 兼容同源 iframe（arm-game 可能用 iframe 承载游戏/排队内容）；跨域 iframe 静默跳过。
     QUEUE_TEXT_JS = r"""
@@ -521,13 +537,22 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
             self.last_enter["reason"] = "already_on_game"
             self._log("[enter] 已在游戏页（/game/），直接等画面就绪")
         else:
-            rect = self._evaluate_rect(self.ENTER_BUTTON_JS)
+            # 0.1.18：登录后先在游戏详情页（登录可能重渲染/跳 home），再轮询按钮。
+            self._ensure_detail_page()
+            rect = self._poll_enter_button(timeout)
             if rect is None:
                 self.last_enter["reason"] = "no_button"
-                self._log("[enter] 未找到「启动游戏/进入游戏」按钮（等待页面加载…）")
+                diag = self._evaluate(self.ENTER_DIAG_JS)
+                if isinstance(diag, dict):
+                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：url=%s ready=%s 候选=[%s]" % (
+                        str(diag.get("url") or "?"), str(diag.get("ready") or "?"),
+                        ",".join(str(c) for c in (diag.get("candidates") or [])[:5])))
+                else:
+                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
                 return False
             x, y, w, h = rect
-            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]，CDP 真实鼠标点击中心" % (x, y, w, h))
+            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]（第 %d 次轮询命中），CDP 真实鼠标点击中心" % (
+                x, y, w, h, self._enter_polls))
             try:
                 self._dispatch_click(x + w // 2, y + h // 2)
             except Exception as exc:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
@@ -575,6 +600,49 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
             self.last_enter["reason"] = "ready_timeout"
             self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % int(time.monotonic() - started))
         return False
+
+    def _ensure_detail_page(self) -> None:
+        """0.1.18：登录放行后确保当前在游戏详情页（登录可能重渲染/跳到 home）。"""
+        try:
+            url = self.driver.current_url or ""
+        except Exception:  # noqa: BLE001
+            return
+        if "/webgame/gamedetail/700724" in url or GAME_PATH in url:
+            return
+        self._log("[enter] 登录后不在游戏详情页（url=%s），navigate 回 %s" % (
+            url.split("?")[0][:80], START_URL.split("?")[0]))
+        try:
+            self.driver.get(START_URL)
+        except Exception as exc:  # noqa: BLE001
+            self._log("[enter] navigate 回详情页失败：%s" % type(exc).__name__)
+            return
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                if self.driver.execute_script("return document.readyState;") == "complete":
+                    return
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.5)
+
+    def _poll_enter_button(self, timeout: int) -> list[int] | None:
+        """0.1.18：按钮定位加重试——每秒轮询至 timeout（SPA 登录后重渲染晚，
+        fast-fail 一次都不等 → no_button 假阴性，真机 15:41/15:49 复现）。"""
+        self._enter_polls = 0
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._enter_polls += 1
+            rect = self._evaluate_rect(self.ENTER_BUTTON_JS)
+            if rect is not None:
+                return rect
+            if self._enter_polls % 5 == 1:  # 每 5 次（~5s）记一行，不刷屏
+                try:
+                    url = (self.driver.current_url or "").split("?")[0][:80]
+                except Exception:  # noqa: BLE001
+                    url = "?"
+                self._log("[enter] 等待「启动游戏」按钮…（第 %d 次，url=%s）" % (self._enter_polls, url))
+            time.sleep(1)
+        return None
 
     def _on_game_page(self) -> bool:
         """当前窗口是否已是 /game/ 游戏页（进游戏页判据，兼容同标签跳转）。"""
