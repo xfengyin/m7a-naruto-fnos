@@ -76,7 +76,10 @@ def collect_anchor(
     frames: int,
     cold_starts: int,
     confirm: bool,
+    round_prompts: tuple[str, ...] | None = None,
 ) -> int:
+    """采集单锚点。round_prompts：每轮提示后缀（批次采集第 2/3 轮用「离开再进入目标页」，
+    默认 None = 原「进入目标页」语义，collect.py 单锚点契约不变）。"""
     if anchor_id not in ANCHOR_IDS:
         print(f"COLLECT-REJECTED: 未定稿锚点 {anchor_id}", file=sys.stderr)
         return 2
@@ -103,8 +106,12 @@ def collect_anchor(
     per_cold_hits: dict[int, list[tuple[int, int]]] = {}
     all_boxes: list[tuple[int, int, int, int]] = []
     for cold in range(1, cold_starts + 1):
-        wait_user(confirm, "[collect] 第 %d/%d 轮：请在游戏画面里进入「%s」目标页，就位后确认（冷启动轮）" % (
-            cold, cold_starts, hint))
+        if round_prompts and cold - 1 < len(round_prompts):
+            action = round_prompts[cold - 1]
+        else:
+            action = "进入"
+        wait_user(confirm, "[collect] 第 %d/%d 轮：请在游戏画面里%s「%s」目标页，就位后确认（冷启动轮）" % (
+            cold, cold_starts, action, hint))
         got = 0
         attempts = 0
         while got < frames and attempts < frames + 6:
