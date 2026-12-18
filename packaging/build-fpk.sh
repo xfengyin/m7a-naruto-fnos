@@ -19,9 +19,9 @@ trap 'rm -rf "$WORK"' EXIT
 PROJ="$WORK/proj"
 mkdir -p "$PROJ"
 
-echo "== 装入 FPK 载荷（manifest/app/cmd/config/wizard/ICONs/LICENSE）"
+echo "== 装入 FPK 载荷（manifest/app/cmd/config/wizard/ICONs/LICENSE/NOTICE）"
 cp -a "$ROOT/manifest" "$ROOT/app" "$ROOT/cmd" "$ROOT/config" "$ROOT/wizard" \
-      "$ROOT/ICON.PNG" "$ROOT/ICON_256.PNG" "$ROOT/LICENSE" "$PROJ/"
+      "$ROOT/ICON.PNG" "$ROOT/ICON_256.PNG" "$ROOT/LICENSE" "$ROOT/NOTICE" "$PROJ/"
 find "$PROJ" -name '__pycache__' -type d -prune -exec rm -rf {} +
 find "$PROJ" -name '*.pyc' -delete
 

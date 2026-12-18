@@ -73,6 +73,9 @@ def _findings(root: Path) -> list[str]:
             fails.append("NOTICE 未声明 AGPL-3.0")
         if "§13" not in n_text:
             fails.append("NOTICE 缺 GPLv3 §13 组合作品说明")
+    build = root / "packaging" / "build-fpk.sh"
+    if build.exists() and '"$ROOT/NOTICE"' not in build.read_text(encoding="utf-8", errors="replace"):
+        fails.append("build-fpk.sh 未把 NOTICE 装入 FPK 载荷（包内须含 NOTICE）")
     readme = root / "README.md"
     r_text = readme.read_text(encoding="utf-8", errors="replace") if readme.exists() else ""
     if not any(a in r_text for a in AGPL_ATTR):
@@ -186,7 +189,18 @@ def main() -> int:
                 if not any("未带 AGPL-3.0 署名" in x for x in _findings(tmp5)):
                     print("SELF-TEST: FAIL（模板无署名引用未被检出）")
                     return 1
-        print("SELF-TEST: PASS（未改动树 PASS + 4 组负对照全部检出）")
+            # 负对照 5：build-fpk.sh 去掉 NOTICE → 必红（包内缺 NOTICE）
+            with tempfile.TemporaryDirectory() as td6:
+                tmp6 = Path(td6)
+                _copy_for_selftest(tmp6)
+                bf = tmp6 / "packaging" / "build-fpk.sh"
+                bf.parent.mkdir(parents=True, exist_ok=True)
+                bt = (ROOT / "packaging" / "build-fpk.sh").read_text(encoding="utf-8")
+                (bf).write_text(bt.replace('"$ROOT/NOTICE"', '"$ROOT/README.md"'), encoding="utf-8")
+                if not any("build-fpk.sh 未把 NOTICE" in x for x in _findings(tmp6)):
+                    print("SELF-TEST: FAIL（build-fpk.sh 去 NOTICE 未被检出）")
+                    return 1
+        print("SELF-TEST: PASS（未改动树 PASS + 5 组负对照全部检出）")
         return 0
 
     fails = _findings(ROOT)
