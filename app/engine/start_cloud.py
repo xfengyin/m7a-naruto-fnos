@@ -446,15 +446,27 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
     # 0.1.17：「启动游戏」按钮定位（滚动到可见后取视口 rect）。
     # JS .click() 在 START 实测不触发跳转（0.1.16 假成功根因 1），只用来定位/滚动，
     # 实际点击走 CDP Input.dispatchMouseEvent（与 StartCloudExecutor.click 同款）。
+    # 0.1.18：真机 DOM 实证——按钮是 DIV（launch-box/launch-btn-container-label 等，
+    # 无 role=button），文本在最内层 DIV（launch-btn-text，88×30）；旧选择器
+    # button/a/div[role=button]/span/img 不覆盖 → no_button。改遍历 body * 按文本匹配，
+    # 取最小面积命中元素（内层文本节点），避免命中含「不消耗云游戏时长 启动游戏」的外层。
     ENTER_BUTTON_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
-  const cands=[...document.querySelectorAll('button,a,div[role=button],span,img')].filter(vis);
-  const b=cands.find(e => /启动游戏|进入游戏/.test((e.innerText||e.alt||'').trim())
-    && (e.innerText||'').trim().length<12);
-  if(!b) return null;
-  b.scrollIntoView({block:'center', inline:'center'});
-  const r=b.getBoundingClientRect();
+  const hits=[];
+  for (const el of Array.from(document.querySelectorAll('body *')).filter(vis)){
+    const t=(el.innerText||el.alt||'').trim();
+    if (/启动游戏|进入游戏|开始游戏/.test(t) && t.length<12){
+      const r=el.getBoundingClientRect();
+      hits.push({el: el, area: r.width*r.height, x:Math.floor(r.x), y:Math.floor(r.y),
+                 w:Math.ceil(r.width), h:Math.ceil(r.height)});
+    }
+  }
+  if(!hits.length) return null;
+  hits.sort((a,b)=>a.area-b.area);  // 最小面积 = 最内层文本节点（launch-btn-text）
+  const b=hits[0];
+  b.el.scrollIntoView({block:'center', inline:'center'});
+  const r=b.el.getBoundingClientRect();
   return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; })()
 """
 
