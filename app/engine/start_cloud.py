@@ -6,7 +6,9 @@
 - 登录：START 登录弹层 `.login-btn` → QQ OAuth graph.qq.com iframe（旧 spike qrrefresh_probe
   已验证的路径）→ 二维码只写 **DATA/private/（0700）**（panel.py 已改读 private，取证红线）；
 - 扫码人工完成：只出码 + 轮询登录态，不自动登录、不点确认；
-- 进游戏：登录后点「启动游戏」→ 新窗口 video/canvas（start.qq.com/game/arm-game/）；
+- 进游戏：登录后 CDP 真实鼠标点击「启动游戏」（JS .click() 不触发跳转，0.1.16 假成功
+  实证）→ 等 /game/ 新窗口/tab（或同标签跳转）→ 等 video/canvas 就绪
+  （start.qq.com/game/arm-game/；排队可能数十分钟，每 ~30s 打位次，超时区分「排队未轮到」）；
 - profile 复用旧方案 private/profiles/s2-webpc-6（run6 登录态，若在可免重扫）。
 
 安全红线（比上游更严）：**不注入** `--disable-blink-features=AutomationControlled` 等任何
@@ -29,6 +31,7 @@ from typing import Any
 
 START_URL = "https://start.qq.com/webgame/gamedetail/700724"
 GAME_ENTRY_URL = "https://start.qq.com/game/arm-game/"
+GAME_PATH = "/game/"  # 进游戏页 URL 判据（arm-game 同标签/新 tab 都含此路径）
 
 # 面板 _debug_port() 按 cmdline 含 "naruto" + --remote-debugging-port= 找引擎浏览器抓帧。
 ENGINE_MARKER = "--naruto-daily-engine"
@@ -108,6 +111,8 @@ class StartCloudController:
         self.driver: Any = None  # selenium WebDriver，懒加载
         self._launched = False
         self._login_miss = 0  # 0.1.13：连续未命中登录按钮计数（~20s 后 dump 页面诊断）
+        # 0.1.17：enter_game 诊断（phase/reason/queue/ok），供调用方区分「排队未轮到」等失败
+        self.last_enter: dict[str, Any] | None = None
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
         self._log = log or (lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
@@ -438,39 +443,214 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
 
     # ---- 进游戏 ----
 
-    def enter_game(self, timeout: int = 60) -> bool:
-        """登录后点「启动游戏」，切到新窗口并等 video/canvas 就绪。"""
+    # 0.1.17：「启动游戏」按钮定位（滚动到可见后取视口 rect）。
+    # JS .click() 在 START 实测不触发跳转（0.1.16 假成功根因 1），只用来定位/滚动，
+    # 实际点击走 CDP Input.dispatchMouseEvent（与 StartCloudExecutor.click 同款）。
+    ENTER_BUTTON_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
+  const cands=[...document.querySelectorAll('button,a,div[role=button],span,img')].filter(vis);
+  const b=cands.find(e => /启动游戏|进入游戏/.test((e.innerText||e.alt||'').trim())
+    && (e.innerText||'').trim().length<12);
+  if(!b) return null;
+  b.scrollIntoView({block:'center', inline:'center'});
+  const r=b.getBoundingClientRect();
+  return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; })()
+"""
+
+    # 0.1.17：排队识别（游戏页排队时没有 video/canvas，文案含「排队/等候/当前玩家」）。
+    # 兼容同源 iframe（arm-game 可能用 iframe 承载游戏/排队内容）；跨域 iframe 静默跳过。
+    QUEUE_TEXT_JS = r"""
+return (() => { let t=(document.body&&document.body.innerText||'').replace(/\s+/g,' ');
+  for (const f of Array.from(document.querySelectorAll('iframe'))) {
+    try { if (f.contentDocument && f.contentDocument.body) {
+      t += ' ' + (f.contentDocument.body.innerText||'').replace(/\s+/g,' '); } } catch(e) {} }
+  if (!/排队|等候|当前玩家/.test(t)) return null;
+  const m=t.match(/第\s*(\d+)\s*位/);
+  return { queued:true, position:m?parseInt(m[1],10):null, sample:t.slice(0,160) }; })()
+"""
+
+    # 0.1.17：画面就绪收紧——video.videoWidth>0 或 canvas 尺寸>0（含同源 iframe）。
+    # 与 _canvas_ready() 的 /game/ URL 门联合用，消灭详情页 canvas 假阳性。
+    CANVAS_READY_JS = r"""
+return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.querySelector('canvas');
+  return (v && v.videoWidth>0 && v.videoHeight>0) || (c && c.width>0 && c.height>0); }
+  if (readyIn(document)) return true;
+  for (const f of Array.from(document.querySelectorAll('iframe'))) {
+    try { if (f.contentDocument && readyIn(f.contentDocument)) return true; } catch(e) {} }
+  return false; })()
+"""
+
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
+        """登录后真实点击「启动游戏」→ 等 /game/ 窗口 → 等 video/canvas 就绪。
+
+        0.1.17 修复（真机实证，0.1.16 是假成功）：
+        - 0.1.16 用 JS .click() 点「启动游戏」不触发跳转（10s+ URL 仍是 gamedetail）；
+        - 随即 _canvas_ready() 命中详情页横幅 canvas → 假 True，采集/runner 全部采错画面。
+        本版：JS 只负责定位按钮 rect（getBoundingClientRect，不在首屏先 scrollIntoView），
+        实际点击走 CDP Input.dispatchMouseEvent（mousePressed+mouseReleased 打在按钮中心）；
+        进游戏页以「新窗口 handle 差集 + URL 含 /game/」判定（兼容同标签跳转），切过去后
+        不再回旧窗口；画面就绪仅在 /game/ 窗口判定；排队时每 ~30s 打位次日志。
+
+        两段语义：timeout=进游戏页（拿到 /game/ 窗口，秒级）；ready_timeout=画面就绪
+        （排队可能数十分钟，实测约 25min，默认 1800s）。超时区分原因：
+        last_enter["reason"] = "queue_timeout"（排队未轮到，带最后位次）/ "ready_timeout"。
+
+        返回后调用方必须立刻开始动作——游戏长时间不操作会被踢出（真机实测）。
+        """
         if not self.driver:
+            self.last_enter = {"phase": "window", "reason": "no_driver", "ok": False, "queue": None}
+            self._log("[enter] 浏览器未启动，无法进游戏")
             return False
-        try:
-            self.driver.execute_script(
-                "return (() => { const b=[...document.querySelectorAll('button,a,div[role=button]')]"
-                ".find(e => /启动游戏|进入游戏/.test((e.innerText||'').trim()) && (e.innerText||'').trim().length<12);"
-                " if (b) b.click(); return !!b; })()"
-            )
-        except Exception:  # noqa: BLE001
-            return False
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if len(self.driver.window_handles) >= 2:
-                self.driver.switch_to.window(self.driver.window_handles[-1])
-                break
-            time.sleep(1)
-        deadline = time.monotonic() + timeout
+        self.last_enter = {"phase": "window", "reason": "pending", "ok": False, "queue": None}
+        handles_before = set(self._safe_handles())
+        if self._on_game_page():
+            # 重入/同标签跳转：已在游戏页，直接等画面（不再点击、不再切窗口）
+            self.last_enter["reason"] = "already_on_game"
+            self._log("[enter] 已在游戏页（/game/），直接等画面就绪")
+        else:
+            rect = self._evaluate_rect(self.ENTER_BUTTON_JS)
+            if rect is None:
+                self.last_enter["reason"] = "no_button"
+                self._log("[enter] 未找到「启动游戏/进入游戏」按钮（等待页面加载…）")
+                return False
+            x, y, w, h = rect
+            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]，CDP 真实鼠标点击中心" % (x, y, w, h))
+            try:
+                self._dispatch_click(x + w // 2, y + h // 2)
+            except Exception as exc:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
+                self.last_enter["reason"] = "click_error"
+                self._log("[enter] CDP 点击失败：%s" % type(exc).__name__)
+                return False
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if self._switch_to_game_window(handles_before):
+                    break
+                time.sleep(1)
+            else:
+                self.last_enter["reason"] = "no_game_window"
+                self._log("[enter] %ds 内未出现 /game/ 窗口（点击后未跳转）" % timeout)
+                return False
+        # 第二段：等画面就绪（排队可能数十分钟，每 ~30s 打位次日志）
+        self.last_enter["phase"] = "ready"
+        queue: dict[str, Any] | None = None
+        started = time.monotonic()
+        deadline = time.monotonic() + ready_timeout
+        last_report = 0.0
         while time.monotonic() < deadline:
             if self._canvas_ready():
+                self.last_enter.update(ok=True, reason="canvas_ready", queue=queue)
+                self._log("[enter] 游戏画面就绪（video/canvas，等待 %ds）" % int(time.monotonic() - started))
                 return True
+            q = self._queue_state()
+            if q is not None:
+                queue = q
+                self.last_enter["queue"] = q
+            if time.monotonic() - last_report >= 30:
+                waited = int(time.monotonic() - started)
+                pos = (queue or {}).get("position")
+                if pos is not None:
+                    self._log("[enter] 排队中：第 %d 位（已等待 %ds）" % (pos, waited))
+                elif queue:
+                    self._log("[enter] 排队中（未取到位次，已等待 %ds）" % waited)
+                last_report = time.monotonic()
             time.sleep(1)
+        if queue:
+            self.last_enter["reason"] = "queue_timeout"
+            self._log("[enter] 超时：排队未轮到（最后位次=%s，等待 %ds）" % (
+                queue.get("position"), int(time.monotonic() - started)))
+        else:
+            self.last_enter["reason"] = "ready_timeout"
+            self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % int(time.monotonic() - started))
         return False
 
-    def _canvas_ready(self) -> bool:
+    def _on_game_page(self) -> bool:
+        """当前窗口是否已是 /game/ 游戏页（进游戏页判据，兼容同标签跳转）。"""
         if not self.driver:
             return False
         try:
-            return bool(self.driver.execute_script(
-                "return (() => { const v=document.querySelector('video'),c=document.querySelector('canvas');"
-                " return !!(v && v.videoWidth>0) || !!(c && c.width>0); })()"
-            ))
+            return GAME_PATH in (self.driver.current_url or "")
+        except Exception:  # noqa: BLE001 - 取 URL 失败按未进游戏处理
+            return False
+
+    def _safe_handles(self) -> list[str]:
+        if not self.driver:
+            return []
+        try:
+            return list(self.driver.window_handles)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _dispatch_click(self, x: int, y: int) -> None:
+        """CDP 真实鼠标事件（与 StartCloudExecutor.click 同款）打在视口坐标。
+
+        0.1.16 用 JS .click() 不触发跳转（真机实证）；真实 mousePressed/mouseReleased
+        会开新 tab 进游戏（真机实证，同一浏览器同一坐标）。
+        """
+        for kind in ("mousePressed", "mouseReleased"):
+            self.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
+                "type": kind,
+                "x": int(x),
+                "y": int(y),
+                "button": "left",
+                "clickCount": 1,
+            })
+
+    def _switch_to_game_window(self, handles_before: set[str]) -> bool:
+        """进游戏页判定：以 URL 含 /game/ 为主，handle 差集为辅。
+
+        - 同标签跳转（当前窗口 URL 已变 /game/）→ True（不切窗口）；
+        - 新开 tab：只在 handle 差集里找 URL 含 /game/ 的新窗口并切过去；
+          切过去后不再回旧窗口（后续 content_rect/frame_provider 都取新窗口）。
+        """
+        if not self.driver:
+            return False
+        try:
+            if GAME_PATH in (self.driver.current_url or ""):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        for h in self._safe_handles():
+            if h in handles_before:
+                continue
+            try:
+                self.driver.switch_to.window(h)
+            except Exception:  # noqa: BLE001 - 切窗失败继续找下一个候选
+                continue
+            try:
+                url = self.driver.current_url or ""
+            except Exception:  # noqa: BLE001
+                url = ""
+            if GAME_PATH in url:
+                self._log("[enter] 已切到游戏窗口（新 tab，URL 含 /game/）")
+                return True
+            # 新窗口不是游戏页（广告/空白）→ 不算成功；留在该窗口由后续轮继续判定
+        return False
+
+    def _queue_state(self) -> dict[str, Any] | None:
+        """排队状态：无排队/等候文案返回 None；有则带 position（第 N 位，可能为 null）。"""
+        if not self.driver:
+            return None
+        try:
+            value = self.driver.execute_script(self.QUEUE_TEXT_JS)
+        except Exception:  # noqa: BLE001 - 求值失败按无排队处理
+            return None
+        if isinstance(value, dict) and value.get("queued"):
+            return {"position": value.get("position"), "sample": value.get("sample")}
+        return None
+
+    def _canvas_ready(self) -> bool:
+        """画面就绪判定：只在 /game/ 窗口有效（0.1.17 消灭详情页 canvas 假阳性）。
+
+        详情页自带 canvas（横幅/预览），0.1.16 在此直接返回 True → 假成功；
+        本版先断言当前窗口 URL 含 /game/，再要求 video.videoWidth>0 或 canvas 尺寸>0。
+        """
+        if not self.driver:
+            return False
+        if not self._on_game_page():
+            return False
+        try:
+            return bool(self.driver.execute_script(self.CANVAS_READY_JS))
         except Exception:  # noqa: BLE001
             return False
 

@@ -192,9 +192,20 @@ def main() -> int:
         print("COLLECT-REJECTED: 登录闸未放行（会话未建立）", file=sys.stderr)
         return 3
     print("[collect] 登录成功，进入游戏…")
-    if not executor.enter_game(timeout=60):
-        print("COLLECT-REJECTED: 进游戏失败（未等到 video/canvas）", file=sys.stderr)
+    # 0.1.17：真实点击「启动游戏」→ /game/ 窗口（timeout）→ 画面就绪
+    # （ready_timeout，排队可数十分钟）；失败原因可区分（queue_timeout=排队未轮到）。
+    if not executor.enter_game(timeout=60, ready_timeout=1800):
+        _le = getattr(executor, "last_enter", None) or {}
+        _reason = str(_le.get("reason") or "unknown")
+        if _reason == "queue_timeout":
+            _q = _le.get("queue")
+            _pos = "（最后位次=%s）" % _q["position"] if isinstance(_q, dict) and _q.get("position") is not None else ""
+            print("COLLECT-REJECTED: 进游戏失败：排队未轮到%s" % _pos, file=sys.stderr)
+        else:
+            print("COLLECT-REJECTED: 进游戏失败（%s）" % _reason, file=sys.stderr)
         return 3
+    # content_rect 在切窗后重取（0.1.16 假成功时取到的是详情页 1280x720）
+    print("[collect] 已进入游戏画面（切窗后 content_rect=%s）" % (executor.content_rect(),))
     detector = executor.detector() if hasattr(executor, "detector") else None
     if detector is None:
         from engine.task.detector import RapidOcrDetector  # noqa: PLC0415

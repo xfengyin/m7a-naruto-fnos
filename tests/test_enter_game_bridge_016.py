@@ -18,7 +18,7 @@ class FakeController:
         self.entered = True
         self.driver = object()
 
-    def enter_game(self, timeout: int = 60) -> bool:
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
         self.enter_calls += 1
         return self.entered
 
