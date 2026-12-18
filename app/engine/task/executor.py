@@ -133,10 +133,21 @@ class StartCloudExecutor(ClickExecutor):
         """登录闸：起浏览器 → START → 出二维码（private/0700）→ 等扫码（人工）。
 
         返回 True=START 会话就绪（可继续三任务）；False=超时未登录（本轮 blocked）。
+
+        0.1.19 必修（真机 2026-12-19 00:00 连跑 3 次全挂）：
+        入口先判登录态——已登录绝不点「登录」按钮、绝不开弹层、绝不生成二维码
+        （否则弹层+全屏遮罩挡住「启动游戏」，enter_game 点击打遮罩 → no_game_window）。
+        放行前一律 close_login_dialog()：无论「本来已登录」还是「扫码成功」，
+        弹层都必须清掉再返回，并把「弹层已关闭」写日志。
         """
         if self._login_done:
             return True
         ctl = self._ensure_controller()
+        # 0.1.19：入口先判登录态（有会话 cookie 且页面已渲染出登录态 → 直接放行）
+        if ctl.login_ok():
+            ctl.close_login_dialog()
+            self._login_done = True
+            return True
         deadline = time.monotonic() + scan_timeout
         relaunch_count = 0
         while time.monotonic() < deadline:
@@ -158,6 +169,9 @@ class StartCloudExecutor(ClickExecutor):
                 continue
             try:
                 if ctl.login_ok():
+                    # 0.1.19：放行前必须关弹层（竞态：登录态在弹层后渲染完成，
+                    # 弹层不关会挡住「启动游戏」按钮 → no_game_window）
+                    ctl.close_login_dialog()
                     self._login_done = True
                     return True
                 if not self._qr_saved:

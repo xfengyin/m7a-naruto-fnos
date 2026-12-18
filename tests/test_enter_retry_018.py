@@ -54,6 +54,8 @@ class FakeDriver:
             return self.canvas_ready
         if "排队" in js:  # QUEUE_TEXT_JS
             return self.queue_text
+        if "elementFromPoint" in js:  # HIT_TEST_JS（0.1.19 命中自检）
+            return {"hit": "button", "tag": "DIV"}
         if "启动游戏" in js and "out.url" not in js:  # ENTER_BUTTON_JS
             self._poll += 1
             if self._poll >= self.button_ready_on_poll:

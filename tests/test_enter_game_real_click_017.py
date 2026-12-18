@@ -61,6 +61,8 @@ class FakeDriver:
             return self.canvas_ready
         if "排队" in js:  # QUEUE_TEXT_JS
             return self.queue_text
+        if "elementFromPoint" in js:  # HIT_TEST_JS（0.1.19 命中自检）
+            return {"hit": "button", "tag": "DIV"}
         if "启动游戏" in js:  # ENTER_BUTTON_JS（按钮定位）
             return [100, 100, 200, 50]
         if "innerWidth" in js:  # content_rect 的视口尺寸

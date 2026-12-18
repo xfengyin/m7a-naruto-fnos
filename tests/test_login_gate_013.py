@@ -70,6 +70,10 @@ def test_login_gate_restarts_dead_browser(monkeypatch, tmp_path: Path) -> None:
 
         def login_ok(self) -> bool:
             calls["login_ok"] += 1
+            # 0.1.19：死连接上无法求值登录态——重启活过来后才可能登录成功
+            return self._relaunched >= 2
+
+        def close_login_dialog(self) -> bool:
             return True
 
         def ensure_login_dialog(self) -> bool:
@@ -106,7 +110,7 @@ def test_login_gate_gives_up_after_3_relaunches(monkeypatch, tmp_path: Path) -> 
             return True
 
         def login_ok(self) -> bool:
-            return True
+            return False  # 死连接无法求值登录态（0.1.19 入口判登录态不短路重启路径）
 
     ex = StartCloudExecutor(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png")
     ctl = AlwaysDead()

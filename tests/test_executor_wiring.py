@@ -41,6 +41,10 @@ class FakeController:
     def save_qr(self, png: bytes) -> None:
         self.calls["save"] += 1
 
+    def close_login_dialog(self) -> bool:
+        self.calls["close"] = self.calls.get("close", 0) + 1
+        return True
+
     def launch(self, headless: bool = True) -> None:
         pass
 

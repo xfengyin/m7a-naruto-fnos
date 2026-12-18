@@ -322,6 +322,59 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         found = self._evaluate(self.QR_IFRAME_JS)
         return isinstance(found, list) and len(found) == 4
 
+    def close_login_dialog(self) -> bool:
+        """关闭 START 登录弹层（ESC → 关闭按钮 → 移除 OAuth iframe），并验证无残留。
+
+        0.1.19 必修根因（真机 2026-12-19 00:00 连跑 3 次全挂）：
+        ensure_start_login 在有会话 cookie 时仍先点「登录」按钮把弹层+全屏遮罩打开，
+        随后 login_ok() 变 true 就返回——弹层没关，enter_game 点「启动游戏」打在遮罩上
+        → no_game_window。本方法在登录闸放行前调用，弹层必须清掉再返回：
+        ESC → 关闭按钮 → 移除 OAuth iframe，最后确认 _dialog_open() 为 False。
+        """
+        if not self.driver:
+            return False
+        if not self._dialog_open():
+            self._log("[login] 弹层未开，无需关闭")
+            return True
+        # 1) ESC（QQ OAuth 弹层一般支持 Esc 关闭）
+        try:
+            for kind in ("keyDown", "keyUp"):
+                self.driver.execute_cdp_cmd("Input.dispatchKeyEvent", {
+                    "type": kind, "code": "Escape", "key": "Escape",
+                    "windowsVirtualKeyCode": 27, "nativeVirtualKeyCode": 27,
+                })
+            time.sleep(0.5)
+            if not self._dialog_open():
+                self._log("[login] 登录弹层已关闭（ESC）")
+                return True
+        except Exception:  # noqa: BLE001 - ESC 失败换关闭按钮
+            pass
+        # 2) 关闭按钮
+        try:
+            if self._evaluate_bool(self.CLOSE_DIALOG_BTN_JS):
+                time.sleep(0.5)
+                if not self._dialog_open():
+                    self._log("[login] 登录弹层已关闭（关闭按钮）")
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        # 3) 最后手段：移除 OAuth iframe（遮罩若仍在，由 enter_game 命中自检兜底）
+        try:
+            self.driver.execute_script(
+                "return (() => { let n=0; for (const f of Array.from(document.querySelectorAll('iframe'))){"
+                " try { const h=new URL(f.src).hostname;"
+                " if (h.includes('graph.qq.com')||h.includes('ptlogin2.qq.com')||h.includes('qr.qq.com')){"
+                " f.remove(); n++; } } catch(e){} } return n; })()"
+            )
+            time.sleep(0.3)
+        except Exception:  # noqa: BLE001
+            pass
+        if not self._dialog_open():
+            self._log("[login] 登录弹层已关闭（移除 OAuth iframe）")
+            return True
+        self._log("[login] 弹层关闭失败：OAuth iframe 仍存在")
+        return False
+
     def extract_qr(self) -> bytes | None:
         """从 QQ OAuth iframe 截取二维码 PNG（元素级：只裁二维码元素区域）。
 
@@ -486,6 +539,30 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   return out; })()
 """
 
+    # 0.1.19：点击启动后无新窗口时的现场 dump——URL 域名、readyState、可见弹层/对话框文案
+    # （前 5 条各截 40 字）、排队/等待关键词命中；不记 URL 参数/token/账号（红线）。
+    WINDOW_DUMP_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
+  const out={ready:document.readyState};
+  try{ const u=new URL(location.href); out.host=u.hostname; out.path=u.pathname; }catch(e){ out.host='?'; out.path=''; }
+  const modals=[];
+  const sel=['[role=dialog]','.modal','.dialog','[class*=modal]','[class*=dialog]','.toast','[class*=popup]','[class*=tip]'];
+  for (const q of sel){
+    for (const el of Array.from(document.querySelectorAll(q)).filter(vis)){
+      const t=(el.innerText||'').trim().replace(/\s+/g,' ').slice(0,40);
+      if (t && !modals.includes(t)) modals.push(t);
+      if (modals.length>=5) break;
+    }
+    if (modals.length>=5) break;
+  }
+  out.modals=modals;
+  const text=(document.body&&document.body.innerText||'').replace(/\s+/g,' ');
+  const kw=['排队','等候','正在','加载','维护','时长','次数','人满','稍后','繁忙','挤','失败'];
+  out.keywords=kw.filter(k=>text.includes(k));
+  return out; })()
+"""
+
     # 0.1.17：排队识别（游戏页排队时没有 video/canvas，文案含「排队/等候/当前玩家」）。
     # 兼容同源 iframe（arm-game 可能用 iframe 承载游戏/排队内容）；跨域 iframe 静默跳过。
     QUEUE_TEXT_JS = r"""
@@ -506,6 +583,36 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
   if (readyIn(document)) return true;
   for (const f of Array.from(document.querySelectorAll('iframe'))) {
     try { if (f.contentDocument && readyIn(f.contentDocument)) return true; } catch(e) {} }
+  return false; })()
+"""
+
+    # 0.1.19：点「启动游戏」前的命中自检——elementFromPoint 确认坐标落在按钮（或其子节点）上，
+    # 不是登录弹层的全屏遮罩（真机 2026-12-19 00:00 连跑 3 次：登录弹层没关就去点按钮 →
+    # 点击打在遮罩上 → 60s no_game_window，稳定复现）。向上找祖先按钮文本，找不到即非按钮。
+    HIT_TEST_JS = r"""
+return (() => { const el=document.elementFromPoint(arguments[0],arguments[1]);
+  if(!el) return null;
+  let n=el, depth=0;
+  while (n && n!==document.body && depth<8){
+    const t=(n.innerText||(n.getAttribute&&n.getAttribute('aria-label'))||'').trim();
+    if (/启动游戏|进入游戏|开始游戏/.test(t) && t.length<12) return {hit:'button', tag:n.tagName||''};
+    n=n.parentElement; depth++;
+  }
+  const cls=(el.className&&el.className.toString?el.className.toString():'');
+  return {hit:'other', tag:el.tagName||'', cls:String(cls).slice(0,40)}; })()
+"""
+
+    # 0.1.19：登录弹层关闭——优先 ESC（QQ OAuth 弹层一般支持），其次找关闭按钮。
+    CLOSE_DIALOG_BTN_JS = r"""
+return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  return s.display!=='none' && r.width>0 && r.height>0; }
+  const sel=['.el-dialog__headerbtn','[class*=dialog][class*=close]','[class*=close-btn]',
+             '[class*=icon-close]','button[aria-label*="关闭"]','[class*=modal][class*=close]'];
+  for (const q of sel){ const el=document.querySelector(q);
+    if (el && vis(el)){ el.click(); return true; } }
+  const all=Array.from(document.querySelectorAll('button,a,div[role=button]')).filter(vis);
+  for (const el of all){ const t=(el.getAttribute('aria-label')||el.innerText||'').trim();
+    if (/关闭|取消|Close/.test(t) && t.length<10){ el.click(); return true; } }
   return false; })()
 """
 
@@ -551,23 +658,53 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
                     self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
                 return False
             x, y, w, h = rect
-            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]（第 %d 次轮询命中），CDP 真实鼠标点击中心" % (
-                x, y, w, h, self._enter_polls))
+            cx, cy = x + w // 2, y + h // 2
+            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]（第 %d 次轮询命中），命中自检 (%d,%d)" % (
+                x, y, w, h, self._enter_polls, cx, cy))
+            # 0.1.19：命中自检——坐标必须落在按钮上，不是登录弹层的全屏遮罩。
+            # 真机 3/3 复现：弹层没关 → 点击打遮罩 → 60s no_game_window；这里先关弹层重试，
+            # 仍不中直接报 blocked_by_overlay（不傻等 timeout 秒再报 no_game_window）。
+            hit = self._hit_test(cx, cy)
+            if hit is None or hit.get("hit") != "button":
+                self._log("[enter] 命中自检失败：(x=%d,y=%d) 命中=%s（疑似登录弹层遮罩残留）" % (
+                    cx, cy, hit or "null"))
+                if self.close_login_dialog():
+                    hit2 = self._hit_test(cx, cy)
+                    if hit2 is not None and hit2.get("hit") == "button":
+                        self._log("[enter] 关闭弹层后命中自检通过，继续点击")
+                    else:
+                        self.last_enter["reason"] = "blocked_by_overlay"
+                        self._log("[enter] 关闭弹层后仍被遮挡（命中=%s）→ blocked_by_overlay" % (hit2 or "null"))
+                        return False
+                else:
+                    self.last_enter["reason"] = "blocked_by_overlay"
+                    self._log("[enter] 弹层关闭失败，启动按钮仍被遮挡 → blocked_by_overlay")
+                    return False
+            self._log("[enter] 命中自检通过，CDP 真实鼠标点击中心 (%d,%d)" % (cx, cy))
             try:
-                self._dispatch_click(x + w // 2, y + h // 2)
+                self._dispatch_click(cx, cy)
             except Exception as exc:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
                 self.last_enter["reason"] = "click_error"
                 self._log("[enter] CDP 点击失败：%s" % type(exc).__name__)
                 return False
-            deadline = time.monotonic() + timeout
+            # 0.1.19：点击后等待窗口从 60s 提到 180s（排队可能先不跳转），
+            # 期间每 15s 打一行进度（handles 数），失败前 dump 现场（不猜）。
+            deadline = time.monotonic() + max(timeout, 180)
+            last_report = 0.0
             while time.monotonic() < deadline:
                 if self._switch_to_game_window(handles_before):
                     break
+                if time.monotonic() - last_report >= 15:
+                    waited = int(time.monotonic() - (deadline - max(timeout, 180)))
+                    self._log("[enter] 等待游戏窗口…已 %ds，handles=%d（点击后未跳转，继续等）" % (
+                        waited, len(self._safe_handles())))
+                    last_report = time.monotonic()
                 time.sleep(1)
             else:
-                self.last_enter["reason"] = "no_game_window"
-                self._log("[enter] %ds 内未出现 /game/ 窗口（点击后未跳转）" % timeout)
-                return False
+                # 失败前必须 dump 现场：同标签排队 / 弹层 / 未知，细分原因。
+                # 页内排队 → 继续等窗口（_dump_window_failure 内部处理，窗口出现返回 True）。
+                if not self._dump_window_failure(handles_before):
+                    return False
         # 第二段：等画面就绪（排队可能数十分钟，每 ~30s 打位次日志）
         self.last_enter["phase"] = "ready"
         queue: dict[str, Any] | None = None
@@ -644,6 +781,57 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
             time.sleep(1)
         return None
 
+    def _dump_window_failure(self, handles_before: set[str]) -> None:
+        """0.1.19：点击后无新窗口时的失败现场 dump（不猜）——区分
+        同标签排队（queued_in_page，继续等）/ 弹层（no_window_with_modal，附文案）/
+        未知（no_window_unknown）。返回 True=页内排队且等待期间窗口已出现（调用方继续
+        到就绪段）；False=失败。dump 只记域名/文案，不记 URL 参数/token/账号（红线）。"""
+        try:
+            url = (self.driver.current_url or "").split("?")[0][:80]
+        except Exception:  # noqa: BLE001
+            url = "?"
+        diag = self._evaluate(self.WINDOW_DUMP_JS)
+        ready = "?"
+        modals: list[str] = []
+        keywords: list[str] = []
+        if isinstance(diag, dict):
+            ready = str(diag.get("ready") or "?")
+            modals = [str(m) for m in (diag.get("modals") or [])]
+            keywords = [str(k) for k in (diag.get("keywords") or [])]
+        handles_n = len(self._safe_handles())
+        # 同标签内出现排队/等待关键词 → 视为页内排队，继续等窗口（到 ready_timeout）
+        if any(k in keywords for k in ("排队", "等候", "稍后", "繁忙", "人满")):
+            self.last_enter["reason"] = "queued_in_page"
+            self._log("[enter] 点击后页内出现排队文案（%s）——按同标签排队继续等窗口" % ",".join(keywords[:4]))
+            self._log("[enter] 现场：url=%s ready=%s handles=%d modals=[%s]" % (
+                url, ready, handles_n, ",".join(modals[:3])))
+            return self._wait_window_extended(handles_before)
+        if modals:
+            self.last_enter["reason"] = "no_window_with_modal"
+            self._log("[enter] %ds 内未出现 /game/ 窗口（页内有弹层）：url=%s ready=%s handles=%d modals=[%s]" % (
+                180, url, ready, handles_n, ",".join(modals[:5])))
+            return False
+        self.last_enter["reason"] = "no_window_unknown"
+        self._log("[enter] %ds 内未出现 /game/ 窗口（未知）：url=%s ready=%s handles=%d keywords=%s" % (
+            180, url, ready, handles_n, ",".join(keywords[:5]) or "-"))
+        return False
+
+    def _wait_window_extended(self, handles_before: set[str]) -> bool:
+        """同标签页内排队时继续等窗口（到 ready_timeout）；窗口出现返回 True。"""
+        deadline = time.monotonic() + 1800
+        last_report = 0.0
+        while time.monotonic() < deadline:
+            if self._switch_to_game_window(handles_before):
+                return True
+            if time.monotonic() - last_report >= 30:
+                waited = int(time.monotonic() - (deadline - 1800))
+                self._log("[enter] 页内排队等待窗口…已 %ds，handles=%d" % (waited, len(self._safe_handles())))
+                last_report = time.monotonic()
+            time.sleep(1)
+        self.last_enter["reason"] = "queue_timeout"
+        self._log("[enter] 页内排队超时（1800s 未开窗口）")
+        return False
+
     def _on_game_page(self) -> bool:
         """当前窗口是否已是 /game/ 游戏页（进游戏页判据，兼容同标签跳转）。"""
         if not self.driver:
@@ -675,6 +863,22 @@ return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.queryS
                 "button": "left",
                 "clickCount": 1,
             })
+
+    def _hit_test(self, x: int, y: int) -> dict[str, Any] | None:
+        """elementFromPoint 命中自检：确认 (x, y) 落在「启动游戏」按钮或其子节点上。
+
+        返回 {"hit": "button", ...} 表示命中按钮；{"hit": "other", ...} 表示被遮罩/其它元素
+        挡住；None 表示求值失败（保守按「未命中」处理，由调用方报 blocked_by_overlay）。
+        """
+        if not self.driver:
+            return None
+        try:
+            value = self.driver.execute_script(self.HIT_TEST_JS, int(x), int(y))
+        except Exception:  # noqa: BLE001 - 求值失败按未命中处理
+            return None
+        if isinstance(value, dict) and value.get("hit"):
+            return value
+        return None
 
     def _switch_to_game_window(self, handles_before: set[str]) -> bool:
         """进游戏页判定：以 URL 含 /game/ 为主，handle 差集为辅。
