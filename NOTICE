@@ -1,0 +1,32 @@
+NOTICE
+======
+
+本项目《火影日常小助手》（m7a-naruto-fnos）整体按
+GNU AFFERO GENERAL PUBLIC LICENSE v3（AGPL-3.0）分发。
+
+许可转换说明（GPLv3 §13）
+-----
+本项目的基座代码原按 GPL-3.0 分发；依 GPLv3 §13「与 Affero 通用公共许可组合」，
+组合作品按 AGPL-3.0 分发。AGPL-3.0 §13 网络条款：任何通过网络提供本服务者，
+应向使用者提供相应源码。
+
+三方来源与版权（均保留原版权声明）
+-----
+1. moesnow/March7thAssistant（GPL-3.0）
+   基座：三月七小助手。版权归其作者与贡献者所有。
+   源码：https://github.com/moesnow/March7thAssistant
+
+2. Nosafari/March7thAssistant FNOS 移植版（GPL-3.0）
+   飞牛 NAS 壳层（面板/调度/生命周期/引擎框架）来源。版权归其作者与贡献者所有。
+   源码：https://github.com/Nosafari/March7thAssistant
+
+3. duorua/narutomobile（AGPL-3.0）
+   任务流程与界面信息架构参考来源。版权归其作者与贡献者所有。
+   源码：https://github.com/duorua/narutomobile
+   凡复用了其代码 / UI 资产的目录或文件，均在本文件相应来源条目注明许可与出处；
+   复用部分按 AGPL-3.0 条款随本仓库分发。
+
+其它依赖
+---------
+RapidOCR、Chrome for Testing、PyQt-Fluent-Widgets、ONNX Runtime、OpenVINO 等，
+版权归各自作者与贡献者所有；其许可见各上游项目。

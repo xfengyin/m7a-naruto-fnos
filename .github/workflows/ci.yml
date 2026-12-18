@@ -72,7 +72,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: 面板静态/残留词检查
-        run: python scripts/check_panel_static.py
+        run: python scripts/check_panel_static.py --self-test
 
   build-fpk:
     name: Build FPK (L0 壳包)

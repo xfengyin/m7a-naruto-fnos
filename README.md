@@ -100,15 +100,16 @@ fnpack build
 
 ## 致谢
 
-本项目基于 [March7thAssistant](https://github.com/moesnow/March7thAssistant) 构建，遵循 GPL-3.0。上游版权归其作者和贡献者所有。
+本项目基于 [March7thAssistant](https://github.com/moesnow/March7thAssistant)（GPL-3.0）与 [Nosafari/March7thAssistant FNOS 移植版](https://github.com/Nosafari/March7thAssistant)（GPL-3.0）构建；依 GPLv3 §13，组合作品按 [AGPL-3.0](LICENSE) 分发。上游版权归其作者和贡献者所有。
 
 同时感谢：
 
 - [RapidOCR](https://github.com/RapidAI/RapidOCR)：游戏内文字识别
 - [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/)：内置浏览器与驱动
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)：上游界面组件与交互参考
+- [duorua/narutomobile](https://github.com/duorua/narutomobile)（AGPL-3.0）：任务流程与界面信息架构参考；复用的代码/UI 资产按 AGPL-3.0 带署名
 - `ONNX Runtime`、`OpenVINO`：OCR 和模型推理加速
 
 ## License
 
-[GPL-3.0](LICENSE)
+本项目按 [AGPL-3.0](LICENSE) 分发。基座代码原为 GPL-3.0（moesnow/March7thAssistant 与 Nosafari/March7thAssistant FNOS 移植版），依 GPLv3 §13 与 AGPL-3.0 组合作品按 AGPL-3.0 分发；参考来源 duorua/narutomobile 亦为 AGPL-3.0。详见 [NOTICE](NOTICE)。
