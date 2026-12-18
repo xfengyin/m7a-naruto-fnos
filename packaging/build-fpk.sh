@@ -19,9 +19,10 @@ trap 'rm -rf "$WORK"' EXIT
 PROJ="$WORK/proj"
 mkdir -p "$PROJ"
 
-echo "== 装入 FPK 载荷（manifest/app/cmd/config/wizard/ICONs/LICENSE/NOTICE）"
+echo "== 装入 FPK 载荷（manifest/app/cmd/config/wizard/ICONs/LICENSE，NOTICE 进 app 载荷）"
 cp -a "$ROOT/manifest" "$ROOT/app" "$ROOT/cmd" "$ROOT/config" "$ROOT/wizard" \
-      "$ROOT/ICON.PNG" "$ROOT/ICON_256.PNG" "$ROOT/LICENSE" "$ROOT/NOTICE" "$PROJ/"
+      "$ROOT/ICON.PNG" "$ROOT/ICON_256.PNG" "$ROOT/LICENSE" "$PROJ/"
+cp "$ROOT/NOTICE" "$PROJ/app/NOTICE"   # fnpack 不收录顶层非常规文件，NOTICE 随 app 载荷进包
 find "$PROJ" -name '__pycache__' -type d -prune -exec rm -rf {} +
 find "$PROJ" -name '*.pyc' -delete
 

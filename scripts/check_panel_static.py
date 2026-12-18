@@ -74,8 +74,8 @@ def _findings(root: Path) -> list[str]:
         if "§13" not in n_text:
             fails.append("NOTICE 缺 GPLv3 §13 组合作品说明")
     build = root / "packaging" / "build-fpk.sh"
-    if build.exists() and '"$ROOT/NOTICE"' not in build.read_text(encoding="utf-8", errors="replace"):
-        fails.append("build-fpk.sh 未把 NOTICE 装入 FPK 载荷（包内须含 NOTICE）")
+    if build.exists() and '"$PROJ/app/NOTICE"' not in build.read_text(encoding="utf-8", errors="replace"):
+        fails.append("build-fpk.sh 未把 NOTICE 装入 app 载荷（包内 app.tgz 须含 NOTICE）")
     readme = root / "README.md"
     r_text = readme.read_text(encoding="utf-8", errors="replace") if readme.exists() else ""
     if not any(a in r_text for a in AGPL_ATTR):
@@ -196,7 +196,7 @@ def main() -> int:
                 bf = tmp6 / "packaging" / "build-fpk.sh"
                 bf.parent.mkdir(parents=True, exist_ok=True)
                 bt = (ROOT / "packaging" / "build-fpk.sh").read_text(encoding="utf-8")
-                (bf).write_text(bt.replace('"$ROOT/NOTICE"', '"$ROOT/README.md"'), encoding="utf-8")
+                (bf).write_text(bt.replace('"$PROJ/app/NOTICE"', '"$PROJ/app/README.md"'), encoding="utf-8")
                 if not any("build-fpk.sh 未把 NOTICE" in x for x in _findings(tmp6)):
                     print("SELF-TEST: FAIL（build-fpk.sh 去 NOTICE 未被检出）")
                     return 1
