@@ -18,6 +18,7 @@ jobs:
       - name: py_compile（面板/调度/模式生成）
         run: |
           python -m py_compile app/panel/panel.py app/panel/scheduler.py app/panel/gen_schema_runtime.py app/engine/start_cloud.py app/engine/__init__.py
+          python -m py_compile app/engine/mfa_spike/geometry.py app/engine/mfa_spike/sources.py app/engine/mfa_spike/controller.py app/engine/mfa_spike/actions.py app/engine/mfa_spike/runner.py
       - name: bash -n（生命周期脚本）
         run: |
           bash -n cmd/* scripts/*.sh packaging/*.sh
@@ -158,9 +159,43 @@ jobs:
           PYTHONPATH: app
         run: python -m pytest tests/ -q --tb=short
 
+  mfa-spike:
+    name: MFA Spike (mail offline replay)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install MFA spike deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest "maafw==5.15.0" "Pillow>=10.0"
+      - name: Download OCR model (CI only, gitignored)
+        run: |
+          set -euo pipefail
+          DEST=app/engine/mfa_spike/resource/base/model/ocr
+          mkdir -p "$DEST"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v6/ppocr_v6-small.zip" \
+            -o /tmp/ppocr_v6.zip
+          rm -rf /tmp/ppocr_v6 && mkdir -p /tmp/ppocr_v6
+          unzip -q /tmp/ppocr_v6.zip -d /tmp/ppocr_v6
+          for f in det.onnx rec.onnx keys.txt; do
+            src=$(find /tmp/ppocr_v6 -type f -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "$DEST/$f"
+          done
+          ls -l "$DEST"
+      - name: Run MFA spike offline replay tests
+        env:
+          PYTHONPATH: app
+        run: python -m pytest tests/test_mfa_spike_geometry.py tests/test_mfa_spike_assets.py tests/test_mfa_spike_replay.py -q --tb=short
+
   summary:
     name: CI Summary
-    needs: [lint, panel-static, build-fpk, driver-smoke, test]
+    needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa-spike]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -172,8 +207,10 @@ jobs:
           echo "| Build FPK | ${{ needs.build-fpk.result }} |"
           echo "| Driver Smoke (G11) | ${{ needs.driver-smoke.result }} |"
           echo "| Test (pytest) | ${{ needs.test.result }} |"
+          echo "| MFA Spike (mail offline replay) | ${{ needs.mfa-spike.result }} |"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.panel-static.result }}" = success
           test "${{ needs.build-fpk.result }}" = success
           test "${{ needs.driver-smoke.result }}" = success
           test "${{ needs.test.result }}" = success
+          test "${{ needs.mfa-spike.result }}" = success
