@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,15 @@ class FakeSwitchTo:
 
     def window(self, handle: str) -> None:
         self.driver.current = handle
+
+    def frame(self, frame: Any) -> None:
+        self.driver._frame_depth += 1
+
+    def parent_frame(self) -> None:
+        self.driver._frame_depth -= 1
+
+    def default_content(self) -> None:
+        self.driver._frame_depth = 0
 
 
 class FakeDriver:
@@ -52,6 +62,8 @@ class FakeDriver:
         self.queue_text: dict[str, Any] | None = None
         self.click_opens_game = True
         self.frames = {"h-detail": b"detail-frame", "h-game": b"game-frame"}
+        self._frame_depth = 0
+        self.oauth_challenge = False
 
     @property
     def window_handles(self) -> list[str]:
@@ -63,28 +75,43 @@ class FakeDriver:
 
     def execute_script(self, js: str, *args: Any) -> Any:
         self.script_calls.append(js)
+        if js == StartCloudController.SECURITY_JS:
+            return 'clear'
+        if js == StartCloudController.OAUTH_SECURITY_JS:
+            return 'security_check' if self.oauth_challenge else 'clear'
+        if js == StartCloudController.QR_FRAME_JS:
+            if not self.dialog_open:
+                return 'pending'
+            return ['frame', 285, 142, 715, 400] if self._frame_depth == 0 else 'pending'
+        if js == StartCloudController.QR_ELEMENT_JS:
+            return [469, 290, 87, 87]
+        if js == StartCloudController.QR_CLIP_JS:
+            return list(args[1:5])
+        if js == StartCloudController.DIALOG_ROOT_JS:
+            return 'root' if self.dialog_open and self._frame_depth == 0 else None
         if "videoWidth" in js:  # CANVAS_READY_JS
             return self.canvas_ready
         if "排队" in js:  # QUEUE_TEXT_JS
             return self.queue_text
-        if "f.remove()" in js:  # 移除 OAuth iframe（弹层关闭最后手段）
+        if js == StartCloudController.CLOSE_DIALOG_BTN_JS:
+            if not self.dialog_open:
+                return 'clear'
+            if len(args) < 2 or not args[1]:
+                return 'waiting'
             self.dialog_open = False
-            return 1
-        if "el-dialog" in js:  # CLOSE_DIALOG_BTN_JS
-            if self.dialog_open:
-                self.dialog_open = False
-                return True
-            return False
+            return 'closing'
         if "elementFromPoint" in js and ".click()" in js:  # 登录按钮点击（开弹层）
             self.dialog_open = True
-            return None
+            return True
         if "elementFromPoint" in js:  # HIT_TEST_JS
             if self.hit_blocked or self.dialog_open:
                 return {"hit": "other", "tag": "DIV", "cls": "mask"}
             return {"hit": "button", "tag": "DIV"}
-        if "user-nick" in js:  # LOGIN_OK_JS
-            return bool(self.logged_in or (self.login_ok_after_dialog and self.dialog_open))
-        if "启动游戏" in js:  # ENTER_BUTTON_JS
+        if js == StartCloudController.LOGIN_OK_JS:
+            if self.login_ok_after_dialog and self.dialog_open:
+                self.logged_in = True
+            return self.logged_in
+        if js == StartCloudController.ENTER_BUTTON_JS:
             return None if self.enter_button is None else list(self.enter_button)
         if "扫码登录" in js:  # LOGIN_BUTTON_JS
             return list(self.login_button)
@@ -98,6 +125,9 @@ class FakeDriver:
 
     def execute_cdp_cmd(self, cmd: str, params: dict[str, Any]) -> None:
         self.cdp_calls.append((cmd, params))
+        if cmd == "Page.captureScreenshot":
+            png = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + (87).to_bytes(4, 'big') * 2
+            return {'data': base64.b64encode(png)}
         if cmd == "Input.dispatchKeyEvent" and params.get("key") == "Escape":
             self.dialog_open = False
         if cmd == "Input.dispatchMouseEvent" and params.get("type") == "mouseReleased" and self.click_opens_game:
@@ -132,12 +162,184 @@ def _ex(ctl: StartCloudController, tmp_path: Path) -> StartCloudExecutor:
 
 def _login_click_calls(d: FakeDriver) -> list[str]:
     """断言用的「登录按钮那次点击」= elementFromPoint(...).click() 的 execute_script 调用。"""
-    return [js for js in d.script_calls if "elementFromPoint" in js and ".click()" in js]
+    return [js for js in d.script_calls if "elementFromPoint" in js and "el.click()" in js]
 
 
 def _mouse_pressed(d: FakeDriver) -> list[dict[str, Any]]:
     return [p for cmd, p in d.cdp_calls
             if cmd == "Input.dispatchMouseEvent" and p["type"] == "mousePressed"]
+
+
+def test_stuck_dialog_never_releases_login(tmp_path, monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda _: None)
+    d = FakeDriver()
+    d.logged_in = d.dialog_open = True
+    ctl = _ctl(d, tmp_path)
+    ex = _ex(ctl, tmp_path)
+    attempts = []
+    original = d.execute_script
+
+    def probe(js, *args):
+        if js == ctl.CLOSE_DIALOG_BTN_JS:
+            attempts.append(args[1])
+            return 'waiting'
+        return original(js, *args)
+
+    monkeypatch.setattr(d, 'execute_script', probe)
+    assert not ex.ensure_start_login() and not ex._login_done
+    assert ex.login_failure == 'blocked_by_overlay'
+    assert len(attempts) == 13 and sum(1 for a in attempts if a) == 9
+    assert not d.cdp_calls and not any('.remove(' in js for js in d.script_calls)
+
+
+def test_login_signal_must_survive_close(tmp_path, monkeypatch):
+    d = FakeDriver()
+    ctl = _ctl(d, tmp_path)
+    ex = _ex(ctl, tmp_path)
+    states = iter([True, True, False])
+    monkeypatch.setattr(ctl, 'login_ok', lambda: next(states))
+    assert not ex.ensure_start_login() and not ex._login_done
+    assert ex.login_failure == 'login_unconfirmed' and not d.cdp_calls
+
+
+def test_transient_div_relocates_before_single_click(tmp_path, monkeypatch):
+    d = FakeDriver()
+    d.logged_in = True
+    logs = []
+    ctl = _ctl(d, tmp_path, logs)
+    points = []
+
+    def hit(x, y):
+        points.append((x, y))
+        if len(points) == 1:
+            d.enter_button = [200, 100, 100, 40]
+            return {'hit': 'other', 'tag': 'DIV', 'cls': 'account-secret', 'full': True}
+        return {'hit': 'button'}
+
+    monkeypatch.setattr(ctl, '_hit_test', hit)
+    assert ctl.enter_game(timeout=3, ready_timeout=3)
+    assert points == [(1081, 670), (250, 120), (250, 120)]
+    assert [(p['x'], p['y']) for p in _mouse_pressed(d)] == [(250, 120)]
+    assert 'account-secret' not in ''.join(logs)
+    assert ctl.CLOSE_DIALOG_BTN_JS not in d.script_calls
+
+
+def test_unknown_overlay_challenge_and_failed_probe_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda _: None)
+    for hit, reason, count in (({'hit': 'other', 'tag': 'DIV'}, 'blocked_by_overlay', 13),
+                               ({'hit': 'security_check'}, 'security_check', 1),
+                               (None, 'hit_probe_failed', 1)):
+        d = FakeDriver()
+        d.logged_in = True
+        ctl = _ctl(d, tmp_path)
+        seen = []
+        monkeypatch.setattr(ctl, '_hit_test', lambda *xy: seen.append(xy) or hit)
+        assert not ctl.enter_game(timeout=3)
+        assert ctl.last_enter['phase'] == 'pre_click' and ctl.last_enter['reason'] == reason
+        assert len(seen) == count and not d.cdp_calls
+        assert ctl.CLOSE_DIALOG_BTN_JS not in d.script_calls
+
+
+def test_security_after_launch_stops_without_retry(tmp_path, monkeypatch):
+    from engine.task.executor import start_failure
+
+    for point in ('detail', 'new_tab', 'dump', 'extended', 'queue', 'ready', 'late_ready'):
+        d = FakeDriver()
+        d.logged_in = True
+        d.click_opens_game = point not in ('dump', 'extended')
+        d.canvas_ready = point not in ('queue', 'late_ready')
+        ctl = _ctl(d, tmp_path)
+        original = d.execute_script
+        clock = [0]
+        seen = []
+        monkeypatch.setattr('time.monotonic', lambda: clock[0])
+        monkeypatch.setattr('time.sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+        def probe(js, *args):
+            seen.append(js)
+            if js == ctl.SECURITY_JS:
+                if ((point == 'detail' and d.current == 'h-detail') or
+                        (point == 'new_tab' and d.current == 'h-game') or
+                        (point == 'extended' and ctl.WINDOW_DUMP_JS in seen) or
+                        (point == 'late_ready' and ctl.QUEUE_TEXT_JS in seen)):
+                    return 'security_check'
+            if js == ctl.WINDOW_DUMP_JS:
+                return 'security_check' if point == 'dump' else {'modals': 0, 'queued': True}
+            if js == ctl.QUEUE_TEXT_JS:
+                return 'security_check' if point == 'queue' else {'queued': True, 'position': 1}
+            if js == ctl.CANVAS_READY_JS and point == 'ready':
+                return 'security_check'
+            return original(js, *args)
+
+        monkeypatch.setattr(d, 'execute_script', probe)
+        assert not ctl.enter_game(timeout=2, ready_timeout=5), point
+        phase = 'ready' if point in ('queue', 'ready', 'late_ready') else 'window'
+        assert start_failure(_ex(ctl, tmp_path)) == (phase, 'security_check'), point
+        assert len(_mouse_pressed(d)) == 1 and not ctl.last_enter['ok']
+        assert clock[0] < (181 if point in ('dump', 'extended') else 2)
+
+
+def test_runner_preserves_phase_and_reason(tmp_path, monkeypatch, capsys):
+    import json
+
+    from engine.task import runner
+
+    ex = _ex(_ctl(FakeDriver(), tmp_path), tmp_path)
+    monkeypatch.setattr(runner.sys, 'argv', ['runner', 'main'])
+    monkeypatch.setenv('NARUTO_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(runner, 'resolve_executor', lambda **kw: ex)
+    monkeypatch.setattr(ex, 'ensure_start_login', lambda: True)
+    monkeypatch.setattr(ex, 'enter_game', lambda **kw: False)
+    runs = tmp_path / 'logs' / 'runs'
+    for phase, reason in [('pre_click', 'blocked_by_overlay'), ('pre_click', 'no_button'),
+                          ('dispatch', 'click_error'), ('window', 'no_window_unknown'),
+                          ('window', 'security_check'), ('ready', 'security_check'),
+                          ('ready', 'queue_timeout'), ('ready', 'private-account'),
+                          ('pre_click', 'account_selector_unverified')]:
+        if reason == 'account_selector_unverified':
+            monkeypatch.setattr(ex, 'ensure_start_login', lambda: False)
+            ex.login_failure = reason
+        ex._controller.last_enter = {'phase': phase, 'reason': reason}
+        assert runner.main() == 3
+        active = json.loads((runs / 'active.json').read_text())
+        record = json.loads((runs / (active['id'] + '.json')).read_text())
+        expected = 'unknown' if reason == 'private-account' else reason
+        assert record['state'] == 'blocked' and record['clicks'] == 0
+        assert record['tasks'] == [dict(task='main', status='blocked', phase=phase, reason=expected)]
+        output = capsys.readouterr().out
+        assert f'phase={phase} reason={expected}' in output
+        assert 'private-account' not in output + str(record)
+
+
+def test_navigation_invalidates_login_and_probes_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda _: None)
+    for failing, expected in [('navigation', 'login_unconfirmed'), ('login', 'login_probe_failed'),
+                              ('button', 'button_probe_failed'), ('hit', 'hit_probe_failed'),
+                              ('dispatch', 'click_error')]:
+        d = FakeDriver()
+        d.logged_in = True
+        d.urls[d.current] = 'https://start.qq.com/webgame/home'
+        logs = []
+        ctl = _ctl(d, tmp_path, logs)
+        original = d.execute_script
+
+        def probe(js, *args):
+            if js == ctl.LOGIN_OK_JS and failing == 'navigation' and 'gamedetail' in d.current_url:
+                return False
+            if js == {'login': ctl.LOGIN_OK_JS, 'button': ctl.ENTER_BUTTON_JS, 'hit': ctl.HIT_TEST_JS}.get(failing):
+                raise RuntimeError('private-account')
+            return original(js, *args)
+
+        def fail_dispatch(*args):
+            raise RuntimeError('private-account')
+
+        monkeypatch.setattr(d, 'execute_script', probe)
+        if failing == 'dispatch':
+            monkeypatch.setattr(d, 'execute_cdp_cmd', fail_dispatch)
+        assert not ctl.enter_game(timeout=1, ready_timeout=1)
+        assert ctl.last_enter['phase'] == ('dispatch' if failing == 'dispatch' else 'pre_click')
+        assert ctl.last_enter['reason'] == expected and not d.cdp_calls
+        assert 'private-account' not in ''.join(logs)
 
 
 def test_already_logged_in_never_clicks_login_button(tmp_path: Path) -> None:
@@ -208,6 +410,7 @@ def test_enter_game_closes_dialog_then_clicks_launch(tmp_path: Path) -> None:
 def test_enter_game_hit_test_passes_clicks_directly(tmp_path: Path) -> None:
     """⑤无弹层无遮罩：命中自检直接通过 → CDP 点击（0.1.17 行为不回归）。"""
     d = FakeDriver()
+    d.logged_in = True
     ctl = _ctl(d, tmp_path)
     ok = ctl.enter_game(timeout=5, ready_timeout=5)
     assert ok is True
@@ -233,12 +436,14 @@ def test_failure_reasons_are_distinguishable(tmp_path: Path) -> None:
     assert ctl.last_enter and ctl.last_enter["reason"] == "blocked_by_overlay"
     # no_button：按钮始终不出现
     d2 = FakeDriver()
+    d2.logged_in = True
     d2.enter_button = None
     ctl2 = _ctl(d2, tmp_path)
     ctl2.enter_game(timeout=1, ready_timeout=1)
     assert ctl2.last_enter and ctl2.last_enter["reason"] == "no_button"
     # queue_timeout：排队未轮到
     d3 = FakeDriver()
+    d3.logged_in = True
     d3.canvas_ready = False
     d3.queue_text = {"queued": True, "position": 16, "sample": "第16位"}
     ctl3 = _ctl(d3, tmp_path)

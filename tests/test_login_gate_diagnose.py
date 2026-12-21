@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 from engine.start_cloud import StartCloudController
@@ -19,32 +20,39 @@ def test_controller_logs_steps_without_url_token(tmp_path: Path) -> None:
 
         def execute_script(self, js: str, *args: object) -> object:
             self._script = js
+            if js in (StartCloudController.SECURITY_JS, StartCloudController.OAUTH_SECURITY_JS):
+                return 'clear'
+            if js == StartCloudController.LOGIN_OK_JS:
+                return False
             if "iframe" in js and "hosts" in js:  # QR_IFRAME_JS（含 hosts 诊断）
                 return [0, 0, 200, 300] if self._qr_open else None
-            if "img[src*=qr]" in js:  # QR_ELEMENT_JS（iframe 内）
-                return [0, 0, 100, 100] if self._qr_open else None
-            if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS
-                self._qr_open = True  # 点击（elementFromPoint）后弹层开
+            if js == StartCloudController.QR_FRAME_JS:
+                return 'pending' if self.inside else ['frame', 0, 0, 200, 300]
+            if js in (StartCloudController.QR_ELEMENT_JS, StartCloudController.QR_CLIP_JS):
+                return [0, 0, 100, 100]
+            if "el.click()" in js:
+                self._qr_open = True
+                return True
+            if js == StartCloudController.LOGIN_BUTTON_JS:
                 return [10, 10, 100, 40]
             return None  # LOGIN_OK_JS → 未登录
 
-        def find_elements(self, by, value):  # noqa: ANN001
-            class FakeFrame:
-                def get_attribute(self, name):
-                    return "https://graph.qq.com/oauth2.0/authorize" if name == "src" else ""
-            return [FakeFrame()] if self._qr_open else []
+        inside = False
 
+        @property
         def switch_to(self):
-            class FakeSwitch:
-                def frame(self, frame):  # noqa: ANN001
-                    pass
+            return self
 
-                def default_content(self):
-                    pass
-            return FakeSwitch()
+        def frame(self, frame):
+            self.inside = True
 
-        def get_screenshot_as_png(self) -> bytes:
-            return b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        def default_content(self):
+            self.inside = False
+
+        def execute_cdp_cmd(self, cmd, params):
+            assert cmd == 'Page.captureScreenshot' and not self.inside
+            assert params['clip'] == dict(x=0, y=0, width=100, height=100, scale=1)
+            return {'data': base64.b64encode(b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + (100).to_bytes(4, 'big') * 2)}
 
     ctl = StartCloudController(data_dir=tmp_path, qr_file=tmp_path / "private" / "qrcode_login.png",
                                log=lines.append, browser="/usr/bin/chromium")
@@ -55,17 +63,18 @@ def test_controller_logs_steps_without_url_token(tmp_path: Path) -> None:
     ctl.save_qr(png)
 
     joined = "\n".join(lines)
-    for expect in ("[login] 找到登录按钮", "[login] 登录弹层已开", "[qr] OAuth iframe", "[qr] 二维码已生成 →"):
+    assert str(tmp_path) not in joined and 'rect=' not in joined
+    for expect in ("[login] 找到登录按钮", "[login] 登录弹层已开", "[qr] OAuth iframe", "[qr] 二维码已生成"):
         assert expect in joined, f"缺诊断日志段：{expect}"
     for banned in ("login-platform/mobile.html", "?tk=", "二维码图像", "expire="):
         assert banned not in joined, f"诊断日志不得含码值/URL：{banned}"
 
 
-def test_login_button_js_has_text_fallback() -> None:
-    """登录按钮判定需含文本回退（spike 后 START 页面可能改版/入口为头像或扫码文案）。"""
+def test_login_button_requires_trusted_root_and_text() -> None:
+    """禁止全页同文案回退。"""
     js = StartCloudController.LOGIN_BUTTON_JS
     assert "登录" in js and "扫码登录" in js
-    assert "[class*=login][class*=btn]" in js or "登录|扫码登录" in js
+    assert '#start-login-box .login-btn' in js
 
 
 def test_qr_iframe_js_has_hosts_diagnostic() -> None:

@@ -25,6 +25,15 @@ def load_panel(tmp: Path) -> object:
     return module
 
 
+def test_latest_run_preserves_start_failure(tmp_path: Path) -> None:
+    from engine.task.runner import surface_run
+
+    panel = load_panel(tmp_path)
+    tasks = [dict(task='main', status='blocked', phase='dispatch', reason='click_error')]
+    surface_run(tmp_path, dict(round='blocked', clicks=0, tasks=tasks))
+    assert panel.latest_run()['tasks'] == tasks
+
+
 def test_latest_log_prefers_task_log(tmp_path: Path) -> None:
     """/api/logs 必须优先读 DATA/task.log（start_task 实时写），不再停在「等待输出…」。"""
     panel = load_panel(tmp_path)
@@ -127,10 +136,12 @@ def test_page_diag_dump_after_misses(tmp_path: Path) -> None:
 
     class FakeDriver:
         def execute_script(self, js: str, *args: object) -> object:
-            if "iframe_hosts" in js:  # PAGE_DIAG_JS（含 out.iframe_hosts）
+            if js == StartCloudController.LOGIN_OK_JS:
+                return False
+            if js == StartCloudController.PAGE_DIAG_JS:
                 return {"title": "START云游戏", "host": "start.qq.com",
                         "path": "/webgame/gamedetail/700724",
-                        "buttons": ["登录", "下载"], "iframe_hosts": []}
+                        "start": True, "buttons": 2, "frames": 0, "iframe_hosts": ["private-account"]}
             if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS → 未命中
                 return None
             return None  # LOGIN_OK_JS → 未登录
@@ -143,8 +154,8 @@ def test_page_diag_dump_after_misses(tmp_path: Path) -> None:
     for _ in range(11):  # 10 次 miss 触发 dump，第 11 次再走一轮
         ctl.ensure_login_dialog()
     joined = "\n".join(lines)
-    assert "页面诊断: title=START云游戏 url=start.qq.com/webgame/gamedetail/700724" in joined
-    assert "按钮候选=[登录,下载]" in joined
+    assert '页面诊断: host=start.qq.com 按钮候选=2 iframe=0' in joined
+    assert not any(s in joined for s in ('START云游戏', '/webgame/', 'private-account', '下载'))
     for banned in ("?tk=", "expire=", "二维码图像", "login-platform/mobile.html"):
         assert banned not in joined, f"页面诊断不得含码值/URL token：{banned}"
 

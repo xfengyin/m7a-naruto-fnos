@@ -31,7 +31,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from engine.task.anchors import ANCHOR_IDS  # noqa: E402
-from engine.task.executor import resolve_executor  # noqa: E402
+from engine.task.executor import resolve_executor, start_failure  # noqa: E402
 
 # 锚点 -> OCR 关键词候选（真机 UI 文本校准后定稿；多关键词取最先命中）。
 ANCHOR_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -249,23 +249,16 @@ def _run_collect(data_dir: Path, qr_file: Path, args: argparse.Namespace) -> int
     executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
     print("[collect] 连接 START 会话（已登录不扫码）…")
     if not executor.ensure_start_login(scan_timeout=60):
-        print("COLLECT-REJECTED: 登录闸未放行（会话未建立）", file=sys.stderr)
+        print('COLLECT-REJECTED: 登录闸未放行 phase=%s reason=%s' % start_failure(executor, login=True), file=sys.stderr)
         return 3
-    print("[collect] 登录成功，进入游戏…")
+    print('[collect] 登录标志复核通过，检查启动控件')
     # 0.1.17：真实点击「启动游戏」→ /game/ 窗口（timeout）→ 画面就绪
     # （ready_timeout，排队可数十分钟）；失败原因可区分（queue_timeout=排队未轮到）。
     if not executor.enter_game(timeout=60, ready_timeout=1800):
-        _le = getattr(executor, "last_enter", None) or {}
-        _reason = str(_le.get("reason") or "unknown")
-        if _reason == "queue_timeout":
-            _q = _le.get("queue")
-            _pos = "（最后位次=%s）" % _q["position"] if isinstance(_q, dict) and _q.get("position") is not None else ""
-            print("COLLECT-REJECTED: 进游戏失败：排队未轮到%s" % _pos, file=sys.stderr)
-        else:
-            print("COLLECT-REJECTED: 进游戏失败（%s）" % _reason, file=sys.stderr)
+        print('COLLECT-REJECTED: 进游戏失败 phase=%s reason=%s' % start_failure(executor), file=sys.stderr)
         return 3
     # content_rect 在切窗后重取（0.1.16 假成功时取到的是详情页 1280x720）
-    print("[collect] 已进入游戏画面（切窗后 content_rect=%s）" % (executor.content_rect(),))
+    print('[collect] 已进入游戏画面 phase=ready reason=canvas_ready')
     detector = executor.detector() if hasattr(executor, "detector") else None
     if detector is None:
         from engine.task.detector import RapidOcrDetector  # noqa: PLC0415
