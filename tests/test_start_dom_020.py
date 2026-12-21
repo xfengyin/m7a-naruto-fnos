@@ -88,7 +88,8 @@ main.insertAdjacentHTML('beforeend','<div role="dialog"><button aria-label="关�
 const unconfirmedRoot=Array.from(main.querySelectorAll('[role=dialog]')).pop();
 auth.goneNoRoot=verifiedClose(null,true);
 unconfirmedRoot.remove();
-main.insertAdjacentHTML('beforeend','<div role="dialog"><iframe src="https://graph.qq.com/"></iframe></div>');
+// 无关闭控件的弹层夹具必须保持可见尺寸：移除 iframe 后仍是可见弹层，生产应返回 waiting。
+main.insertAdjacentHTML('beforeend','<div role="dialog" style="width:200px;height:100px"><span>layer</span><iframe src="https://graph.qq.com/"></iframe></div>');
 const noCtrlRoot=Array.from(main.querySelectorAll('[role=dialog]')).pop();
 noCtrlRoot.querySelector('iframe').remove();
 auth.goneNoControl=verifiedClose(noCtrlRoot,true);
