@@ -92,6 +92,43 @@ def _pick_free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+QR_VALID_SUFFIX = ".valid"
+
+
+def qr_valid_marker(qr_file: Path) -> Path:
+    """与码图同目录的有效标记（private/0700）；面板仅凭它确认当前码可用于扫码。"""
+    qr = Path(qr_file)
+    return qr.with_name(qr.name + QR_VALID_SUFFIX)
+
+
+def invalidate_qr_file(qr_file: Path) -> bool:
+    """旧码立即失效：先删有效标记，再删图片；返回是否确认失效。"""
+    marker = qr_valid_marker(qr_file)
+    ok = True
+    try:
+        marker.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        ok = False
+        try:
+            marker.write_bytes(b"")
+        except OSError:
+            pass
+    try:
+        Path(qr_file).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        ok = False
+    try:
+        if marker.exists() or marker.is_symlink() or Path(qr_file).exists() or Path(qr_file).is_symlink():
+            ok = False
+    except OSError:
+        ok = False
+    return ok
+
+
 class StartCloudController:
     """START 云游戏控制器（火影协议层）：起浏览器、出码、轮询登录、进游戏、抓帧。
 
@@ -113,9 +150,26 @@ class StartCloudController:
         self._login_miss = 0  # 0.1.13：连续未命中登录按钮计数（~20s 后 dump 页面诊断）
         # 0.1.17：enter_game 诊断（phase/reason/queue/ok），供调用方区分「排队未轮到」等失败
         self.last_enter: dict[str, Any] | None = None
+        self._login_block: str | None = None
+        self._dialog_root: Any = None
+        self.login_state = 'unknown'
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
         self._log = log or (lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
+
+    @property
+    def login_block(self) -> str | None:
+        return self._login_block
+
+    @login_block.setter
+    def login_block(self, value: str | None) -> None:
+        """任何阻断原因都立即作废旧码，不等下一轮轮询。"""
+        self._login_block = value
+        if value:
+            self.invalidate_qr()
+
+    def invalidate_qr(self) -> bool:
+        return invalidate_qr_file(self.qr_file)
 
     # ---- 浏览器 ----
 
@@ -166,10 +220,8 @@ class StartCloudController:
         service = Service(executable_path=driver_path, log_output=subprocess.DEVNULL)
         try:
             self.driver = webdriver.Chrome(service=service, options=options)
-        except Exception as exc:
-            raise RuntimeError(
-                f"浏览器启动失败（chromedriver={driver_path or '<selenium-manager>'}）：{type(exc).__name__}: {exc}"
-            ) from exc
+        except Exception:
+            raise RuntimeError('浏览器启动失败') from None
         self._launched = True
 
     def driver_alive(self) -> bool:
@@ -190,93 +242,139 @@ class StartCloudController:
         except Exception:  # noqa: BLE001 - 死连接 quit 可能报错，忽略
             pass
         self.driver = None
+        self._dialog_root = None
         self._launched = False
         try:
             self.launch(headless=headless)
-            self._log("[login] 浏览器已重启（CDP 端口 %d）" % self.debug_port)
+            self._log('[login] 浏览器已重启')
             return True
-        except Exception as exc:  # noqa: BLE001
-            self._log("[login] 浏览器重启失败：%s" % exc)
+        except Exception:  # noqa: BLE001
+            self._log("[login] 浏览器重启失败")
             return False
 
     # ---- 登录与二维码 ----
-
-    LOGIN_BUTTON_JS = r"""
-return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && r.width>0 && r.height>0; }
-  const sel=['#start-login-box .login-btn','.login-btn','button.login-btn','a.login-btn',
-             '[class*=login][class*=btn]','[class*=avatar][class*=login]'];
-  for (const q of sel){ const el=document.querySelector(q); if(el && vis(el)){ const r=el.getBoundingClientRect();
-    return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
-  const all=Array.from(document.querySelectorAll('button,a,div[role=button],span,img')).filter(vis);
-  for (const el of all){ const t=(el.innerText||el.alt||'').trim();
-    if (/登录|扫码登录|点击登录/.test(t) && t.length<24){ const r=el.getBoundingClientRect();
-      return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
-  return null; })()
-"""
 
     QR_IFRAME_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
   const hosts=[];
   for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
-    try { const h=new URL(f.src).hostname; hosts.push(h);
-      if (h.includes('graph.qq.com') || h.includes('xui.ptlogin2.qq.com')
-          || h.includes('ssl.ptlogin2.qq.com') || h.includes('qr.qq.com')){
+    try { const u=new URL(f.src), h=u.hostname; hosts.push(h);
+      if (u.protocol==='https:' && ['graph.qq.com','xui.ptlogin2.qq.com',
+          'ssl.ptlogin2.qq.com','qr.qq.com'].includes(h)){
         const r=f.getBoundingClientRect(); return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } }
     catch { /* 跨域 src */ } } if (hosts.length){ return {hosts: hosts}; } return null; })()
 """
 
-    LOGIN_OK_JS = r"""
+    # 只返回布尔值/固定枚举；不把账号、弹层文案或 iframe 地址传到日志。
+    _GUARD_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && r.width>0 && r.height>0; }
-  const btn=document.querySelector('#start-login-box .login-btn,.login-btn');
-  if (btn && vis(btn)) return false;
-  return !!document.querySelector('.user-nick,.nick-name,[class*=user][class*=name]'); })()
-"""
-
-    # 0.1.14：在 OAuth iframe 内定位二维码元素本身（QR <img>/<canvas>），
-    # 只裁码区域——整块 iframe 是 QQ 授权确认页（含文案），观感=「网页展示错误」（真机 OCR 实证）。
-    # 元素坐标相对 iframe 视口，由 _qr_element_rect 叠加 iframe 主页面偏移。
-    QR_ELEMENT_JS = r"""
-return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  if (s.display==='none' || r.width<=0 || r.height<=0) return false;
-  if (e.tagName==='IMG' && !(e.complete && e.naturalWidth>0)) return false;  // 0.1.14：等码图加载完成，防裁白图
-  return true; }
-  const sel=['#qrlogin_img','img.qrImg','img[src*="ptqrshow"]','img[src*="qr"]','img[class*="qr"]',
-             'canvas','#qrcode','.qrcode','[class*="qrcode"] img'];
-  for (const q of sel){ const el=document.querySelector(q);
-    if (el && vis(el)){ const r=el.getBoundingClientRect();
-      if (r.width>=80 && r.height>=80){ return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; } } }
-  const cands=[];
-  for (const el of Array.from(document.querySelectorAll('img,canvas,#qr_area,[class*=qr]')).filter(vis)){
-    const r=el.getBoundingClientRect();
-    if (r.width>=60 && r.height>=60){ cands.push([Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]); }
-    if (cands.length>=6) break;
+  return s.display!=='none' && s.visibility==='visible' && r.width>0 && r.height>0
+    && (!e.checkVisibility || e.checkVisibility({opacityProperty:true,visibilityProperty:true})); }
+  const visible=q=>Array.from(document.querySelectorAll(q)).filter(vis);
+  function challenged(doc){
+    const prompt=/人机|安全验证|安全检查|滑块|拖动拼图|完成验证|验证码|短信验证|异常登录|登录异常|实名|人脸识别|身份验证|captcha|security check|verify you are human/i;
+    const markers='[id*=captcha i],[class*=captcha i],[id*=turing i],[class*=turing i],iframe[src*=captcha i],iframe[src*=turing i],iframe[src*=challenge i],iframe[title*=验证],iframe[title*=captcha i]';
+    if(prompt.test(doc.body?.innerText||'') || Array.from(doc.querySelectorAll(markers)).some(vis)) return true;
+    return Array.from(doc.querySelectorAll('iframe')).filter(vis).some(e=>e.contentDocument && challenged(e.contentDocument));
   }
-  return {candidates: cands}; })()
+  const challenge=challenged(document) || (location.href!=='about:blank' && location.origin!=='https://start.qq.com');
+"""
+    SECURITY_JS = _GUARD_JS + "return challenge?'security_check':'clear'; })()"
+    OAUTH_SECURITY_JS = _GUARD_JS + r"""
+  return challenged(document) || !['https://graph.qq.com','https://xui.ptlogin2.qq.com',
+    'https://ssl.ptlogin2.qq.com','https://qr.qq.com'].includes(location.origin) ? 'security_check' : 'clear'; })()
+"""
+    _ENTRY_JS = _GUARD_JS + r"""
+  const oauth=visible('iframe').filter(f=>{
+    try {return ['https://graph.qq.com','https://xui.ptlogin2.qq.com','https://ssl.ptlogin2.qq.com','https://qr.qq.com'].includes(new URL(f.src).origin);}
+    catch {return false;}
+  });
+  function entry(){
+    if(location.origin!=='https://start.qq.com' || oauth.length || visible('#start-login-box').length!==1) return null;
+    const buttons=visible('#start-login-box .login-btn');
+    if(buttons.length!==1 || buttons[0].closest('[disabled],[aria-disabled=true],dialog,[role=dialog],[aria-modal=true],.modal,.popup')) return null;
+    return /^(登录|扫码登录|点击登录)$/.test(buttons[0].innerText.trim()) ? buttons[0] : null;
+  }
+"""
+    LOGIN_BUTTON_JS = _ENTRY_JS + r"""
+  if(challenge) return 'security_check';
+  const el=entry(); if(!el) return null;
+  const r=el.getBoundingClientRect();
+  return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; })()
+"""
+    LOGIN_CLICK_JS = _ENTRY_JS + r"""
+  if(challenge) return 'security_check';
+  const el=entry(); if(!el || !el.contains(document.elementFromPoint(arguments[0],arguments[1]))) return false;
+  el.click(); return true; })()
+"""
+    # S2/run6：登录后 #start-login-box 消失。本人区域及其昵称选择器待核；
+    # 未核验前不以任意昵称、存储键或登录入口消失放行。不接受页面/用户配置。
+    _ACCOUNT_JS = _ENTRY_JS + r"""
+  const accountSelectors=null;
+  function account(){
+    if(challenge) return 'security_check';
+    if(entry()) return false;
+    if(oauth.length>1) return 'login_unconfirmed';
+    if(accountSelectors && confirmedIdentity()) return true;
+    if(oauth.length===1) return 'authorizing';
+    if(!accountSelectors) return 'account_selector_unverified';
+    return 'login_unconfirmed';
+  }
+  function confirmedIdentity(){
+    if(visible('#start-login-box,.login-btn,[class*=login][class*=btn]').length) return false;
+    const [rootSelector,nickSelector]=accountSelectors;
+    const roots=visible(rootSelector);
+    if(roots.length!==1) return false;
+    const nick=Array.from(roots[0].querySelectorAll(nickSelector)).filter(vis);
+    if(nick.length!==1 || nick[0].closest('[role=dialog],[aria-modal=true],dialog,.modal,.dialog,form')) return false;
+    const t=(nick[0].innerText||'').trim();
+    return !!t && !/^(登录|未登录|请登录|点击登录|加载中|扫码登录)$/.test(t);
+  }
+"""
+    LOGIN_OK_JS = _ACCOUNT_JS + 'return account(); })()'
+
+    # 不把 iframe 地址交给驱动；仅允许唯一可见的受信框，返回元素及其内容区。
+    QR_FRAME_JS = _ENTRY_JS + r"""
+  if(window===window.top ? challenge : challenged(document)) return 'security_check';
+  if(!oauth.length) return visible('iframe').length ? 'ambiguous' : 'pending';
+  if(oauth.length!==1 || visible('iframe').length!==1) return 'ambiguous';
+  const f=oauth[0], r=f.getBoundingClientRect();
+  if(r.width!==f.offsetWidth || r.height!==f.offsetHeight) return 'ambiguous';
+  return [f,r.left+f.clientLeft,r.top+f.clientTop,f.clientWidth,f.clientHeight]; })()
+"""
+    QR_ELEMENT_JS = _GUARD_JS + r"""
+  if(challenged(document)) return 'security_check';
+  if(visible('iframe').length) return 'ambiguous';
+  const imgs=visible('img#qrlogin_img');
+  if(!imgs.length) return 'pending';
+  if(imgs.length!==1) return 'ambiguous';
+  const e=imgs[0], r=e.getBoundingClientRect();
+  if(e.tagName!=='IMG' || !e.complete || !e.naturalWidth || !e.naturalHeight) return 'pending';
+  const u=new URL(e.currentSrc);
+  if(!['https://ssl.ptlogin2.qq.com','https://xui.ptlogin2.qq.com','https://qr.qq.com'].includes(u.origin)
+     || u.pathname!=='/ptqrshow' || r.width<80 || r.width>320 || Math.abs(r.width-r.height)>1) return 'ambiguous';
+  for(const x of [r.left+1,r.left+r.width/2,r.right-1])
+    for(const y of [r.top+1,r.top+r.height/2,r.bottom-1])
+      if(document.elementFromPoint(x,y)!==e) return 'ambiguous';
+  return [r.x,r.y,r.width,r.height]; })()
+"""
+    QR_CLIP_JS = _ENTRY_JS + r"""
+  const [f,x,y,w,h,nested]=arguments;
+  if(nested ? challenged(document) : challenge) return 'security_check';
+  if(oauth.length!==1 || oauth[0]!==f) return null;
+  for(const i of [1,w/2,w-1]) for(const j of [1,h/2,h-1])
+    if(document.elementFromPoint(x+i,y+j)!==f) return null;
+  return nested ? [x,y,w,h] : [x+scrollX,y+scrollY,w,h]; })()
 """
 
-    # 0.1.13：连续未命中登录按钮后 dump 页面现状（红线：URL 只记 host+path 不记 query/token，
-    # 按钮只记短文本、域名可记——供真机校准选择器）。
+    # 诊断在浏览器侧聚合，不传页面文案、路径或未知域名。
     PAGE_DIAG_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
-  const out={title:(document.title||'').slice(0,80)};
-  try{ const u=new URL(location.href); out.host=u.hostname; out.path=u.pathname; }catch(e){ out.host=''; out.path=''; }
-  const btns=[];
-  for (const el of Array.from(document.querySelectorAll('button,a,div[role=button],span,[class*=btn]')).filter(vis)){
-    const t=(el.innerText||el.alt||'').trim();
-    if(t && t.length<24 && !btns.includes(t)) btns.push(t);
-    if(btns.length>=12) break;
-  }
-  out.buttons=btns;
-  const hosts=[];
-  for (const f of Array.from(document.querySelectorAll('iframe')).filter(vis)){
-    try{ hosts.push(new URL(f.src).hostname); }catch(e){}
-  }
-  out.iframe_hosts=hosts.slice(0,8);
-  return out; })()
+  return {start:location.hostname==='start.qq.com',
+    buttons:Array.from(document.querySelectorAll('button,a,[role=button],[class*=btn]')).filter(vis).length,
+    frames:Array.from(document.querySelectorAll('iframe')).filter(vis).length}; })()
 """
 
     def ensure_login_dialog(self) -> bool:
@@ -285,12 +383,18 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         0.1.14 稳定化：登录闸每 2 秒轮询本方法，若不幂等则每轮都点登录、
         弹层每 2 秒重开、二维码每 2 秒刷新——用户无法稳定扫码（真机 20:39 实证）。
         """
-        if self._evaluate_bool(self.LOGIN_OK_JS):
+        if self.login_ok():
             self._login_miss = 0
             self._log("[login] 已登录（无需弹层）")
             return False
+        if self.login_block:
+            return False
+        if self.login_state not in ('signed_out', 'authorizing'):
+            return False
         if self._dialog_open():
             return True  # 已开：不重开、不刷「点击/裁剪」日志（幂等）
+        if self.login_block or self.login_state != 'signed_out':
+            return False
         rect = self._evaluate_rect(self.LOGIN_BUTTON_JS)
         if rect is None:
             self._login_miss += 1
@@ -302,197 +406,302 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             return False
         self._login_miss = 0
         x, y, w, h = rect
-        self._log("[login] 找到登录按钮 rect=[%d,%d,%d,%d]，点击" % (x, y, w, h))
-        self.driver.execute_script(
-            "document.elementFromPoint(arguments[0],arguments[1]).click();", x + w // 2, y + h // 2
-        )
+        self._log('[login] 找到登录按钮')
+        opened = self._evaluate(self.LOGIN_CLICK_JS, x + w // 2, y + h // 2)
+        if opened is not True:
+            self.login_block = 'security_check' if opened == 'security_check' else 'blocked_by_overlay'
+            return False
+        self._dialog_root = None
         # 点击后等 OAuth iframe 出现（至多 ~8s），让 extract_qr 能命中
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            found = self._evaluate_rect(self.QR_IFRAME_JS)
-            if isinstance(found, list) and len(found) == 4:
-                self._log("[login] 登录弹层已开（iframe rect=[%d,%d,%d,%d]）" % tuple(found))
+            if not self._safe_page('login_probe_failed'):
+                return False
+            if self._dialog_open():
+                self._log('[login] 登录弹层已开')
                 return True
+            if self.login_block:
+                return False
             time.sleep(0.5)
         self._log("[login] 点击后 8s 未见 OAuth iframe")
-        return True
+        return False
 
     def _dialog_open(self) -> bool:
         """OAuth iframe 是否已开（幂等判定：QR_IFRAME_JS 命中 4 元 rect 即已开）。"""
-        found = self._evaluate(self.QR_IFRAME_JS)
-        return isinstance(found, list) and len(found) == 4
+        try:
+            found = self.driver.execute_script(self.QR_IFRAME_JS)
+            if found is None or isinstance(found, dict) and 'hosts' in found:
+                return False
+            if isinstance(found, list) and len(found) == 4 and all(type(n) is int for n in found):
+                return True
+            raise ValueError
+        except Exception:
+            self.login_block = 'oauth_frame_failed'
+            return False
+
+    def _remember_dialog_root(self, frame: Any) -> None:
+        """授权复核通过时记录弹层根节点；失败不阻断当前安全判定，但后续关不靠猜测。"""
+        try:
+            root = self.driver.execute_script(self.DIALOG_ROOT_JS, frame)
+        except Exception:
+            return
+        if root:
+            self._dialog_root = root
+
+    def _oauth_guard(self) -> bool:
+        """关闭弹层/启动前复核仍存在的授权子框（含跨域）。
+
+        本人账号区域已出现也不能跳过：进入每个受信 OAuth iframe 检查安全验证；
+        子框切换/求值异常、未知或多余可见 iframe、超出已观察层级均按无法判定阻断。
+        """
+        if self.login_block:
+            return False
+        failure = 'oauth_security_probe_failed'
+        frames: list[Any] = []
+
+        try:
+            if not self._safe_page(failure):
+                return False
+            for depth in range(2):
+                frame = self.driver.execute_script(self.QR_FRAME_JS)
+                if frame == 'security_check':
+                    self.login_block = 'security_check'
+                    return False
+                if frame == 'pending':
+                    if depth == 0:
+                        return True
+                    break
+                if (not isinstance(frame, list) or len(frame) != 5
+                        or frame[0] is None or frame[3] == 0 or frame[4] == 0):
+                    raise ValueError
+                frames.append(frame)
+                self.driver.switch_to.frame(frame[0])
+                if not self._safe_page(failure, oauth=True):
+                    return False
+            if len(frames) == 2:
+                inner = self.driver.execute_script(self.QR_FRAME_JS)
+                if inner == 'security_check':
+                    self.login_block = 'security_check'
+                    return False
+                if inner != 'pending':
+                    raise ValueError
+            if frames:
+                frame = frames[0][0]
+                self.driver.switch_to.default_content()
+                frames = []
+                if not self._safe_page(failure):
+                    return False
+                self._remember_dialog_root(frame)
+            return True
+        except Exception:
+            self.login_block = self.login_block or failure
+            return False
+        finally:
+            if frames:
+                try:
+                    self.driver.switch_to.default_content()
+                except Exception:
+                    self.login_block = self.login_block or failure
 
     def close_login_dialog(self) -> bool:
-        """关闭 START 登录弹层（ESC → 关闭按钮 → 移除 OAuth iframe），并验证无残留。
-
-        0.1.19 必修根因（真机 2026-12-19 00:00 连跑 3 次全挂）：
-        ensure_start_login 在有会话 cookie 时仍先点「登录」按钮把弹层+全屏遮罩打开，
-        随后 login_ok() 变 true 就返回——弹层没关，enter_game 点「启动游戏」打在遮罩上
-        → no_game_window。本方法在登录闸放行前调用，弹层必须清掉再返回：
-        ESC → 关闭按钮 → 移除 OAuth iframe，最后确认 _dialog_open() 为 False。
-        """
-        if not self.driver:
-            return False
-        if not self._dialog_open():
-            self._log("[login] 弹层未开，无需关闭")
-            return True
-        # 1) ESC（QQ OAuth 弹层一般支持 Esc 关闭）
-        try:
-            for kind in ("keyDown", "keyUp"):
-                self.driver.execute_cdp_cmd("Input.dispatchKeyEvent", {
-                    "type": kind, "code": "Escape", "key": "Escape",
-                    "windowsVirtualKeyCode": 27, "nativeVirtualKeyCode": 27,
-                })
-            time.sleep(0.5)
-            if not self._dialog_open():
-                self._log("[login] 登录弹层已关闭（ESC）")
+        """等待自然关闭；只对已确认根节点内可见且中心命中的关闭控件点击一次。"""
+        clicked = False
+        for attempt in range(13):
+            if not self.login_ok():
+                self.login_block = self.login_block or 'login_unconfirmed'
+                return False
+            if not self._oauth_guard():
+                reason = self.login_block or 'oauth_security_probe_failed'
+                self._log('[login] 授权框安全复核未通过：%s，未关闭弹层、未启动游戏' % reason)
+                return False
+            allow = attempt >= 4 and not clicked
+            try:
+                state = self.driver.execute_script(self.CLOSE_DIALOG_BTN_JS, self._dialog_root, allow)
+            except Exception:
+                # 已确认根节点可能随页面重渲染失效：丢弃引用后重判，不猜测关闭。
+                state = None
+                if self._dialog_root is not None:
+                    self._dialog_root = None
+                    state = self._evaluate(self.CLOSE_DIALOG_BTN_JS, None, allow)
+            if state == 'clear':
+                self._dialog_root = None
+                if attempt:
+                    self._log('[login] 登录弹层已关闭，启动前另行核验命中')
                 return True
-        except Exception:  # noqa: BLE001 - ESC 失败换关闭按钮
-            pass
-        # 2) 关闭按钮
-        try:
-            if self._evaluate_bool(self.CLOSE_DIALOG_BTN_JS):
-                time.sleep(0.5)
-                if not self._dialog_open():
-                    self._log("[login] 登录弹层已关闭（关闭按钮）")
-                    return True
-        except Exception:  # noqa: BLE001
-            pass
-        # 3) 最后手段：移除 OAuth iframe（遮罩若仍在，由 enter_game 命中自检兜底）
-        try:
-            self.driver.execute_script(
-                "return (() => { let n=0; for (const f of Array.from(document.querySelectorAll('iframe'))){"
-                " try { const h=new URL(f.src).hostname;"
-                " if (h.includes('graph.qq.com')||h.includes('ptlogin2.qq.com')||h.includes('qr.qq.com')){"
-                " f.remove(); n++; } } catch(e){} } return n; })()"
-            )
-            time.sleep(0.3)
-        except Exception:  # noqa: BLE001
-            pass
-        if not self._dialog_open():
-            self._log("[login] 登录弹层已关闭（移除 OAuth iframe）")
-            return True
-        self._log("[login] 弹层关闭失败：OAuth iframe 仍存在")
+            if state == 'closing':
+                clicked = True
+            elif state != 'waiting':
+                self.login_block = 'security_check' if state == 'security_check' else 'login_probe_failed'
+                return False
+            if attempt < 12:
+                time.sleep(0.25)
+        self.login_block = 'blocked_by_overlay'
+        self._log('[login] 登录弹层仍在，停止本轮，未启动游戏')
         return False
 
     def extract_qr(self) -> bytes | None:
-        """从 QQ OAuth iframe 截取二维码 PNG（元素级：只裁二维码元素区域）。
-
-        0.1.14：iframe 整块是 QQ 授权确认页（含权限文案），观感=「网页展示错误」；
-        改为进 iframe 定位二维码元素本身（QR img/canvas），叠加 iframe 主页面偏移后
-        只对码区域裁剪。元素未命中 → 回退 iframe 整块（保底出图）+ 候选诊断。
-        """
-        value = self._evaluate(self.QR_IFRAME_JS)
-        if isinstance(value, dict) and "hosts" in value:
-            hosts = value.get("hosts") or []
-            self._log("[qr] 有 %d 个可见 iframe（host: %s），未命中 QQ OAuth host" % (
-                len(hosts), ",".join(str(h) for h in hosts[:6])))
+        """只有探测、退框及顶层复核全部成功后，才请求浏览器截取码图区域。"""
+        if not self._safe_page('login_probe_failed'):
             return None
-        if not isinstance(value, list) or len(value) != 4:
-            self._log("[qr] 无 OAuth iframe（等待登录弹层…）")
-            return None
-        if not self.driver:
-            return None
-        ix, iy, iw, ih = (int(v) for v in value)
-        self._log("[qr] OAuth iframe rect=[%d,%d,%d,%d]" % (ix, iy, iw, ih))
-        elem = self._qr_element_rect(ix, iy)
-        if elem is not None:
-            x, y, w, h = elem
-            self._log("[qr] 二维码元素 rect=[%d,%d,%d,%d]（元素级）" % (x, y, w, h))
-        else:
-            x, y, w, h = ix, iy, iw, ih
-            self._log("[qr] 二维码元素未命中，回退 iframe 整块 rect=[%d,%d,%d,%d]" % (x, y, w, h))
-        try:
-            shot = self.driver.get_screenshot_as_png()
-        except Exception as exc:  # noqa: BLE001 - 截图失败返回 None，由调用方等待重试
-            self._log("[qr] 截图失败：%s" % type(exc).__name__)
-            return None
-        png = self._crop_png(shot, x, y, w, h)
-        self._log("[qr] 裁剪后 %d 字节（原图 %d）" % (len(png), len(shot)))
-        return png
-
-    def _qr_element_rect(self, iframe_x: int, iframe_y: int) -> tuple[int, int, int, int] | None:
-        """进 OAuth iframe 定位二维码元素，返回主页面坐标系下的裁剪 rect。
-
-        真机 DOM（20:52 诊断）：graph.qq.com/oauth2.0/authorize 授权页内还有一层嵌套
-        iframe（xui.ptlogin2.qq.com/cgi-bin/xlogin），二维码元素是其中的
-        IMG#qrlogin_img（87x87，src=ptqrshow）。坐标需逐层叠加偏移：
-        iframe_xy（主页面）→ xui iframe 在授权页内 rect → QR 元素在 xui 内 rect。
-        失败/未命中返回 None。
-        """
-        if not self.driver:
+        clip = self._qr_clip()
+        if not clip or self.login_block:
             return None
         try:
-            frames = self.driver.find_elements("tag name", "iframe")
-            target = None
-            for f in frames:
-                try:
-                    src = f.get_attribute("src") or ""
-                except Exception:  # noqa: BLE001
-                    src = ""
-                if any(h in src for h in (
-                        "graph.qq.com", "xui.ptlogin2.qq.com",
-                        "ssl.ptlogin2.qq.com", "qr.qq.com")):
-                    target = f
-                    break
-            if target is None:
-                self._log("[qr] 未找到 QQ OAuth iframe 元素（切 frame 失败，回退整块）")
-                return None
-            offset_x, offset_y = iframe_x, iframe_y
-            self.driver.switch_to.frame(target)
+            result = self.driver.execute_cdp_cmd('Page.captureScreenshot', {
+                'format': 'png', 'clip': dict(zip(('x', 'y', 'width', 'height'), clip), scale=1),
+                'captureBeyondViewport': False})
+            png = base64.b64decode(result['data'], validate=True)
+            if (not png.startswith(b'\x89PNG\r\n\x1a\n') or png[12:16] != b'IHDR'
+                    or abs(int.from_bytes(png[16:20], 'big') - clip[2]) > 1
+                    or abs(int.from_bytes(png[20:24], 'big') - clip[3]) > 1):
+                raise ValueError
+            return png
+        except Exception:
+            self.login_block = 'qr_capture_failed'
+            return None
+
+    @staticmethod
+    def _qr_rect(value):
+        if value == 'pending':
+            return None
+        if (not isinstance(value, list) or len(value) != 4 or
+                not all(type(n) in (float, int) and 0 <= n < 65536 for n in value)
+                or not 80 <= value[2] <= 320 or abs(value[2] - value[3]) > 1):
+            raise ValueError
+        return value
+
+    def check_oauth_status(self):
+        if self._safe_page('login_probe_failed'):
+            self._qr_clip(security_only=True)
+
+    def _qr_clip(self, *, security_only=False):
+        """仅支持已观察到的外层 OAuth → 可选内层登录框 → 唯一码图。"""
+        failure = 'oauth_frame_failed'
+        try:
+            frames = []
             try:
-                # 授权页内嵌套的 QQ 登录 iframe（xui/ssl.ptlogin2 或 qr.qq.com）→ 叠加其偏移
-                inner = self.driver.find_elements("tag name", "iframe")
-                inner_target = None
-                for g in inner:
-                    try:
-                        gsrc = g.get_attribute("src") or ""
-                    except Exception:  # noqa: BLE001
-                        gsrc = ""
-                    if any(h in gsrc for h in (
-                            "xui.ptlogin2.qq.com", "ssl.ptlogin2.qq.com", "qr.qq.com")):
-                        inner_target = g
+                for depth in range(2):
+                    frame = self.driver.execute_script(self.QR_FRAME_JS)
+                    if frame == 'security_check':
+                        self.login_block = frame
+                        return None
+                    if frame == 'pending':
+                        if not depth:
+                            return None
                         break
-                if inner_target is not None:
-                    inner_rect = self.driver.execute_script(
-                        "const r=arguments[0].getBoundingClientRect();"
-                        "return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)];",
-                        inner_target,
-                    )
-                    if isinstance(inner_rect, list) and len(inner_rect) == 4:
-                        offset_x += int(inner_rect[0])
-                        offset_y += int(inner_rect[1])
-                    self.driver.switch_to.frame(inner_target)
+                    if not isinstance(frame, list) or len(frame) != 5 or frame[0] is None:
+                        raise ValueError
+                    frames.append(frame)
+                    self.driver.switch_to.frame(frame[0])
+                    if not self._safe_page('oauth_security_probe_failed', oauth=True):
+                        return None
+                if not security_only:
+                    self._log('[qr] OAuth iframe 存在')
+                failure = 'qr_probe_failed'
                 value = self.driver.execute_script(self.QR_ELEMENT_JS)
+                if value == 'security_check':
+                    self.login_block = value
+                    return None
+                rect = self._qr_rect(value)
+                if not self._safe_page('oauth_security_probe_failed', oauth=True) or security_only or not rect:
+                    return None
+                x, y, w, h = rect
+                for index, (target, dx, dy, fw, fh) in enumerate(reversed(frames)):
+                    if not (0 <= x <= fw-w and 0 <= y <= fh-h):
+                        raise ValueError
+                    x, y = x+dx, y+dy
+                    if len(frames) == 2 and index == 0:
+                        failure = 'oauth_frame_failed'
+                        self.driver.switch_to.parent_frame()
+                        if not self._safe_page('oauth_security_probe_failed', oauth=True):
+                            return None
+                        hit = self.driver.execute_script(self.QR_CLIP_JS, target, x, y, w, h, True)
+                        if hit == 'security_check':
+                            self.login_block = hit
+                            return None
+                        if hit != [x, y, w, h]:
+                            raise ValueError
             finally:
-                for _ in range(3):  # 逐层退出回主文档
+                if frames:
                     try:
                         self.driver.switch_to.default_content()
-                        break
-                    except Exception:  # noqa: BLE001
-                        pass
-        except Exception as exc:  # noqa: BLE001 - 切 frame/求值失败回退整块
-            self._log("[qr] 元素级提取异常：%s（回退 iframe 整块）" % type(exc).__name__)
+                    except Exception:
+                        self.login_block = self.login_block or 'oauth_frame_failed'
+                        raise
+                    if not self.login_block:
+                        self._remember_dialog_root(frames[0][0])
+            if not self._safe_page('login_probe_failed'):
+                return None
+            failure = 'qr_probe_failed'
+            value = self.driver.execute_script(self.QR_CLIP_JS, frames[0][0], x, y, w, h, False)
+            if value == 'security_check':
+                self.login_block = value
+                return None
+            if not self._qr_rect(value) or value[2:] != [w, h]:
+                raise ValueError
+            return value
+        except Exception:
+            self.login_block = self.login_block or failure
             return None
-        if isinstance(value, list) and len(value) == 4:
-            ex, ey, ew, eh = (int(v) for v in value)
-            return offset_x + ex, offset_y + ey, ew, eh
-        if isinstance(value, dict) and value.get("candidates"):
-            cands = value["candidates"]
-            self._log("[qr] 二维码元素未命中，可见 img/canvas 候选=%s" % ",".join(
-                "[%d,%d,%d,%d]" % tuple(int(c) for c in cand) for cand in cands[:4]))
-        return None
 
     def save_qr(self, png: bytes) -> None:
         """二维码只写 private/（0700）；绝不写 LOGS/（取证红线）。"""
+        if self.login_block:
+            raise RuntimeError('登录已阻断，拒绝写入二维码')
         self.qr_file.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(self.qr_file.parent, 0o700)
-        self.qr_file.write_bytes(png)
-        os.chmod(self.qr_file, 0o600)
-        self._log("[qr] 二维码已生成 → %s（等待人工扫码）" % self.qr_file)
+        if not invalidate_qr_file(self.qr_file):
+            self.login_block = 'qr_invalidate_failed'
+            raise RuntimeError('旧二维码未能作废')
+        tmp = self.qr_file.with_name(self.qr_file.name + '.tmp')
+        try:
+            tmp.write_bytes(png)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.qr_file)
+            os.chmod(self.qr_file, 0o600)
+            info = os.stat(self.qr_file)
+            marker = qr_valid_marker(self.qr_file)
+            marker.write_text(
+                json.dumps({'size': info.st_size, 'mtime_ns': info.st_mtime_ns}),
+                encoding='utf-8',
+            )
+            os.chmod(marker, 0o600)
+        except Exception:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            invalidate_qr_file(self.qr_file)
+            raise
+        self._log('[qr] 二维码已生成（等待人工扫码）')
 
     def login_ok(self) -> bool:
-        return self._evaluate_bool(self.LOGIN_OK_JS)
+        if self.login_block:
+            return False
+        state = self._evaluate(self.LOGIN_OK_JS)
+        if state is True:
+            self.login_state = 'confirmed'
+            if not self.invalidate_qr():
+                self.login_block = 'qr_invalidate_failed'
+                return False
+        elif state is False:
+            self.login_state = 'signed_out'
+        elif state in ('account_selector_unverified', 'login_unconfirmed', 'authorizing'):
+            self.login_state = state
+        elif state == 'security_check':
+            self.login_block = state
+        else:
+            self.login_block = 'login_probe_failed'
+        return state is True
+
+    def _safe_page(self, failure: str, *, oauth: bool = False) -> bool:
+        if not self.login_block:
+            state = self._evaluate(self.OAUTH_SECURITY_JS if oauth else self.SECURITY_JS)
+            if state != 'clear':
+                self.login_block = 'security_check' if state == 'security_check' else failure
+        if self.login_block and failure != 'login_probe_failed' and self.last_enter is not None:
+            self.last_enter['reason'] = self.login_block
+        return not self.login_block
 
     # ---- 进游戏 ----
 
@@ -500,121 +709,181 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
     # JS .click() 在 START 实测不触发跳转（0.1.16 假成功根因 1），只用来定位/滚动，
     # 实际点击走 CDP Input.dispatchMouseEvent（与 StartCloudExecutor.click 同款）。
     # 0.1.18：真机 DOM 实证——按钮是 DIV（launch-box/launch-btn-container-label 等，
-    # 无 role=button），文本在最内层 DIV（launch-btn-text，88×30）；旧选择器
-    # button/a/div[role=button]/span/img 不覆盖 → no_button。改遍历 body * 按文本匹配，
-    # 取最小面积命中元素（内层文本节点），避免命中含「不消耗云游戏时长 启动游戏」的外层。
-    ENTER_BUTTON_JS = r"""
-return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
-  const hits=[];
-  for (const el of Array.from(document.querySelectorAll('body *')).filter(vis)){
-    const t=(el.innerText||el.alt||'').trim();
-    if (/启动游戏|进入游戏|开始游戏/.test(t) && t.length<12){
-      const r=el.getBoundingClientRect();
-      hits.push({el: el, area: r.width*r.height, x:Math.floor(r.x), y:Math.floor(r.y),
-                 w:Math.ceil(r.width), h:Math.ceil(r.height)});
-    }
-  }
-  if(!hits.length) return null;
-  hits.sort((a,b)=>a.area-b.area);  // 最小面积 = 最内层文本节点（launch-btn-text）
-  const b=hits[0];
-  b.el.scrollIntoView({block:'center', inline:'center'});
-  const r=b.el.getBoundingClientRect();
+    # 无 role=button），文本在最内层 DIV（launch-btn-text，88×30）；完整祖先链待真机复核。
+    # 同文案不是身份证明。定位和命中共用同一详情页、登录态和唯一控件检查。
+    _TARGET_JS = _ACCOUNT_JS + r"""
+  const state=account();
+  const reject=reason=>arguments.length ? {hit:reason} : reason;
+  if(state!==true) return reject(state==='authorizing'?'login_unconfirmed':state||'login_unconfirmed');
+  if(location.pathname!=='/webgame/gamedetail/700724') return reject('wrong_detail_page');
+  const launchChainVerified=false;
+  if(!launchChainVerified) return reject('untrusted_button');
+  const roots=visible('.user-playing-launch-container .launch-box .launch-box-right-btn');
+  const labels=visible('.launch-btn-text');
+  if(roots.length>1 || labels.length>1) return reject('ambiguous_button');
+  if(!roots.length || !labels.length) return null;
+  const target=labels[0];
+  if(!roots[0].contains(target) || !/^(启动游戏|进入游戏)$/.test(target.innerText.trim()) ||
+     target.closest('[disabled],[aria-disabled=true],dialog,[role=dialog],[aria-modal=true],.modal,.dialog,.popup'))
+     return reject('untrusted_button');
+  if(visible('button,[role=button],a,div,span').some(e=>!e.contains(target) && !target.contains(e) && /^(启动游戏|进入游戏)$/.test(e.innerText.trim())))
+    return reject('ambiguous_button');
+"""
+    ENTER_BUTTON_JS = _TARGET_JS + r"""
+  target.scrollIntoView({block:'center', inline:'center'});
+  const r=target.getBoundingClientRect();
   return [Math.floor(r.x),Math.floor(r.y),Math.ceil(r.width),Math.ceil(r.height)]; })()
 """
 
-    # 0.1.18：按钮未命中时的页面诊断——URL + 前 5 个可见候选文案（截断 20 字），
-    # 区分「页面没渲染完（SPA 登录后重渲染晚）」与「选择器不对（文案不同）」。
+    # 只报告固定枚举，不输出页面原文。
     ENTER_DIAG_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
-  const out={url:(location.href||'').slice(0,120), ready:document.readyState};
-  const cands=[];
-  for (const el of Array.from(document.querySelectorAll('body *')).filter(vis)){
-    const t=(el.innerText||el.alt||'').trim().replace(/\s+/g,' ');
-    if (t && t.length<24 && !cands.includes(t)) cands.push(t.slice(0,20));
-    if (cands.length>=5) break;
-  }
-  out.candidates=cands;
+  const out={ready:document.readyState};
+  out.candidates=Array.from(document.querySelectorAll('.launch-btn-text')).filter(vis).length;
   return out; })()
 """
 
-    # 0.1.19：点击启动后无新窗口时的现场 dump——URL 域名、readyState、可见弹层/对话框文案
-    # （前 5 条各截 40 字）、排队/等待关键词命中；不记 URL 参数/token/账号（红线）。
-    WINDOW_DUMP_JS = r"""
-return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0; }
+    # 窗口诊断仅返回布尔值、计数和枚举。
+    WINDOW_DUMP_JS = _GUARD_JS + r"""
+  if(challenge) return 'security_check';
   const out={ready:document.readyState};
-  try{ const u=new URL(location.href); out.host=u.hostname; out.path=u.pathname; }catch(e){ out.host='?'; out.path=''; }
-  const modals=[];
+  out.start=location.hostname==='start.qq.com';
   const sel=['[role=dialog]','.modal','.dialog','[class*=modal]','[class*=dialog]','.toast','[class*=popup]','[class*=tip]'];
-  for (const q of sel){
-    for (const el of Array.from(document.querySelectorAll(q)).filter(vis)){
-      const t=(el.innerText||'').trim().replace(/\s+/g,' ').slice(0,40);
-      if (t && !modals.includes(t)) modals.push(t);
-      if (modals.length>=5) break;
-    }
-    if (modals.length>=5) break;
-  }
-  out.modals=modals;
+  out.modals=Array.from(document.querySelectorAll(sel.join(','))).filter(vis).length;
   const text=(document.body&&document.body.innerText||'').replace(/\s+/g,' ');
-  const kw=['排队','等候','正在','加载','维护','时长','次数','人满','稍后','繁忙','挤','失败'];
-  out.keywords=kw.filter(k=>text.includes(k));
+  out.queued=/排队|等候/.test(text);
   return out; })()
 """
 
     # 0.1.17：排队识别（游戏页排队时没有 video/canvas，文案含「排队/等候/当前玩家」）。
     # 兼容同源 iframe（arm-game 可能用 iframe 承载游戏/排队内容）；跨域 iframe 静默跳过。
-    QUEUE_TEXT_JS = r"""
-return (() => { let t=(document.body&&document.body.innerText||'').replace(/\s+/g,' ');
+    QUEUE_TEXT_JS = _GUARD_JS + r"""
+  if(challenge) return 'security_check';
+  let t=(document.body&&document.body.innerText||'').replace(/\s+/g,' ');
   for (const f of Array.from(document.querySelectorAll('iframe'))) {
     try { if (f.contentDocument && f.contentDocument.body) {
       t += ' ' + (f.contentDocument.body.innerText||'').replace(/\s+/g,' '); } } catch(e) {} }
   if (!/排队|等候|当前玩家/.test(t)) return null;
   const m=t.match(/第\s*(\d+)\s*位/);
-  return { queued:true, position:m?parseInt(m[1],10):null, sample:t.slice(0,160) }; })()
+  return { queued:true, position:m?parseInt(m[1],10):null }; })()
 """
 
     # 0.1.17：画面就绪收紧——video.videoWidth>0 或 canvas 尺寸>0（含同源 iframe）。
     # 与 _canvas_ready() 的 /game/ URL 门联合用，消灭详情页 canvas 假阳性。
-    CANVAS_READY_JS = r"""
-return (() => { function readyIn(d){ const v=d.querySelector('video'),c=d.querySelector('canvas');
+    CANVAS_READY_JS = _GUARD_JS + r"""
+  if(challenge) return 'security_check';
+  function readyIn(d){ const v=d.querySelector('video'),c=d.querySelector('canvas');
   return (v && v.videoWidth>0 && v.videoHeight>0) || (c && c.width>0 && c.height>0); }
   if (readyIn(document)) return true;
   for (const f of Array.from(document.querySelectorAll('iframe'))) {
     try { if (f.contentDocument && readyIn(f.contentDocument)) return true; } catch(e) {} }
   return false; })()
 """
-
     # 0.1.19：点「启动游戏」前的命中自检——elementFromPoint 确认坐标落在按钮（或其子节点）上，
     # 不是登录弹层的全屏遮罩（真机 2026-12-19 00:00 连跑 3 次：登录弹层没关就去点按钮 →
-    # 点击打在遮罩上 → 60s no_game_window，稳定复现）。向上找祖先按钮文本，找不到即非按钮。
-    HIT_TEST_JS = r"""
-return (() => { const el=document.elementFromPoint(arguments[0],arguments[1]);
+    # 点击打在遮罩上 → 60s no_game_window，稳定复现）。只接受目标自身及其子节点。
+    HIT_TEST_JS = _TARGET_JS + r"""
+  const el=document.elementFromPoint(arguments[0],arguments[1]);
   if(!el) return null;
-  let n=el, depth=0;
-  while (n && n!==document.body && depth<8){
-    const t=(n.innerText||(n.getAttribute&&n.getAttribute('aria-label'))||'').trim();
-    if (/启动游戏|进入游戏|开始游戏/.test(t) && t.length<12) return {hit:'button', tag:n.tagName||''};
-    n=n.parentElement; depth++;
-  }
-  const cls=(el.className&&el.className.toString?el.className.toString():'');
-  return {hit:'other', tag:el.tagName||'', cls:String(cls).slice(0,40)}; })()
+  if(visible('[role=dialog],[aria-modal=true],dialog[open],.el-overlay,.modal-mask,.modal,.dialog,.popup').length)
+    return {hit:'other',tag:el.tagName,modal:true};
+  const b=target.getBoundingClientRect();
+  if(target.contains(el) && vis(el) && !el.closest('button,a,[role=button],[disabled],[aria-disabled=true]') &&
+     arguments[0]===Math.floor(b.x)+Math.floor(Math.ceil(b.width)/2) &&
+     arguments[1]===Math.floor(b.y)+Math.floor(Math.ceil(b.height)/2)) return {hit:'button'};
+  const r=el.getBoundingClientRect();
+  return {hit:'other', tag:el.tagName, full:r.width>=innerWidth*.95 && r.height>=innerHeight*.95,
+    fixed:getComputedStyle(el).position==='fixed'}; })()
 """
 
-    # 0.1.19：登录弹层关闭——优先 ESC（QQ OAuth 弹层一般支持），其次找关闭按钮。
-    CLOSE_DIALOG_BTN_JS = r"""
+    # 只记录已通过授权子框复核的弹层根节点；iframe 消失后仅允许关闭这个根节点。
+    DIALOG_ROOT_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
-  return s.display!=='none' && r.width>0 && r.height>0; }
-  const sel=['.el-dialog__headerbtn','[class*=dialog][class*=close]','[class*=close-btn]',
-             '[class*=icon-close]','button[aria-label*="关闭"]','[class*=modal][class*=close]'];
-  for (const q of sel){ const el=document.querySelector(q);
-    if (el && vis(el)){ el.click(); return true; } }
-  const all=Array.from(document.querySelectorAll('button,a,div[role=button]')).filter(vis);
-  for (const el of all){ const t=(el.getAttribute('aria-label')||el.innerText||'').trim();
-    if (/关闭|取消|Close/.test(t) && t.length<10){ el.click(); return true; } }
-  return false; })()
+  return s.display!=='none' && s.visibility==='visible' && r.width>0 && r.height>0
+    && (!e.checkVisibility || e.checkVisibility({opacityProperty:true,visibilityProperty:true})); }
+  const f=arguments[0];
+  const sel='[role=dialog],[aria-modal=true],dialog[open],.el-dialog,.login-dialog,.login-modal';
+  if(!f || !f.isConnected) return null;
+  const root=f.closest(sel);
+  return root && vis(root) ? root : null; })()
 """
+
+    CLOSE_DIALOG_BTN_JS = _ACCOUNT_JS + r"""
+  if(challenge) return 'security_check';
+  if(account()!==true) return 'waiting';
+  const sel='[role=dialog],[aria-modal=true],dialog[open],.el-dialog,.login-dialog,.login-modal';
+  const allFrames=visible('iframe');
+  const frames=allFrames.filter(f=>{
+    try { const u=new URL(f.src); return u.protocol==='https:' &&
+      ['graph.qq.com','xui.ptlogin2.qq.com','ssl.ptlogin2.qq.com','qr.qq.com'].includes(u.hostname); }
+    catch { return false; }
+  });
+  if(allFrames.length!==frames.length) return 'waiting';
+  const dialogs=visible(sel);
+  const root=arguments[0], allow=arguments[1]===true;
+  let dialog=null;
+  if(dialogs.length){
+    if(frames.length){
+      if(frames.length!==1 || dialogs.some(d=>!d.contains(frames[0]))) return 'waiting';
+      dialog=frames[0].closest(sel);
+      if(!dialog || !vis(dialog)) return 'waiting';
+      if(root && root!==dialog) return 'waiting';
+    } else {
+      // 授权 iframe 已消失：只关闭此前复核确认、当前唯一且可见的同一个根节点。
+      if(dialogs.length!==1 || !root || !root.isConnected || !vis(root) || dialogs[0]!==root) return 'waiting';
+      dialog=root;
+    }
+  } else {
+    return frames.length ? 'waiting' : 'clear';
+  }
+  if(!allow) return 'waiting';
+  const btn=dialog.querySelector('.el-dialog__headerbtn,button[aria-label="关闭"],button[aria-label="Close"],.close-btn,.icon-close');
+  if(!vis(btn) || btn.closest('[disabled],[aria-disabled=true]')) return 'waiting';
+  const r=btn.getBoundingClientRect(), top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+  if(!top || !btn.contains(top)) return 'waiting';
+  btn.click(); return 'closing'; })()
+"""
+
+    def _launch_point(self, rect: list[int]) -> tuple[int, int] | None:
+        """重渲染期间只观察；重取坐标后连续两次命中同一中心才允许一次点击。"""
+        previous = None
+        tried_close = False
+        for attempt in range(13):
+            if attempt:
+                time.sleep(0.25)
+                fresh = self._evaluate_rect(self.ENTER_BUTTON_JS)
+                if self.login_block:
+                    return None
+                if not fresh:
+                    previous = None
+                    continue
+                rect = fresh
+            x, y, w, h = rect
+            point = (x + w // 2, y + h // 2)
+            hit = self._hit_test(*point) or {}
+            if hit.get('hit') in self._TARGET_FAILURES:
+                self.login_block = hit['hit']
+                return None
+            if hit.get('hit') not in ('button', 'other'):
+                self.login_block = 'hit_probe_failed'
+                return None
+            if hit.get('hit') == 'button':
+                if point == previous:
+                    return point
+                previous = point
+                continue
+            previous = None
+            if attempt in (0, 6, 12):
+                tag = hit.get('tag')
+                self._log('[enter] 命中自检失败，轮次=%d tag=%s full=%s fixed=%s modal=%s' % (
+                    attempt + 1, tag if tag in ('DIV', 'IFRAME', 'SPAN', 'BUTTON') else 'unknown',
+                    hit.get('full') is True, hit.get('fixed') is True, hit.get('modal') is True))
+            if not tried_close and self._dialog_open():
+                tried_close = True
+                if not self.close_login_dialog():
+                    return None
+        return None
 
     def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
         """登录后真实点击「启动游戏」→ 等 /game/ 窗口 → 等 video/canvas 就绪。
@@ -634,59 +903,62 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         返回后调用方必须立刻开始动作——游戏长时间不操作会被踢出（真机实测）。
         """
         if not self.driver:
-            self.last_enter = {"phase": "window", "reason": "no_driver", "ok": False, "queue": None}
+            self.last_enter = {"phase": "pre_click", "reason": "no_driver", "ok": False, "queue": None}
             self._log("[enter] 浏览器未启动，无法进游戏")
             return False
-        self.last_enter = {"phase": "window", "reason": "pending", "ok": False, "queue": None}
+        self.last_enter = {"phase": "pre_click", "reason": "pending", "ok": False, "queue": None}
         handles_before = set(self._safe_handles())
+        if not handles_before:
+            self.last_enter['reason'] = 'window_probe_failed'
+            return False
+        if not self.login_ok():
+            self.last_enter['reason'] = self.login_block or (
+                'account_selector_unverified' if self.login_state == 'account_selector_unverified' else 'login_unconfirmed')
+            return False
         if self._on_game_page():
             # 重入/同标签跳转：已在游戏页，直接等画面（不再点击、不再切窗口）
             self.last_enter["reason"] = "already_on_game"
-            self._log("[enter] 已在游戏页（/game/），直接等画面就绪")
+            self._log('[enter] 已在游戏页，直接等画面就绪')
         else:
             # 0.1.18：登录后先在游戏详情页（登录可能重渲染/跳 home），再轮询按钮。
-            self._ensure_detail_page()
+            if not self._ensure_detail_page():
+                self.last_enter['reason'] = 'navigation_failed'
+                return False
+            if not self.login_ok():
+                self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
+                return False
             rect = self._poll_enter_button(timeout)
+            if self.login_block:
+                self.last_enter.update(phase='pre_click', reason=self.login_block)
+                return False
             if rect is None:
                 self.last_enter["reason"] = "no_button"
                 diag = self._evaluate(self.ENTER_DIAG_JS)
                 if isinstance(diag, dict):
-                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：url=%s ready=%s 候选=[%s]" % (
-                        str(diag.get("url") or "?"), str(diag.get("ready") or "?"),
-                        ",".join(str(c) for c in (diag.get("candidates") or [])[:5])))
+                    ready = diag.get('ready')
+                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：ready=%s 候选=%d" % (
+                        ready if ready in ('complete', 'interactive', 'loading') else '?',
+                        diag['candidates'] if type(diag.get('candidates')) is int else 0))
                 else:
                     self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
                 return False
-            x, y, w, h = rect
-            cx, cy = x + w // 2, y + h // 2
-            self._log("[enter] 「启动游戏」按钮 rect=[%d,%d,%d,%d]（第 %d 次轮询命中），命中自检 (%d,%d)" % (
-                x, y, w, h, self._enter_polls, cx, cy))
-            # 0.1.19：命中自检——坐标必须落在按钮上，不是登录弹层的全屏遮罩。
-            # 真机 3/3 复现：弹层没关 → 点击打遮罩 → 60s no_game_window；这里先关弹层重试，
-            # 仍不中直接报 blocked_by_overlay（不傻等 timeout 秒再报 no_game_window）。
-            hit = self._hit_test(cx, cy)
-            if hit is None or hit.get("hit") != "button":
-                self._log("[enter] 命中自检失败：(x=%d,y=%d) 命中=%s（疑似登录弹层遮罩残留）" % (
-                    cx, cy, hit or "null"))
-                if self.close_login_dialog():
-                    hit2 = self._hit_test(cx, cy)
-                    if hit2 is not None and hit2.get("hit") == "button":
-                        self._log("[enter] 关闭弹层后命中自检通过，继续点击")
-                    else:
-                        self.last_enter["reason"] = "blocked_by_overlay"
-                        self._log("[enter] 关闭弹层后仍被遮挡（命中=%s）→ blocked_by_overlay" % (hit2 or "null"))
-                        return False
-                else:
-                    self.last_enter["reason"] = "blocked_by_overlay"
-                    self._log("[enter] 弹层关闭失败，启动按钮仍被遮挡 → blocked_by_overlay")
-                    return False
-            self._log("[enter] 命中自检通过，CDP 真实鼠标点击中心 (%d,%d)" % (cx, cy))
+            self._log('[enter] 启动控件存在，轮询次数=%d' % self._enter_polls)
+            point = self._launch_point(rect)
+            if point is None:
+                reason = self.login_block or 'blocked_by_overlay'
+                self.last_enter.update(phase='pre_click', reason=reason)
+                self._log('[enter] 点击前拦截：%s，未点击启动游戏' % reason)
+                return False
+            cx, cy = point
+            self.last_enter['phase'] = 'dispatch'
             try:
                 self._dispatch_click(cx, cy)
-            except Exception as exc:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
+            except Exception:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
                 self.last_enter["reason"] = "click_error"
-                self._log("[enter] CDP 点击失败：%s" % type(exc).__name__)
+                self._log('[enter] phase=dispatch reason=click_error')
                 return False
+            self.last_enter['phase'] = 'window'
+            self._log('[enter] 命中自检通过，已派发启动点击')
             # 0.1.19：点击后等待窗口从 60s 提到 180s（排队可能先不跳转），
             # 期间每 15s 打一行进度（handles 数），失败前 dump 现场（不猜）。
             deadline = time.monotonic() + max(timeout, 180)
@@ -694,6 +966,8 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             while time.monotonic() < deadline:
                 if self._switch_to_game_window(handles_before):
                     break
+                if self.login_block:
+                    return False
                 if time.monotonic() - last_report >= 15:
                     waited = int(time.monotonic() - (deadline - max(timeout, 180)))
                     self._log("[enter] 等待游戏窗口…已 %ds，handles=%d（点击后未跳转，继续等）" % (
@@ -712,11 +986,19 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         deadline = time.monotonic() + ready_timeout
         last_report = 0.0
         while time.monotonic() < deadline:
+            if not self._safe_page('ready_probe_failed'):
+                return False
             if self._canvas_ready():
                 self.last_enter.update(ok=True, reason="canvas_ready", queue=queue)
                 self._log("[enter] 游戏画面就绪（video/canvas，等待 %ds）" % int(time.monotonic() - started))
                 return True
+            if self.login_block:
+                self.last_enter['reason'] = self.login_block
+                return False
             q = self._queue_state()
+            if self.login_block:
+                self.last_enter['reason'] = self.login_block
+                return False
             if q is not None:
                 queue = q
                 self.last_enter["queue"] = q
@@ -729,6 +1011,8 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                     self._log("[enter] 排队中（未取到位次，已等待 %ds）" % waited)
                 last_report = time.monotonic()
             time.sleep(1)
+        if not self._safe_page('ready_probe_failed'):
+            return False
         if queue:
             self.last_enter["reason"] = "queue_timeout"
             self._log("[enter] 超时：排队未轮到（最后位次=%s，等待 %ds）" % (
@@ -738,29 +1022,28 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % int(time.monotonic() - started))
         return False
 
-    def _ensure_detail_page(self) -> None:
+    def _ensure_detail_page(self) -> bool:
         """0.1.18：登录放行后确保当前在游戏详情页（登录可能重渲染/跳到 home）。"""
         try:
             url = self.driver.current_url or ""
         except Exception:  # noqa: BLE001
-            return
-        if "/webgame/gamedetail/700724" in url or GAME_PATH in url:
-            return
-        self._log("[enter] 登录后不在游戏详情页（url=%s），navigate 回 %s" % (
-            url.split("?")[0][:80], START_URL.split("?")[0]))
+            return False
+        if url.split('?')[0].split('#')[0] == START_URL:
+            return True
+        self._log("[enter] 登录后不在游戏详情页，返回 START 详情页")
         try:
             self.driver.get(START_URL)
-        except Exception as exc:  # noqa: BLE001
-            self._log("[enter] navigate 回详情页失败：%s" % type(exc).__name__)
-            return
+        except Exception:  # noqa: BLE001
+            return False
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             try:
                 if self.driver.execute_script("return document.readyState;") == "complete":
-                    return
+                    return self.driver.current_url.split('?')[0].split('#')[0] == START_URL
             except Exception:  # noqa: BLE001
-                pass
+                return False
             time.sleep(0.5)
+        return False
 
     def _poll_enter_button(self, timeout: int) -> list[int] | None:
         """0.1.18：按钮定位加重试——每秒轮询至 timeout（SPA 登录后重渲染晚，
@@ -770,50 +1053,31 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         while time.monotonic() < deadline:
             self._enter_polls += 1
             rect = self._evaluate_rect(self.ENTER_BUTTON_JS)
-            if rect is not None:
+            if rect is not None or self.login_block:
                 return rect
             if self._enter_polls % 5 == 1:  # 每 5 次（~5s）记一行，不刷屏
-                try:
-                    url = (self.driver.current_url or "").split("?")[0][:80]
-                except Exception:  # noqa: BLE001
-                    url = "?"
-                self._log("[enter] 等待「启动游戏」按钮…（第 %d 次，url=%s）" % (self._enter_polls, url))
+                self._log("[enter] 等待「启动游戏」按钮…（第 %d 次）" % self._enter_polls)
             time.sleep(1)
         return None
 
-    def _dump_window_failure(self, handles_before: set[str]) -> None:
-        """0.1.19：点击后无新窗口时的失败现场 dump（不猜）——区分
-        同标签排队（queued_in_page，继续等）/ 弹层（no_window_with_modal，附文案）/
-        未知（no_window_unknown）。返回 True=页内排队且等待期间窗口已出现（调用方继续
-        到就绪段）；False=失败。dump 只记域名/文案，不记 URL 参数/token/账号（红线）。"""
-        try:
-            url = (self.driver.current_url or "").split("?")[0][:80]
-        except Exception:  # noqa: BLE001
-            url = "?"
+    def _dump_window_failure(self, handles_before: set[str]) -> bool:
+        """同标签排队才继续等；页面原文和 URL 不进入诊断。"""
         diag = self._evaluate(self.WINDOW_DUMP_JS)
-        ready = "?"
-        modals: list[str] = []
-        keywords: list[str] = []
-        if isinstance(diag, dict):
-            ready = str(diag.get("ready") or "?")
-            modals = [str(m) for m in (diag.get("modals") or [])]
-            keywords = [str(k) for k in (diag.get("keywords") or [])]
-        handles_n = len(self._safe_handles())
-        # 同标签内出现排队/等待关键词 → 视为页内排队，继续等窗口（到 ready_timeout）
-        if any(k in keywords for k in ("排队", "等候", "稍后", "繁忙", "人满")):
-            self.last_enter["reason"] = "queued_in_page"
-            self._log("[enter] 点击后页内出现排队文案（%s）——按同标签排队继续等窗口" % ",".join(keywords[:4]))
-            self._log("[enter] 现场：url=%s ready=%s handles=%d modals=[%s]" % (
-                url, ready, handles_n, ",".join(modals[:3])))
-            return self._wait_window_extended(handles_before)
-        if modals:
-            self.last_enter["reason"] = "no_window_with_modal"
-            self._log("[enter] %ds 内未出现 /game/ 窗口（页内有弹层）：url=%s ready=%s handles=%d modals=[%s]" % (
-                180, url, ready, handles_n, ",".join(modals[:5])))
+        if diag == 'security_check':
+            self.login_block = self.last_enter['reason'] = 'security_check'
             return False
-        self.last_enter["reason"] = "no_window_unknown"
-        self._log("[enter] %ds 内未出现 /game/ 窗口（未知）：url=%s ready=%s handles=%d keywords=%s" % (
-            180, url, ready, handles_n, ",".join(keywords[:5]) or "-"))
+        if not isinstance(diag, dict) or type(diag.get('modals')) is not int:
+            self.last_enter['reason'] = 'window_probe_failed'
+            return False
+        ready = diag.get('ready')
+        self._log('[enter] start=%s ready=%s handles=%d modals=%d' % (
+            diag.get('start') is True, ready if ready in ('loading','interactive','complete') else '?',
+            len(self._safe_handles()), diag['modals']))
+        if diag.get('queued') is True:
+            self.last_enter["reason"] = "queued_in_page"
+            self._log('[enter] 按同标签排队继续等窗口')
+            return self._wait_window_extended(handles_before)
+        self.last_enter['reason'] = 'no_window_with_modal' if diag['modals'] else 'no_window_unknown'
         return False
 
     def _wait_window_extended(self, handles_before: set[str]) -> bool:
@@ -823,11 +1087,15 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         while time.monotonic() < deadline:
             if self._switch_to_game_window(handles_before):
                 return True
+            if self.login_block:
+                return False
             if time.monotonic() - last_report >= 30:
                 waited = int(time.monotonic() - (deadline - 1800))
                 self._log("[enter] 页内排队等待窗口…已 %ds，handles=%d" % (waited, len(self._safe_handles())))
                 last_report = time.monotonic()
             time.sleep(1)
+        if not self._safe_page('window_probe_failed'):
+            return False
         self.last_enter["reason"] = "queue_timeout"
         self._log("[enter] 页内排队超时（1800s 未开窗口）")
         return False
@@ -837,7 +1105,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         if not self.driver:
             return False
         try:
-            return GAME_PATH in (self.driver.current_url or "")
+            return (self.driver.current_url or '').split('?')[0].split('#')[0] == GAME_ENTRY_URL
         except Exception:  # noqa: BLE001 - 取 URL 失败按未进游戏处理
             return False
 
@@ -868,7 +1136,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         """elementFromPoint 命中自检：确认 (x, y) 落在「启动游戏」按钮或其子节点上。
 
         返回 {"hit": "button", ...} 表示命中按钮；{"hit": "other", ...} 表示被遮罩/其它元素
-        挡住；None 表示求值失败（保守按「未命中」处理，由调用方报 blocked_by_overlay）。
+        挡住；None 表示求值失败（停止点击，报 hit_probe_failed）。
         """
         if not self.driver:
             return None
@@ -887,28 +1155,43 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         - 新开 tab：只在 handle 差集里找 URL 含 /game/ 的新窗口并切过去；
           切过去后不再回旧窗口（后续 content_rect/frame_provider 都取新窗口）。
         """
-        if not self.driver:
+        if not self._safe_page('window_probe_failed'):
+            return False
+        if self._on_game_page():
+            return True
+        handles = self._safe_handles()
+        if not handles:
+            self.login_block = self.last_enter['reason'] = 'window_probe_failed'
             return False
         try:
-            if GAME_PATH in (self.driver.current_url or ""):
-                return True
+            original = getattr(self.driver, 'current_window_handle', None)
         except Exception:  # noqa: BLE001
-            pass
-        for h in self._safe_handles():
+            self.login_block = 'window_probe_failed'
+            if self.last_enter is not None:
+                self.last_enter['reason'] = self.login_block
+            return False
+        for h in handles:
             if h in handles_before:
                 continue
             try:
                 self.driver.switch_to.window(h)
-            except Exception:  # noqa: BLE001 - 切窗失败继续找下一个候选
-                continue
-            try:
-                url = self.driver.current_url or ""
             except Exception:  # noqa: BLE001
-                url = ""
-            if GAME_PATH in url:
-                self._log("[enter] 已切到游戏窗口（新 tab，URL 含 /game/）")
+                self.login_block = self.last_enter['reason'] = 'window_probe_failed'
+                return False
+            if not self._safe_page('window_probe_failed'):
+                return False
+            if self._on_game_page():
+                self._log('[enter] 已切到游戏窗口（新 tab）')
                 return True
-            # 新窗口不是游戏页（广告/空白）→ 不算成功；留在该窗口由后续轮继续判定
+            # 空白页加载期间仍回到详情页检查安全提示，避免旧窗口被漏检。
+            if original is not None:
+                try:
+                    self.driver.switch_to.window(original)
+                except Exception:  # noqa: BLE001
+                    self.login_block = self.last_enter['reason'] = 'window_probe_failed'
+                    return False
+                if not self._safe_page('window_probe_failed'):
+                    return False
         return False
 
     def _queue_state(self) -> dict[str, Any] | None:
@@ -917,10 +1200,15 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             return None
         try:
             value = self.driver.execute_script(self.QUEUE_TEXT_JS)
-        except Exception:  # noqa: BLE001 - 求值失败按无排队处理
+        except Exception:  # noqa: BLE001
+            self.login_block = 'ready_probe_failed'
+            return None
+        if value == 'security_check':
+            self.login_block = 'security_check'
             return None
         if isinstance(value, dict) and value.get("queued"):
-            return {"position": value.get("position"), "sample": value.get("sample")}
+            pos = value.get('position')
+            return {'position': pos if type(pos) is int and pos >= 0 else None}
         return None
 
     def _canvas_ready(self) -> bool:
@@ -934,9 +1222,14 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         if not self._on_game_page():
             return False
         try:
-            return bool(self.driver.execute_script(self.CANVAS_READY_JS))
+            state = self.driver.execute_script(self.CANVAS_READY_JS)
         except Exception:  # noqa: BLE001
-            return False
+            state = None
+        if state == 'security_check':
+            self.login_block = 'security_check'
+        elif state is not True and state is not False:
+            self.login_block = 'ready_probe_failed'
+        return state is True
 
     # ---- 登录态持久化（profile 复用 s2-webpc-6 思路） ----
 
@@ -971,12 +1264,12 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
 
     # ---- 工具 ----
 
-    def _evaluate(self, js: str) -> object:
+    def _evaluate(self, js: str, *args: object) -> object:
         """原始求值（返回列表/字典/纯值）；异常返回 None。"""
         if not self.driver:
             return None
         try:
-            return self.driver.execute_script(js)
+            return self.driver.execute_script(js, *args)
         except Exception:  # noqa: BLE001
             return None
 
@@ -988,47 +1281,35 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         except Exception:  # noqa: BLE001
             return False
 
+    _TARGET_FAILURES = ('security_check', 'account_selector_unverified', 'login_unconfirmed',
+                        'wrong_detail_page', 'ambiguous_button', 'untrusted_button')
+
     def _evaluate_rect(self, js: str) -> list[int] | None:
         if not self.driver:
             return None
         try:
             value = self.driver.execute_script(js)
         except Exception:  # noqa: BLE001
+            if js == self.ENTER_BUTTON_JS:
+                self.login_block = 'button_probe_failed'
             return None
-        if isinstance(value, list) and len(value) == 4:
-            return [int(v) for v in value]
+        if value in self._TARGET_FAILURES:
+            self.login_block = value
+            return None
+        if (isinstance(value, list) and len(value) == 4 and all(type(v) is int for v in value)
+                and min(value[2:]) > 0):
+            return value
+        if js == self.ENTER_BUTTON_JS and value is not None:
+            self.login_block = 'button_probe_failed'
         return None
 
     def _dump_page_diagnostics(self) -> None:
-        """连续未命中登录按钮后 dump 页面现状（红线内：只记域名/文本/存在性）。"""
+        """仅记录域名白名单与计数。"""
         value = self._evaluate(self.PAGE_DIAG_JS)
         if not isinstance(value, dict):
             self._log("[login] 页面诊断：求值失败（浏览器可能无响应）")
             return
-        title = str(value.get("title") or "?").strip() or "?"
-        host = str(value.get("host") or "?").strip() or "?"
-        path = str(value.get("path") or "").strip()
-        buttons = value.get("buttons") or []
-        hosts = value.get("iframe_hosts") or []
-        self._log("[login] 页面诊断: title=%s url=%s%s 可见按钮候选=[%s] iframe_hosts=[%s]" % (
-            title, host, path,
-            ",".join(str(b) for b in buttons[:8]),
-            ",".join(str(h) for h in hosts[:8]),
-        ))
-
-    @staticmethod
-    def _crop_png(png: bytes, x: int, y: int, w: int, h: int) -> bytes:
-        """裁剪整页截图到二维码区域（Pillow 可选；无 Pillow 时整图返回）。"""
-        if w <= 0 or h <= 0:
-            return png
-        try:
-            from PIL import Image
-            from io import BytesIO
-
-            image = Image.open(BytesIO(png))
-            image = image.crop((x, y, x + w, y + h))
-            out = BytesIO()
-            image.save(out, format="PNG")
-            return out.getvalue()
-        except Exception:  # noqa: BLE001 - 无 Pillow 退整图，真机可装
-            return png
+        buttons, frames = value.get('buttons'), value.get('frames')
+        self._log('[login] 页面诊断: host=%s 按钮候选=%d iframe=%d' % (
+            'start.qq.com' if value.get('start') is True else 'unknown',
+            buttons if type(buttons) is int else -1, frames if type(frames) is int else -1))

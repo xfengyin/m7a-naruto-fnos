@@ -39,7 +39,7 @@ class FakeDriver:
         self._now = 0.0
         self._polls = 0
         self.dump = {"ready": "complete", "host": "start.qq.com",
-                     "path": "/webgame/gamedetail/700724", "modals": [], "keywords": []}
+                     "path": "/webgame/gamedetail/700724", "modals": 0, "queued": False}
         self.hit = {"hit": "button"}  # 命中自检默认通过（overlay 逻辑由 017 测）
 
     @property
@@ -61,9 +61,13 @@ class FakeDriver:
             self.urls["h-game"] = self.new_tab_url
 
     def execute_script(self, js: str, *args: Any) -> Any:
+        if js == StartCloudController.SECURITY_JS:
+            return 'clear'
         if "elementFromPoint" in js:  # _hit_test（HIT_TEST_JS，优先于按钮文本分支）
             return self.hit
-        if "out.host" in js:  # WINDOW_DUMP_JS
+        if js == StartCloudController.LOGIN_OK_JS:
+            return True
+        if js == StartCloudController.WINDOW_DUMP_JS:
             return dict(self.dump)
         if "readyState" in js and "location.href" not in js:
             return self._ready_state if hasattr(self, "_ready_state") else "complete"
@@ -100,10 +104,10 @@ def _ctl(driver: FakeDriver, tmp_path: Path) -> StartCloudController:
 
 
 def test_modal_dump_splits_reason(tmp_path: Path) -> None:
-    """①有弹层且窗口未开 → 原因 no_window_with_modal，dump 含弹层文案（细分定位）。"""
+    """只记录弹层数量。"""
     lines: list[str] = []
     d = FakeDriver(window_after=None)
-    d.dump["modals"] = ["游戏服务器繁忙，请稍后重试", "时长不足"]
+    d.dump.update(modals=2, title='游戏服务器繁忙', ready='private-account')
     ctl = StartCloudController(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png",
                                log=lines.append)
     ctl.driver = d  # type: ignore[attr-defined]
@@ -112,7 +116,7 @@ def test_modal_dump_splits_reason(tmp_path: Path) -> None:
     assert ok is False
     assert ctl.last_enter["reason"] == "no_window_with_modal"
     joined = "\n".join(lines)
-    assert "游戏服务器繁忙" in joined, "dump 必须含弹层文案（不猜现场）"
+    assert 'modals=2' in joined and '游戏服务器繁忙' not in joined and 'private-account' not in joined
 
 
 def test_unknown_reason_dump(tmp_path: Path) -> None:
@@ -128,14 +132,14 @@ def test_unknown_reason_dump(tmp_path: Path) -> None:
     assert ok is False
     assert ctl.last_enter["reason"] == "no_window_unknown"
     joined = "\n".join(lines)
-    assert "url=" in joined and "handles=" in joined
+    assert 'handles=' in joined and 'url=' not in joined and '/webgame/' not in joined
 
 
 def test_in_page_queue_continues_waiting(tmp_path: Path) -> None:
     """③点击后页内出现排队文案（无新窗口）→ 不立即失败，queued_in_page 继续等窗口。"""
     lines: list[str] = []
     d = FakeDriver(window_after=1)  # 页内排队后继续等，轮询即开窗 → 返回 True
-    d.dump["keywords"] = ["排队", "等候"]
+    d.dump['queued'] = True
     ctl = StartCloudController(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png",
                                log=lines.append)
     ctl.driver = d  # type: ignore[attr-defined]

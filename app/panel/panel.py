@@ -65,6 +65,7 @@ CDP_INPUT_LOG = LOGS / "cdp-input.log"  # 0.1.15：人工导航审计（只记�
 # 二维码只落 private/（0700，取证红线：码不落公共日志/证据目录）
 PRIVATE = DATA / "private"
 QR_FILE = PRIVATE / "qrcode_login.png"
+QR_VALID = QR_FILE.with_name(QR_FILE.name + ".valid")
 BROWSER = DATA / "browser"
 CONFIG = DATA / "config.yaml"
 INSTALL_STATE = DATA / "install_state.json"
@@ -222,6 +223,59 @@ def fmt_ts(ts):
         return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         return ""
+
+
+def qr_display_path():
+    """仅当码图与有效标记一致、文件正常时才允许面板提供扫码。
+
+    失效/异常/状态不明一律按不存在处理：非普通文件（含符号链接）、标记缺失或
+    内容不可解析、尺寸或 mtime 不一致、PNG 头不合法都拒绝。
+    """
+    try:
+        info = QR_FILE.lstat()
+        if not stat.S_ISREG(info.st_mode) or not 8 < info.st_size <= 4 * 1024 * 1024:
+            return None
+        mark = QR_VALID.lstat()
+        if not stat.S_ISREG(mark.st_mode) or not 0 < mark.st_size <= 256:
+            return None
+        meta = json.loads(QR_VALID.read_text(encoding="utf-8"))
+        if (not isinstance(meta, dict) or type(meta.get("size")) is not int
+                or type(meta.get("mtime_ns")) is not int
+                or meta["size"] != info.st_size or meta["mtime_ns"] != info.st_mtime_ns):
+            return None
+        with open(QR_FILE, "rb") as handle:
+            if handle.read(8) != b"\x89PNG\r\n\x1a\n":
+                return None
+        return QR_FILE
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def invalidate_qr():
+    """作废旧码（先删有效标记，再删码图）；返回是否确认失效。"""
+    ok = True
+    try:
+        QR_VALID.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        ok = False
+        try:
+            QR_VALID.write_bytes(b"")
+        except OSError:
+            pass
+    try:
+        QR_FILE.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        ok = False
+    try:
+        if QR_VALID.exists() or QR_VALID.is_symlink() or QR_FILE.exists() or QR_FILE.is_symlink():
+            ok = False
+    except OSError:
+        ok = False
+    return ok
 
 
 def build_env(extra=None):
@@ -841,6 +895,7 @@ def cleanup_browser():
                         target.unlink()
                 except OSError:
                     pass
+    invalidate_qr()
 
 
 def ensure_headless_config():
@@ -896,6 +951,9 @@ def start_task(task_id):
     if collecting_active():
         return False, "采集进行中，禁止运行任务（collect 采集中）"
     cleanup_browser()
+    # 新一轮开始：上一轮的旧码立即失效，避免用户在正式启动引擎前扫旧码。
+    if not invalidate_qr():
+        return False, "旧二维码未能作废，未启动任务"
     env = build_env({
         "TZ": os.environ.get("TZ", "Asia/Shanghai"),
     })
@@ -947,6 +1005,7 @@ def start_task(task_id):
 def stop_task():
     state = task_snapshot()
     if state.get("status") != "running":
+        invalidate_qr()
         return False, "当前没有运行中的任务"
     pid = state.get("pid")
     try:
@@ -968,6 +1027,8 @@ def stop_task():
     state["status"] = "stopped"
     state["finished_at"] = now_text()
     save_task(state)
+    if not invalidate_qr():
+        return False, "任务已停止，但旧二维码未能作废"
     return True, None
 
 
@@ -1065,6 +1126,7 @@ def account_relogin():
     if not installed():
         return False, "资源还没装好"
     stop_task()
+    invalidate_qr()
     if BROWSER.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         BROWSER.rename(DATA / ("browser.bak." + stamp))
@@ -1085,6 +1147,8 @@ def account_relogin():
 
 def account_clear():
     stop_task()
+    if not invalidate_qr():
+        return False, "旧二维码未能作废"
     if BROWSER.exists():
         shutil.rmtree(BROWSER, ignore_errors=True)
     BROWSER.mkdir(parents=True, exist_ok=True)
@@ -1160,6 +1224,8 @@ def switch_account(name):
     if not source.is_dir():
         return False, "存档不存在"
     stop_task()
+    if not invalidate_qr():
+        return False, "旧二维码未能作废"
     if BROWSER.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         BROWSER.rename(DATA / ("browser.bak." + stamp))
@@ -1948,6 +2014,7 @@ def uninstall_all(dry_run=True):
         stop_task()
     except Exception:
         pass
+    invalidate_qr()
     try:
         result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
         lines = [line for line in (result.stdout or "").splitlines() if "panel/scheduler.py" not in line]
@@ -2367,19 +2434,28 @@ class Handler(BaseHTTPRequestHandler):
             self.send_text(200, "".join(lines).lstrip("\ufeff"), headers={"X-Log-File": log_path.name})
             return
         if path == "/api/qrcode":
-            qr = QR_FILE
-            if qr.is_file():
-                stat = qr.stat()
-                self.send_json(200, {"exists": True, "mtime": int(stat.st_mtime), "mtime_text": fmt_ts(stat.st_mtime)})
+            qr = qr_display_path()
+            if qr is not None:
+                try:
+                    info = qr.stat()
+                except OSError:
+                    qr = None
+            if qr is not None:
+                self.send_json(200, {"exists": True, "mtime": int(info.st_mtime), "mtime_text": fmt_ts(info.st_mtime)})
             else:
                 self.send_json(200, {"exists": False})
             return
         if path == "/api/qrcode.png":
-            qr = QR_FILE
-            if qr.is_file():
-                self.send_bytes(200, qr.read_bytes(), "image/png")
-            else:
-                self.send_text(404, "not found")
+            qr = qr_display_path()
+            if qr is not None:
+                try:
+                    data = qr.read_bytes()
+                except OSError:
+                    data = None
+                if data is not None:
+                    self.send_bytes(200, data, "image/png")
+                    return
+            self.send_text(404, "not found")
             return
         if path == "/api/config":
             if not CONFIG.is_file():

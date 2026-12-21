@@ -11,6 +11,10 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
+from engine.start_cloud import qr_valid_marker
+
 
 def test_qr_element_js_requires_loaded_image() -> None:
     """0.1.14：QR 元素判定必须检查 IMG 已加载完成（complete+naturalWidth>0），
@@ -25,39 +29,118 @@ def test_qr_element_js_requires_loaded_image() -> None:
         assert banned not in js
 
 
-def test_qr_element_rect_skips_unready_img(tmp_path: Path) -> None:
-    """未加载完成的 IMG 不应被当作二维码元素（返回 None → 下一轮重试而非裁白图）。"""
+@pytest.mark.parametrize('fault,reason', [
+    ('outer', 'oauth_frame_failed'), ('inner', 'oauth_frame_failed'),
+    ('parent', 'oauth_frame_failed'), ('restore', 'oauth_frame_failed'),
+    ('frame_js', 'oauth_frame_failed'), ('security_js', 'oauth_security_probe_failed'),
+    ('invalid_security', 'oauth_security_probe_failed'), ('challenge', 'security_check'),
+    ('late_challenge', 'security_check'), ('element_js', 'qr_probe_failed'),
+    ('invalid', 'qr_probe_failed'), ('ambiguous', 'qr_probe_failed'),
+    ('clip_js', 'qr_probe_failed'), ('pending', None), ('ok', None), ('after_save', 'security_check'),
+    ('cdp_raise', 'qr_capture_failed'), ('bad_base64', 'qr_capture_failed'),
+    ('bad_size', 'qr_capture_failed'), ('size_88', None), ('size_89', 'qr_capture_failed'),
+])
+def test_nested_oauth_gate(tmp_path, monkeypatch, fault, reason):
+    """真实控制器和执行器：只允许加载完成且唯一的码图触发一次裁区请求。"""
     from engine.start_cloud import StartCloudController
+    from engine.task.executor import StartCloudExecutor, start_failure
 
-    ready = {"n": 0}
+    events = []
+    clock = [0]
+    monkeypatch.setattr('time.monotonic', lambda: clock[0])
+    monkeypatch.setattr('time.sleep', lambda s: clock.__setitem__(0, clock[0] + s))
+    png = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + (87).to_bytes(4, 'big') * 2
 
-    class FakeFrame:
-        def get_attribute(self, name):
-            return "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=1" if name == "src" else ""
+    def fail(step):
+        if fault == step:
+            raise RuntimeError('private-fixture')
 
     class FakeDriver:
-        class _Switch:
-            def frame(self, f):  # noqa: ANN001
-                pass
+        depth = 0
+        inspected = False
 
-            def default_content(self):
-                pass
+        @property
+        def switch_to(self):
+            return self
 
-        switch_to = _Switch()
+        def frame(self, f):
+            fail(f)
+            self.depth += 1
 
-        def find_elements(self, by, value):
-            return [FakeFrame()]
+        def parent_frame(self):
+            fail('parent')
+            self.depth -= 1
+
+        def default_content(self):
+            fail('restore')
+            self.depth = 0
 
         def execute_script(self, js, *args):
-            ready["n"] += 1
-            # 模拟未加载完成的 IMG → vis() 返回 false → 走 candidates（也为空）
-            return {"candidates": []}
+            if js == ctl.LOGIN_OK_JS:
+                return 'authorizing'
+            if js == ctl.QR_IFRAME_JS:
+                return [285, 142, 715, 400]
+            if js == ctl.SECURITY_JS:
+                return 'clear'
+            if js == ctl.QR_FRAME_JS:
+                if self.depth:
+                    fail('frame_js')
+                    return ['inner', 100, 50, 300, 300]
+                return ['outer', 285, 142, 715, 400]
+            if js == ctl.OAUTH_SECURITY_JS:
+                if self.depth == 2:
+                    fail('security_js')
+                    if fault == 'invalid_security':
+                        return None
+                    if (fault == 'challenge' or (fault == 'late_challenge' and self.inspected)
+                            or (fault == 'after_save' and events)):
+                        return 'security_check'
+                return 'clear'
+            if js == ctl.QR_ELEMENT_JS:
+                self.inspected = True
+                fail('element_js')
+                return {'pending': 'pending', 'invalid': None, 'ambiguous': 'ambiguous'}.get(fault, [84, 98, 87, 87])
+            if js == ctl.QR_CLIP_JS:
+                if not self.depth:
+                    fail('clip_js')
+                return list(args[1:5])
+            if js == ctl.DIALOG_ROOT_JS:
+                return None
+            events.append('unexpected')
+
+        def get_screenshot_as_png(self):
+            events.append('full')
+
+        def execute_cdp_cmd(self, cmd, params):
+            events.append((cmd, params.get('clip'), self.depth))
+            if fault == 'cdp_raise':
+                raise RuntimeError('private-fixture')
+            if fault == 'bad_base64':
+                return {'data': '***not-base64***'}
+            if fault == 'bad_size':
+                wrong = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + (84).to_bytes(4, 'big') * 2
+                return {'data': base64.b64encode(wrong)}
+            if fault in ('size_88', 'size_89'):
+                size = 88 if fault == 'size_88' else 89
+                wrong = b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' + size.to_bytes(4, 'big') * 2
+                return {'data': base64.b64encode(wrong)}
+            return {'data': base64.b64encode(png)}
 
     ctl = StartCloudController(data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png",
                                log=lambda m: None, browser="/usr/bin/chromium")
     ctl.driver = FakeDriver()
-    assert ctl._qr_element_rect(285, 142) is None, "未就绪的码图不应返回裁剪 rect"
-    assert ready["n"] >= 1
+    ex = StartCloudExecutor(data_dir=tmp_path, qr_file=ctl.qr_file)
+    ex._controller = ctl
+    assert not ex.ensure_start_login(scan_timeout=4)
+    assert start_failure(ex, login=True) == ('pre_click', reason or 'login_timeout')
+    assert clock[0] == (2 if fault == 'after_save' else 0 if reason else 4)
+    assert 'full' not in events and 'unexpected' not in events
+    if fault in ('ok', 'after_save', 'size_88'):
+        assert events == [('Page.captureScreenshot', dict(x=469, y=290, width=87, height=87, scale=1), 0)]
+        assert ex._qr_saved is True
+    # 所有场景最终都未确认登录（authorizing / 阻断 / 超时），旧码与标记必须已失效。
+    assert not ctl.qr_file.exists()
+    assert not qr_valid_marker(ctl.qr_file).exists()
 
 
 def load_panel(tmp: Path) -> object:

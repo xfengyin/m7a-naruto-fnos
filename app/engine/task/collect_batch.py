@@ -39,7 +39,7 @@ from engine.task.collect import (  # noqa: E402
     _reset_session_dir,
     collect_anchor,
 )
-from engine.task.executor import resolve_executor  # noqa: E402
+from engine.task.executor import resolve_executor, start_failure  # noqa: E402
 
 DEFAULT_ANCHORS = list(ANCHOR_IDS)
 SESSION_SOFT_LIMIT_SECONDS = 90 * 60  # 采集会话软上限（含用户导航等待）
@@ -105,18 +105,16 @@ def _write_status(session_root: Path, state: str, anchor: str | None, extra: dic
 def _entered_game(executor: Any) -> bool:
     """0.1.17 真 CDP 进游戏（登录闸幂等不重扫 → enter_game：点「启动游戏」/game/ 窗口 + 排队）。"""
     if not executor.ensure_start_login(scan_timeout=60):
-        print("COLLECT-BATCH-REJECTED: 登录闸未放行（会话未建立）", file=sys.stderr)
+        print('COLLECT-BATCH-REJECTED: 登录闸未放行 phase=%s reason=%s' % start_failure(executor, login=True), file=sys.stderr)
         return False
     _le = getattr(executor, "enter_game", None)
     if _le is None:
         print("COLLECT-BATCH-REJECTED: executor 缺 enter_game 桥接", file=sys.stderr)
         return False
     if not executor.enter_game(timeout=60, ready_timeout=QUEUE_READY_TIMEOUT):
-        le = getattr(executor, "last_enter", None) or {}
-        reason = str(le.get("reason") or "unknown")
-        print("COLLECT-BATCH-REJECTED: 进游戏失败（%s）" % reason, file=sys.stderr)
+        print('COLLECT-BATCH-REJECTED: 进游戏失败 phase=%s reason=%s' % start_failure(executor), file=sys.stderr)
         return False
-    print("[collect_batch] 已进入游戏画面（切窗后 content_rect=%s）" % (executor.content_rect(),))
+    print('[collect_batch] 已进入游戏画面 phase=ready reason=canvas_ready')
     return True
 
 

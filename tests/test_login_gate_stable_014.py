@@ -18,10 +18,14 @@ def test_ensure_login_dialog_idempotent_no_reclick(tmp_path: Path) -> None:
         _open = False
 
         def execute_script(self, js: str, *args: object) -> object:
+            if js == StartCloudController.SECURITY_JS:
+                return 'clear'
+            if js == StartCloudController.LOGIN_OK_JS:
+                return False
             if "elementFromPoint" in js:  # 点击登录按钮 → 弹层开
                 FakeDriver._open = True
                 clicks["n"] += 1
-                return None
+                return True
             if "iframe" in js and "hosts" in js:  # QR_IFRAME_JS
                 return [0, 0, 200, 300] if FakeDriver._open else None
             if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS

@@ -57,6 +57,12 @@ class FakeDriver:
         return self.urls.get(self.current, "")
 
     def execute_script(self, js: str, *args: Any) -> Any:
+        if js == StartCloudController.SECURITY_JS:
+            return 'clear'
+        if js == StartCloudController.LOGIN_OK_JS:
+            return True
+        if js == StartCloudController.WINDOW_DUMP_JS:
+            return {'modals': 0, 'queued': False}
         if "videoWidth" in js:  # CANVAS_READY_JS
             return self.canvas_ready
         if "排队" in js:  # QUEUE_TEXT_JS
@@ -181,7 +187,7 @@ def test_queue_timeout_reports_queue_not_reached(tmp_path: Path) -> None:
     assert ok is False
     assert ctl.last_enter and ctl.last_enter["reason"] == "queue_timeout", "排队未轮到必须可区分"
     assert ctl.last_enter["queue"]["position"] == 16
-    assert ctl.last_enter["queue"]["sample"] == d.queue_text["sample"]
+    assert 'sample' not in ctl.last_enter['queue']
 
 
 def test_same_tab_jump_to_game_page_supported(tmp_path: Path) -> None:
@@ -223,12 +229,11 @@ def test_content_rect_and_frame_point_to_game_window_after_enter(tmp_path: Path)
 
 
 def test_enter_button_js_matches_div_text(tmp_path: Path) -> None:
-    """0.1.18：ENTER_BUTTON_JS 必须遍历 body * 按文本匹配（真机 DOM：按钮是 DIV
-    launch-box/launch-btn-text，无 role=button，旧 button/a/div[role=button] 选择器不覆盖）。"""
+    """不再按全页同文案最小面积放行。"""
     js = StartCloudController.ENTER_BUTTON_JS
-    assert "document.querySelectorAll('body *')" in js, "必须遍历 body *（不限 tag）"
+    assert '.launch-box-right-btn' in js and '.launch-btn-text' in js
     assert "启动游戏" in js and "进入游戏" in js
-    assert "area" in js and "sort" in js, "必须按最小面积取最内层文本节点（launch-btn-text）"
+    assert 'ambiguous_button' in js and 'sort(' not in js
     # 旧选择器已移除（不再只查 button/a/div[role=button]）
     assert "div[role=button]" not in js
     for banned in ("login-platform/mobile.html", "?tk=", "二维码图像", "expire="):
