@@ -46,10 +46,14 @@ class FakeDriver:
         return self.urls.get(self.current, "")
 
     def execute_script(self, js: str, *args: Any) -> Any:
+        if js == StartCloudController.SECURITY_JS:
+            return 'clear'
+        if js == StartCloudController.LOGIN_OK_JS:
+            return True
+        if js == StartCloudController.ENTER_DIAG_JS:
+            return {"url": self.current_url, "ready": self._ready_state, "candidates": 1, "title": "private-account"}
         if "readyState" in js and "location.href" not in js:
             return self._ready_state
-        if "out.url" in js or "ready:document.readyState" in js:  # ENTER_DIAG_JS
-            return {"url": self.current_url, "ready": self._ready_state, "candidates": ["启动游戏"]}
         if "videoWidth" in js:  # CANVAS_READY_JS
             return self.canvas_ready
         if "排队" in js:  # QUEUE_TEXT_JS
@@ -77,6 +81,7 @@ class FakeDriver:
 
     def get(self, url: str) -> None:
         self.navigated.append(url)
+        self.urls[self.current] = url
 
 
 def _ctl(driver: FakeDriver, tmp_path: Path) -> StartCloudController:
@@ -126,7 +131,7 @@ def test_enter_stays_on_detail_no_navigate(tmp_path: Path) -> None:
 
 
 def test_enter_diag_logs_candidates_on_timeout(tmp_path: Path) -> None:
-    """未命中超时 → 日志含 url/候选文案（区分「没渲染完」vs「选择器不对」）。"""
+    """未命中超时只报告就绪状态和候选数量。"""
     lines: list[str] = []
     d = FakeDriver()
     d.button_ready_on_poll = 9999
@@ -136,4 +141,5 @@ def test_enter_diag_logs_candidates_on_timeout(tmp_path: Path) -> None:
     ok = ctl.enter_game(timeout=3)
     assert ok is False
     joined = "\n".join(lines)
-    assert "超时未找到" in joined and "候选=" in joined, "超时必须打 url/候选诊断"
+    assert "超时未找到" in joined and "候选=1" in joined
+    assert "private-account" not in joined and d.current_url not in joined

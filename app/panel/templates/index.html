@@ -6,467 +6,376 @@
 <title>火影日常小助手</title>
 <style>
 :root{
-  --pink:#c93a76; --pink-ink:#9e2459; --pink-tint:rgba(201,58,118,.08);
-  --bg:#fbf7fa; --card:#fff; --line:#efe4ec; --text:#2b2630; --muted:#8a7f88;
-  --green:#0f7b0f; --blue:#64b5ec; --violet:#8b7bd8; --warn:#9d5d00; --err:#c42b1c;
+  --bg:#f4f6f8; --surface:#ffffff; --surface-2:#f8fafb; --ink:#182026; --muted:#64717c;
+  --line:#e3e8ed; --nav:#14212a; --nav-ink:#dbe6ee; --nav-muted:#8fa3b3;
+  --accent:#e15b3d; --accent-2:#167c80; --ok:#16794e; --warn:#a85b12; --err:#b3352f;
+  --focus:rgba(225,91,61,.22); --shadow:0 12px 34px rgba(24,38,50,.08);
+  --radius:14px; --side:236px;
+}
+body[data-theme="dark"]{
+  --bg:#0f151b; --surface:#17212a; --surface-2:#1c2832; --ink:#e9f0f5; --muted:#95a6b5;
+  --line:#2a3945; --nav:#0b1217; --nav-ink:#e3edf4; --nav-muted:#8197a8;
+  --accent:#f07655; --accent-2:#43b6b9; --ok:#63d39e; --warn:#f0b25d; --err:#ff837c;
+  --focus:rgba(240,118,85,.26); --shadow:0 14px 38px rgba(0,0,0,.28);
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%;margin:0}
-body{background:var(--bg);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;color:var(--text);overflow:hidden}
-.window{width:100%;height:100vh;min-height:0;background:var(--bg);position:relative;display:flex;flex-direction:column}
-.titlebar{height:44px;display:flex;align-items:center;padding:0 16px;gap:10px;background:rgba(255,255,255,.72);border-bottom:1px solid var(--line)}
-.applogo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#f18cb9,#64b5ec)}
-.apptitle{font-size:13px;font-weight:600}
-.appver{font-size:11px;color:var(--muted)}
-.body{display:flex;flex:1;min-height:0}
-.side{width:232px;flex-shrink:0;background:rgba(255,255,255,.62);border-right:1px solid var(--line);padding:12px 10px;display:flex;flex-direction:column;overflow-y:auto}
-.account{display:flex;align-items:center;gap:9px;padding:8px;border-radius:9px;background:rgba(255,255,255,.8);border:1px solid var(--line);margin-bottom:10px}
-.avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#f7c6dc,#c9e3f8);display:flex;align-items:center;justify-content:center;font-size:13px;color:#9e2459;object-fit:cover;flex-shrink:0}
-.account b{font-size:12px;font-weight:600;display:block}
-.account span{font-size:10px;color:var(--muted);display:block;margin-top:1px}
-.nav{font-size:12.5px;padding:8px 10px;border-radius:7px;margin-bottom:2px;display:flex;align-items:center;gap:9px;color:#4d4550;cursor:pointer;user-select:none}
-.nav svg{width:16px;height:16px;stroke:#6f6672;fill:none;stroke-width:1.5;flex-shrink:0}
-.nav.active{background:var(--pink-tint);color:var(--pink-ink);font-weight:600;box-shadow:inset 3px 0 0 var(--pink)}
-.nav.active svg{stroke:var(--pink)}
-.nav .arrow{margin-left:auto;color:#b7adb7;font-size:11px;transition:transform .15s}
-.subnav{display:none;margin:0 0 4px 12px;border-left:1px solid var(--line);padding-left:6px}
-.subnav.open{display:block}
-.subnav .nav{font-size:12px;padding:7px 9px}
-.subgroup{font-size:10px;color:var(--muted);margin:9px 0 3px;padding-left:9px}
-.group-collapse{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px 14px;margin-bottom:8px}
-.crumb{font-size:11px;color:var(--muted);margin-bottom:10px}
-.mode-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
-.mode-card{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--card);position:relative;cursor:pointer}
-.mode-card h3{font-size:13px;margin:0 0 4px;color:var(--text)}
-.mode-card p{font-size:11px;color:var(--muted);margin:0;line-height:1.45}
-.mode-card.active{border-color:var(--pink);box-shadow:0 0 0 1px var(--pink)}
-.mode-card.disabled{opacity:.55}
-.mode-card .dot{position:absolute;right:10px;top:10px;width:10px;height:10px;border-radius:50%;border:1px solid var(--line)}
-.mode-card.active .dot{border-color:var(--pink);background:var(--pink)}
-.slider-control{display:flex;align-items:center;gap:8px}
-.slider{width:120px;accent-color:var(--pink)}
-.slider-value{font-size:12px;min-width:32px;text-align:center}
-.group-collapse summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--text);list-style:none}
-.group-collapse summary::-webkit-details-marker{display:none}
-.group-collapse summary:before{content:'›';display:inline-block;margin-right:8px;transition:transform .15s;color:var(--muted)}
-.group-collapse[open] summary:before{transform:rotate(90deg)}
-.reward-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
-.reward-item{display:flex;align-items:center;gap:8px;font-size:12.5px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);cursor:pointer}
-.reward-item input{accent-color:var(--pink)}
-.team-summary{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text);gap:10px}
-.team-summary .team-text{color:var(--muted)}
-.split{display:grid;grid-template-columns:212px minmax(0,1fr);gap:14px;align-items:start}
-.side-list{background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:10px;padding:8px;max-height:calc(100vh - 150px);overflow-y:auto}
-.group-label{font-size:10px;color:var(--muted);margin:8px 8px 3px}
-.task-item{display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:7px;cursor:pointer;font-size:12.5px;color:#4d4550}
-.task-item:hover{background:rgba(201,58,118,.04)}
-.task-item.active{background:var(--pink-tint);color:var(--pink-ink);font-weight:600}
-.task-item .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.channel-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
-.channel-add{font-size:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer;color:var(--text)}
-.channel-add:hover{border-color:var(--pink)}
-.taskbtn .task-desc{display:block;font-size:10px;color:var(--muted);margin-top:2px}
-a.taskbtn{text-decoration:none}
-.task-item .status{font-size:10px;color:var(--muted);flex-shrink:0}
-.task-item .sw{width:30px;height:16px;flex-shrink:0}
-.task-item .sw:after{width:12px;height:12px}
-.task-item .sw.on:after{transform:translateX(14px)}
-.detail{min-width:0;max-height:calc(100vh - 150px);overflow-y:auto;padding-right:4px}
-@media(max-width:820px){.split{grid-template-columns:1fr}.side-list,.detail{max-height:none}}
-.side-bottom{margin-top:auto;padding-top:8px;border-top:1px solid var(--line)}
-.main{flex:1;min-width:0;min-height:0;padding:20px 22px 24px;position:relative;overflow-y:auto}
-.main > .page{max-width:1480px;margin:0 auto}
-.page[hidden]{display:none}
-.welcome{position:relative;height:248px;border-radius:12px;padding:24px 28px;background:linear-gradient(100deg,#fbe2ee 0%,#fdf3f8 50%,#f6f3fb 100%);border:1px solid #f3dbe7;overflow:hidden;margin-bottom:12px}
-.welcome .tag{display:inline-block;font-size:10px;color:var(--pink-ink);background:rgba(255,255,255,.85);padding:3px 8px;border-radius:9px;margin-bottom:10px}
-.welcome h1{font-size:22px;margin:0 0 6px;font-weight:600;color:#3a2f36}
-.welcome p{margin:0 0 16px;font-size:12px;color:#8a7b85}
-.btn{border:0;border-radius:6px;background:var(--pink);color:#fff;font-size:12px;padding:8px 18px;cursor:pointer}
-.btn:disabled{opacity:.55;cursor:not-allowed}
-.btn.ghost{background:rgba(255,255,255,.9);color:var(--pink-ink);border:1px solid #f0d5e3}
-.welcome .mascot{position:absolute;right:40px;bottom:0;height:180px;width:170px;object-fit:contain;object-position:bottom;z-index:2;filter:drop-shadow(0 8px 18px rgba(180,90,140,.16));animation:floaty 4.2s ease-in-out infinite;transition:opacity .18s ease,filter .18s ease;cursor:pointer}
-.welcome .mascot:hover{filter:drop-shadow(0 10px 24px rgba(180,90,140,.26))}
-.mascot-bubble{position:absolute;right:220px;bottom:150px;max-width:190px;background:#fff;border:1px solid #f0d5e3;border-radius:12px;padding:8px 12px;font-size:12px;line-height:1.45;color:#5a4b55;opacity:0;transform:translateY(4px);transition:opacity .18s,transform .18s;z-index:4;pointer-events:none;box-shadow:0 6px 18px rgba(180,90,140,.12)}
-.mascot-bubble.show{opacity:1;transform:translateY(0)}
-.mascot-bubble:after{content:"";position:absolute;right:-6px;bottom:18px;width:10px;height:10px;background:#fff;border-right:1px solid #f0d5e3;border-top:1px solid #f0d5e3;transform:rotate(45deg)}
-@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
-.welcome .orbit{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
-.welcome .content{position:relative;z-index:3;max-width:560px}
-.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:12px}
-.metric{background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;min-height:104px}
-.mico{width:30px;height:30px;border-radius:8px;background:#f8eef5;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px}
-.mico svg{width:16px;height:16px;fill:none;stroke-width:1.6}
-.metric .label{font-size:11px;color:var(--muted);margin-bottom:4px}
-.metric .value{font-size:22px;font-weight:600;letter-spacing:-.3px}
-.metric .value small{font-size:11px;font-weight:400;color:var(--muted)}
-.metric .note{font-size:9.5px;color:#a99fa8;margin-top:5px;line-height:1.4}
-.c1 .mico svg{stroke:var(--pink)} .c1 .value{color:var(--pink)}
-.c2 .mico svg{stroke:var(--green)} .c2 .value{color:var(--green)}
-.c3 .mico svg{stroke:var(--violet)} .c3 .value{color:var(--violet)}
-.c4 .mico svg{stroke:#6d7b8c} .c4 .value{font-size:16px;color:#5e5560}
-.metric .bar{height:6px;border-radius:3px;background:#f3e6ed;margin-top:9px;overflow:hidden}
-.metric .bar i{display:block;height:100%;border-radius:3px;background:var(--pink);transition:width .25s ease}
-.metric[data-go]{cursor:pointer;transition:border-color .15s,box-shadow .15s}
-.metric[data-go]:hover{border-color:var(--pink);box-shadow:0 4px 14px rgba(180,90,140,.08)}
-.plan-row{cursor:pointer}
-.security-banner{margin-bottom:12px;padding:10px 14px;border:1px solid #f0c36d;background:#fff8e6;color:#7a5a00;border-radius:9px;font-size:12px;line-height:1.5}
-.security-banner a{color:#b26a00;cursor:pointer;text-decoration:underline;margin-left:8px}
-.plan-row:hover{background:rgba(248,238,245,.45)}
-#advice{cursor:pointer}
-.c2 .bar i{background:var(--green)}
-.c3 .bar i{background:var(--violet)}
-.cols{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:12px}
-.panel{background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.panel h2{font-size:12px;margin:0 0 10px;font-weight:600;color:#463d47}
-.panel h2 .muted{font-weight:400;color:var(--muted);font-size:11px;margin-left:6px}
-.grouptitle{font-size:11px;color:var(--muted);margin:16px 0 8px;font-weight:500}
-.page:not([hidden]){animation:fadein .15s ease}
-@keyframes fadein{from{opacity:0}to{opacity:1}}
-.page-head{margin:2px 0 6px}
-.page-head h2{font-size:18px;margin:0 0 4px;font-weight:600}
-.page-head p{font-size:11.5px;color:var(--muted);margin:0}
-.group-title{font-size:12px;color:var(--muted);margin:18px 0 8px;font-weight:500}
-.formgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
-label.field{display:grid;gap:5px;font-size:11px;color:var(--muted)}
-label.field input{padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:12px;outline:none}
-label.field input:focus{border-color:var(--pink)}
-.switchrow{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);min-height:46px;font-size:12.5px;gap:14px}
-.switchrow .sub{display:block;font-size:10px;color:var(--muted);margin-top:2px;font-weight:400}
-.setting-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:8px;transition:background .15s,border-color .15s}
-.setting-card:hover{background:rgba(201,58,118,.025);border-color:#e7d6e1}
-.setting-card.block{display:block}
-.setting-info{min-width:0}
-.setting-title{font-size:13px;color:var(--text);font-weight:500}
-.setting-desc{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.45}
-.setting-control{flex-shrink:0;display:flex;align-items:center;gap:8px}
-select.ctl,input.ctl{height:32px;padding:0 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:12.5px;min-width:110px;outline:none;transition:border-color .15s,box-shadow .15s}
-select.ctl:focus,input.ctl:focus{border-color:var(--pink);box-shadow:0 0 0 2px rgba(201,58,118,.12)}
-.sw{width:40px;height:20px;border-radius:10px;background:var(--line);position:relative;cursor:pointer;transition:background .18s;flex-shrink:0}
-.sw:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .18s;box-shadow:0 1px 3px rgba(0,0,0,.18)}
-.sw.on{background:var(--pink)}
-.sw.on:after{transform:translateX(20px)}
-.teamcard{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:13px 16px;margin-bottom:8px}
-.teamcard h3{font-size:13px;margin:0 0 8px;font-weight:500}
-.teammember{display:grid;grid-template-columns:1fr 60px;gap:6px;margin-bottom:5px}
-.teammember input{width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:12px;outline:none}
-.teammember input:focus{border-color:var(--pink)}
-.complex-rows{display:grid;gap:7px;margin-top:9px}
-.complex-row{display:grid;grid-template-columns:132px 1fr 66px 26px;gap:6px;align-items:center}
-.complex-row.kv{grid-template-columns:150px 1fr}
-.complex-row.friend{grid-template-columns:1fr 1fr}
-.complex-row.team{grid-template-columns:1fr 70px 26px}
-.complex-row input,.complex-row select{width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-size:12px;outline:none}
-.complex-row input:focus,.complex-row select:focus{border-color:var(--pink)}
-.complex-row .rm{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
-.complex-row .rm:hover{color:var(--err)}
-.mini{font-size:11px;padding:5px 11px;margin-top:9px}
-.jsonarea{width:100%;min-height:84px;margin-top:8px;padding:9px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:11.5px/1.6 Consolas,monospace;resize:vertical}
-.modal-mask{position:fixed;inset:0;background:rgba(30,20,30,.35);display:flex;align-items:center;justify-content:center;z-index:60;animation:fadein .12s ease}
-.modal{width:min(90vw,380px);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
-.modal-title{font-size:15px;font-weight:600;margin-bottom:8px}
-.modal-body{font-size:12.5px;color:var(--muted);line-height:1.65}
-.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
-.toast{position:fixed;right:22px;top:62px;z-index:30;font-size:11.5px;padding:7px 12px;border-radius:7px;background:rgba(40,33,49,.92);color:#fff;opacity:0;transition:opacity .18s;pointer-events:none}
-.toast.show{opacity:1}
-.toast.err{background:rgba(196,43,28,.94)}
-.plan-row{display:flex;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid var(--line);font-size:12px}
-.plan-row:last-child{border-bottom:0}
-.plan-icon{width:24px;height:24px;border-radius:7px;background:var(--pink-tint);flex-shrink:0}
-.plan-name{flex:1;display:flex;flex-direction:column;gap:1px;color:var(--text)}
-.plan-desc{font-size:10px;color:var(--muted)}
-.plan-arrow{color:var(--muted);font-size:14px}
-.lastrun-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
-.link{color:var(--pink);font-size:11px;cursor:pointer;margin-top:4px}
-.pill{font-size:10px;padding:2px 8px;border-radius:9px}
-.pill.do{background:var(--pink-tint);color:var(--pink-ink)}
-.pill.done{background:rgba(74,107,74,.1);color:var(--green)}
-.pill.err{background:rgba(196,43,28,.09);color:var(--err)}
-pre{margin:0;padding:12px;border-radius:8px;background:#f7f2f6;border:1px solid var(--line);color:var(--text-light);font:12px/1.65 Consolas,"JetBrains Mono",monospace;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all}
-.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:10px}
-.msg{font-size:11px;color:var(--muted)}
-.badge{display:inline-flex;align-items:center;gap:5px;font-size:10px;padding:3px 8px;border-radius:9px;background:var(--pink-tint);color:var(--pink-ink)}
-.badge.ok{background:rgba(15,123,15,.08);color:var(--green)}
-.badge.warn{background:rgba(157,93,0,.1);color:var(--warn)}
-.badge.err{background:rgba(196,43,28,.09);color:var(--err)}
-.quick{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-.qbtn{border:1px solid var(--line);background:rgba(255,255,255,.75);border-radius:8px;padding:12px 12px;font-size:12px;color:#514752;display:flex;align-items:center;gap:8px;cursor:pointer;text-align:left}
-.qbtn:hover{border-color:var(--pink);color:var(--pink-ink)}
-.qbtn:disabled{opacity:.5;cursor:not-allowed}
-.qbtn svg{width:13px;height:13px;stroke:var(--pink);fill:none;stroke-width:1.5;flex-shrink:0}
-.taskgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-.taskbtn{text-align:left;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.75);color:var(--text);font-size:12.5px;cursor:pointer}
-.taskbtn:hover{border-color:var(--pink);color:var(--pink-ink)}
-.taskbtn:disabled{opacity:.45;cursor:not-allowed}
-.taskbtn small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
-.steps{display:grid;gap:6px}
-.step{display:flex;align-items:center;gap:9px;font-size:12px;padding:7px 9px;border-radius:7px;background:rgba(255,255,255,.7);border:1px solid var(--line)}
-.step .dot{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--line);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9px;color:#fff}
-.step.running .dot{border-color:var(--pink);border-top-color:transparent;animation:spin .8s linear infinite}
-.step.done .dot{background:var(--green);border-color:var(--green)}
-.step.done .dot:after{content:"✓"}
-.step.failed .dot{background:var(--err);border-color:var(--err)}
-.step.failed .dot:after{content:"!"}
-.step .st{margin-left:auto;font-size:10px;color:var(--muted)}
-@keyframes spin{to{transform:rotate(360deg)}}
-.schedrow{display:grid;grid-template-columns:66px 66px 1fr 62px 34px;gap:8px;margin-bottom:8px;align-items:center}
-.schedrow input,.schedrow select{padding:7px 8px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:12px}
-.themebtn{margin-left:auto;font-size:11px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.9);color:var(--pink-ink);cursor:pointer;transition:background .15s}
-body.dark{
-  --bg:#121016; --card:#221b28; --line:#3a3144; --text:#f2edf5; --muted:#a99aab;
-  --pink:#f5a3c7; --pink-ink:#f5a3c7; --pink-tint:rgba(245,163,199,.12);
-  --green:#8fbf8f; --violet:#b9a3e3; --warn:#e0b36a; --err:#ff8a7a;
-  background:#121016;
-}
-body.dark .window{background:#1a1620;box-shadow:0 18px 60px rgba(0,0,0,.5)}
-body.dark .titlebar{background:rgba(30,24,34,.9);border-color:#332b3a}
-body.dark .side{background:rgba(31,25,38,.9);border-color:#332b3a}
-body.dark .account,body.dark .metric,body.dark .panel,body.dark .qbtn,body.dark .step,body.dark .taskbtn{background:rgba(40,33,49,.9);border-color:#3a3144}
-body.dark .nav{color:#c9bfcf}
-body.dark .nav svg{stroke:#a99aab}
-body.dark .nav.active{background:rgba(245,163,199,.1);color:#f5a3c7;box-shadow:inset 3px 0 0 #f5a3c7}
-body.dark .welcome{background:linear-gradient(100deg,#3a2233,#2a2033 55%,#202436);border-color:#4a2f45}
-body.dark .welcome h1{color:#f7edf4}
-body.dark .welcome p{color:#b6a7b4}
-body.dark pre,body.dark .jsonarea{background:#17131b;color:#d9d1dc;border-color:#3a3144}
-body.dark .panel h2,body.dark .taskbtn{color:#e7dce5}
-body.dark .themebtn{background:#2a2231;color:#f5a3c7;border-color:#3a3144}
-body.dark label.field input,body.dark label.field select,body.dark .schedrow input,body.dark .schedrow select,body.dark .teammember input{background:#2a2231;color:#f2edf5;border-color:#3a3144}
-body.dark .btn{color:#1a1620}
-body.dark .qbtn{color:#e7dce5}
-body.dark .metric .bar{background:#332b3a}
-body.dark .c4 .value{color:#c9bfcf}
-body.dark .security-banner{background:#3a2f1a;border-color:#6b5520;color:#e8c97a}
-body.dark select.ctl,body.dark input.ctl,body.dark textarea.ctl{background:#2a2231;color:#f2edf5;border-color:#3a3144}
-body.dark .modal{background:#221b28;border-color:#3a3144}
-body.dark .modal-body{color:#b6a7b4}
-body.dark .toast{background:rgba(40,33,49,.96)}
-body.dark .page-head p,body.dark .setting-desc,body.dark .msg{color:#a99aab}
-body.dark .badge{background:#2a2231;color:#e7dce5}
-body.dark .side-list{background:rgba(40,33,49,.55)}
-body.dark .task-item{color:#c9bfcf}
-body.dark .task-item:hover{background:rgba(245,163,199,.06)}
-body.dark .task-item.active{background:rgba(245,163,199,.12);color:#f5a3c7}
-body.dark .welcome .tag{background:rgba(40,33,49,.75);color:#f5a3c7}
-body.dark .btn.ghost{background:rgba(245,163,199,.08);color:#f5a3c7;border-color:#4a2f45}
-body.dark .mascot-bubble{background:#2a2231;border-color:#4a2f45;color:#e7dce5}
-body.dark .mascot-bubble:after{background:#2a2231;border-color:#4a2f45}
-body.dark .mico{background:#2a2231}
-body.dark .c4 .mico svg{stroke:#a99aab}
-body.dark .setting-card:hover{background:rgba(245,163,199,.05);border-color:#4a2f45}
-body.dark .taskbtn:hover{background:rgba(245,163,199,.06)}
-body.dark .plan-row:hover{background:rgba(245,163,199,.05)}
-body.dark .pill.done{background:rgba(143,191,143,.14);color:#8fbf8f}
-body.dark .pill.do{background:rgba(245,163,199,.12);color:#f5a3c7}
-body.dark .pill.err{background:rgba(255,138,122,.12);color:#ff8a7a}
-body.dark .badge.ok{background:rgba(143,191,143,.14);color:#8fbf8f}
-body.dark .badge.warn{background:rgba(224,179,106,.14);color:#e0b36a}
-body.dark .badge.err{background:rgba(255,138,122,.12);color:#ff8a7a}
-@media(max-width:820px){body{overflow:auto}.window{min-height:100vh}.cols{grid-template-columns:1fr}.metrics{grid-template-columns:1fr}.welcome .mascot{height:148px;width:140px;right:12px}.body{display:block}.side{width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.side-bottom{display:none}.main{overflow:visible}}
-.live-stage{position:relative;display:inline-block;width:100%}
+body{background:var(--bg);color:var(--ink);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;font-size:14px;overflow:hidden}
+button,input,select{font:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+a{color:var(--accent)}
+.shell{display:flex;height:100vh;min-height:0}
+.sidebar{width:var(--side);flex:0 0 var(--side);background:var(--nav);color:var(--nav-ink);display:flex;flex-direction:column;padding:18px 14px;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 8px 18px}
+.brand-mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(145deg,var(--accent),#f0a05d);display:grid;place-items:center;color:#fff;font-weight:800;font-size:18px;box-shadow:0 8px 20px rgba(225,91,61,.3)}
+.brand h1{font-size:16px;margin:0;color:#fff;letter-spacing:.03em}
+.brand p{font-size:11px;margin:3px 0 0;color:var(--nav-muted)}
+.nav-group{margin:8px 0 0;font-size:11px;color:var(--nav-muted);padding:0 10px 6px;letter-spacing:.08em;text-transform:uppercase}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 11px;border-radius:10px;cursor:pointer;color:var(--nav-ink);user-select:none;margin-bottom:3px;transition:background .15s,color .15s}
+.nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;flex:0 0 auto;opacity:.8}
+.nav:hover{background:rgba(255,255,255,.06)}
+.nav.active{background:rgba(240,118,85,.18);color:#ffd3c3;box-shadow:inset 3px 0 0 var(--accent)}
+.nav.active svg{opacity:1}
+.side-foot{margin-top:auto;padding-top:16px;border-top:1px solid rgba(255,255,255,.09);font-size:11px;color:var(--nav-muted);line-height:1.7}
+.side-foot b{color:var(--nav-ink);font-weight:600}
+.view{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.topbar{height:62px;flex:0 0 62px;display:flex;align-items:center;gap:12px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+.topbar h2{font-size:16px;margin:0;font-weight:650}
+.topbar .spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.pill:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.pill.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,var(--line))}
+.pill.ok:before{background:var(--ok)}
+.pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,var(--line))}
+.pill.warn:before{background:var(--warn)}
+.pill.err{color:var(--err);border-color:color-mix(in srgb,var(--err) 35%,var(--line))}
+.pill.err:before{background:var(--err)}
+.content{flex:1;overflow-y:auto;padding:22px 24px 34px}
+.page{display:none;max-width:1320px;margin:0 auto}
+.page.active{display:block;animation:fade .16s ease}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:16px}
+.page-head h3{font-size:21px;margin:0 0 5px;letter-spacing:-.01em}
+.page-head p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.55}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;box-shadow:var(--shadow)}
+.card h4{margin:0 0 10px;font-size:13px;font-weight:650}
+.muted{color:var(--muted)}
+.hero{position:relative;overflow:hidden;background:linear-gradient(115deg,var(--surface) 0%,var(--surface-2) 68%,color-mix(in srgb,var(--accent) 10%,var(--surface)) 100%);padding:24px;margin-bottom:14px}
+.hero:after{content:"";position:absolute;right:-50px;top:-70px;width:230px;height:230px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 17%,transparent),transparent 68%)}
+.hero .kicker{font-size:11px;color:var(--accent);font-weight:700;letter-spacing:.09em;text-transform:uppercase;margin-bottom:8px}
+.hero h3{font-size:24px;margin:0 0 8px;max-width:720px}
+.hero p{margin:0 0 18px;color:var(--muted);max-width:680px;line-height:1.65;font-size:13px}
+.hero .actions{display:flex;gap:9px;flex-wrap:wrap;position:relative;z-index:1}
+.btn{border:1px solid transparent;border-radius:9px;background:var(--accent);color:#fff;padding:9px 15px;font-weight:600;font-size:13px;transition:filter .15s}
+.btn:hover{filter:brightness(.96)}
+.btn.ghost{background:var(--surface);color:var(--ink);border-color:var(--line)}
+.btn.teal{background:var(--accent-2)}
+.btn.mini{padding:6px 10px;font-size:12px;font-weight:500}
+.btn.danger{background:var(--err)}
+.stat{min-height:116px}
+.stat .label{font-size:12px;color:var(--muted);margin-bottom:8px}
+.stat .value{font-size:21px;font-weight:700;letter-spacing:-.01em;word-break:break-word}
+.stat .value.small{font-size:15px}
+.stat .note{font-size:11px;color:var(--muted);margin-top:7px;line-height:1.5}
+.task-list{display:grid;gap:8px}
+.task-row{display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:11px;background:var(--surface-2)}
+.task-check{width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700;flex:0 0 auto}
+.task-check.lock{background:color-mix(in srgb,var(--accent-2) 14%,var(--surface));color:var(--accent-2);border:1px solid color-mix(in srgb,var(--accent-2) 35%,var(--line))}
+.task-main{flex:1;min-width:0}
+.task-main b{display:block;font-size:13px}
+.task-main span{display:block;color:var(--muted);font-size:11.5px;margin-top:3px}
+.task-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.badge{display:inline-flex;align-items:center;padding:4px 8px;border-radius:7px;font-size:11px;font-weight:600;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.badge.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,var(--line));background:color-mix(in srgb,var(--ok) 8%,var(--surface))}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--surface))}
+.badge.err{color:var(--err);border-color:color-mix(in srgb,var(--err) 35%,var(--line));background:color-mix(in srgb,var(--err) 8%,var(--surface))}
+.notice{padding:11px 13px;border-radius:10px;border:1px solid color-mix(in srgb,var(--accent-2) 28%,var(--line));background:color-mix(in srgb,var(--accent-2) 7%,var(--surface));font-size:12px;line-height:1.6;color:var(--ink);margin-bottom:14px}
+.notice.warn{border-color:color-mix(in srgb,var(--warn) 32%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--surface))}
+.notice.err{border-color:color-mix(in srgb,var(--err) 32%,var(--line));background:color-mix(in srgb,var(--err) 8%,var(--surface))}
+.field{display:grid;gap:6px;font-size:12px;color:var(--muted)}
+.field input,.field select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--ink);outline:none}
+.field input:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
+.form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.row.between{justify-content:space-between}
+.stack{display:grid;gap:14px}
+.kv{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.kv:last-child{border-bottom:0}
+.kv span:first-child{color:var(--muted)}
+.kv span:last-child{text-align:right;overflow-wrap:anywhere}
+.run-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.run-head h3{margin:0 0 5px;font-size:19px}
+.run-head p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.live-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:14px;align-items:start}
+.live-stage{position:relative;border-radius:11px;overflow:hidden;background:#0a0d10;min-height:180px;border:1px solid var(--line)}
+#live-img{display:block;width:100%;max-height:480px;object-fit:contain;background:#0a0d10}
 #live-img{cursor:crosshair}
-#nav-overlay{position:absolute;inset:0;pointer-events:none;border:2px dashed var(--pink);border-radius:8px;z-index:5}
-#nav-overlay .nav-tip{position:absolute;top:4px;left:50%;transform:translateX(-50%);background:var(--pink);color:#fff;font-size:10px;padding:2px 8px;border-radius:10px;white-space:nowrap;z-index:6}
+#nav-overlay{position:absolute;inset:0;pointer-events:none;border:2px dashed var(--accent);border-radius:10px;z-index:3}
+#nav-overlay .nav-tip{position:absolute;top:7px;left:50%;transform:translateX(-50%);max-width:92%;background:var(--accent);color:#fff;font-size:11px;padding:4px 10px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qr-box{display:flex;gap:16px;align-items:flex-start}
+.qr-box img{width:190px;height:190px;object-fit:contain;border-radius:12px;background:#fff;padding:8px;border:1px solid var(--line);flex:0 0 auto}
+.qr-copy{font-size:12px;line-height:1.7;color:var(--muted)}
+.qr-copy b{display:block;color:var(--ink);font-size:13px;margin-bottom:4px}
+pre.logbox{margin:0;padding:13px 14px;background:#0d151b;color:#d5e2ea;border-radius:10px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:420px;white-space:pre-wrap;word-break:break-word}
+.logbox.tall{max-height:62vh;min-height:320px}
+.steps{display:grid;gap:7px}
+.step{display:flex;align-items:center;gap:9px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;font-size:12px;background:var(--surface-2)}
+.step .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:0 0 auto}
+.step.done .dot{background:var(--ok)}
+.step.running .dot{background:var(--warn);box-shadow:0 0 0 4px color-mix(in srgb,var(--warn) 16%,transparent)}
+.step.failed .dot{background:var(--err)}
+.step .st{margin-left:auto;color:var(--muted);font-size:11px}
+.sched-row{display:grid;grid-template-columns:92px 92px minmax(140px,1fr) auto auto;gap:9px;align-items:center;margin-bottom:8px}
+.sched-row select{padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--ink)}
+.switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.switch input{accent-color:var(--accent)}
+.settings-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.two-col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.msg{font-size:12px;color:var(--muted);min-height:18px;line-height:1.5}
+.toast{position:fixed;right:20px;bottom:20px;z-index:99;padding:11px 14px;border-radius:10px;background:#182026;color:#fff;font-size:12.5px;box-shadow:0 12px 30px rgba(0,0,0,.25);max-width:min(460px,90vw);display:none;white-space:pre-wrap}
+.toast.show{display:block}
+.toast.err{background:#7d2a28}
+.table-like{display:grid;gap:8px}
+a.link{text-decoration:none}
+@media(max-width:1080px){.live-layout,.settings-grid,.two-col{grid-template-columns:1fr}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){:root{--side:0px}.sidebar{position:fixed;left:-240px;top:0;bottom:0;width:230px;z-index:20;transition:left .2s}.sidebar.open{left:0}.menu-btn{display:inline-flex}.content{padding:16px 14px 30px}.topbar{padding:0 14px}.g2,.g3,.form-row{grid-template-columns:1fr}.topbar .hide-sm{display:none}.sched-row{grid-template-columns:1fr 1fr}.sched-row .wide{grid-column:1/-1}}
+@media(min-width:821px){.menu-btn{display:none}}
+.menu-btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:9px;padding:8px 10px}
 </style>
 </head>
-<body>
-<div class="window">
-  <div class="titlebar">
-    <div class="applogo"></div>
-    <div class="apptitle">火影日常小助手</div>
-    <div class="appver">飞牛NAS版</div>
-    <button class="themebtn" id="theme">长夜</button>
-  </div>
-  <div class="body">
-    <aside class="side">
-      <div class="account" id="account-card" style="cursor:pointer">
-        <img class="avatar" src="/assets/avatar.png" alt="火影日常小助手">
-        <div><b id="acc-name">未登录</b><span id="acc-sub">点击扫码登录</span></div>
-      </div>
-      <div class="nav active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>总览</div>
-      <div class="nav" data-page="tasks"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg>任务</div>
-      <div class="nav" data-page="running"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8l6 4-6 4z"/></svg>运行</div>
-      <div class="nav" data-page="workflow"><svg viewBox="0 0 24 24"><path d="M6 5h5v5H6zM13 14h5v5h-5zM8.5 10v4M11 14h2"/></svg>流程编排</div>
-      <div class="nav" data-page="schedule"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>计划</div>
-      <div class="nav" data-page="config"><svg viewBox="0 0 24 24"><path d="M6 4h4v4H6zM14 4h4v4h-4zM6 16h4v4H6zM14 16h4v4h-4zM10 6h4M10 18h4M6 8v8M18 8v8"/></svg>设置</div>
-      <div class="nav" data-page="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>帮助</div>
-      <div class="side-bottom">
-        <div class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.3-1-2 3.4L6 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.3 1 2-3.4L19 13a7 7 0 0 0 .1-1z"/></svg>应用设置</div>
-      </div>
-    </aside>
-    <main class="main">
-
-      <section class="page" id="page-overview">
-        <div class="welcome">
-          <svg class="orbit" viewBox="0 0 1040 206" fill="none" preserveAspectRatio="none">
-            <path d="M330 168 C 470 96, 650 84, 860 128" stroke="#f0aac9" stroke-width="1.2" stroke-dasharray="5 7" opacity=".7"/>
-            <path d="M380 196 C 520 138, 700 132, 900 164" stroke="#a9d4ef" stroke-width="1" stroke-dasharray="4 8" opacity=".65"/>
-            <path d="M470 40 C 610 14, 740 18, 850 48" stroke="#f0aac9" stroke-width="1" stroke-dasharray="3 9" opacity=".5"/>
-            <circle cx="852" cy="92" r="7" fill="#8fc7ef"/><circle cx="852" cy="92" r="12" stroke="#b9dcf5" stroke-width="1" opacity=".7"/>
-            <circle cx="640" cy="56" r="2.5" fill="#f0aac9"/><circle cx="760" cy="40" r="2" fill="#e8c26b"/>
-            <path d="M700 70 l4 9 10 1.5-7 7 2 10-9-5-9 5 2-10-7-7 10-1.5z" fill="#f6d3e4" opacity=".8"/>
-            <g stroke="#fff" stroke-width="2" opacity=".95"><path d="M790 160 v18 M782 164 l16 10 M798 164 l-16 10"/><path d="M932 122 v14 M925 125 l14 8 M939 125 l-14 8"/></g>
-          </svg>
-          <img class="mascot" id="mascot" src="/assets/poses/chibi_wave.webp" alt="火影日常小助手">
-          <div class="mascot-bubble" id="mascot-bubble"></div>
-          <div class="content">
-            <span class="tag" id="w-tag">待安装</span>
-            <h1 id="w-title">还差一步就能开始</h1>
-            <p id="w-sub">引擎、运行时和浏览器都可以在这里装好</p>
-            <button class="btn" id="w-btn">安装引擎（火影 START）</button>
+<body data-theme="light">
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">火</div>
+      <div><h1>火影日常</h1><p>云游戏自动化 · 飞牛版</p></div>
+    </div>
+    <div class="nav-group">工作台</div>
+    <div class="nav active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>总览</div>
+    <div class="nav" data-page="tasks"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg>任务</div>
+    <div class="nav" data-page="running"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8l6 4-6 4z"/></svg>运行与画面</div>
+    <div class="nav" data-page="capture"><svg viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><circle cx="12" cy="12" r="3.5"/></svg>采集辅助</div>
+    <div class="nav-group">账号与计划</div>
+    <div class="nav" data-page="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.4 3.4-5 7-5s6.2 1.6 7 5"/></svg>账号</div>
+    <div class="nav" data-page="schedule"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>调度计划</div>
+    <div class="nav-group">诊断与设置</div>
+    <div class="nav" data-page="logs"><svg viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4"/></svg>日志</div>
+    <div class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.3-1-2 3.4L6 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.3 1 2-3.4L19 13a7 7 0 0 0 .1-1z"/></svg>设置与更新</div>
+    <div class="side-foot"><b id="side-version">版本 —</b><br>单账号 · 人工扫码<br>证据与凭据不落到界面</div>
+  </aside>
+  <div class="view">
+    <header class="topbar">
+      <button class="menu-btn" id="menu-btn" aria-label="打开导航">☰</button>
+      <h2 id="top-title">总览</h2>
+      <div class="spacer"></div>
+      <span class="pill hide-sm" id="top-engine">引擎 —</span>
+      <span class="pill hide-sm" id="top-account">账号 —</span>
+      <span class="pill" id="top-task">空闲</span>
+      <button class="btn ghost mini" id="theme-btn" title="切换主题">主题</button>
+    </header>
+    <main class="content">
+      <!-- ===== 总览 ===== -->
+      <section class="page active" id="page-overview">
+        <div class="card hero">
+          <div class="kicker">MISSION CONTROL</div>
+          <h3 id="ov-title">正在读取运行环境…</h3>
+          <p id="ov-sub">任务按固定顺序执行：邮箱 → 活跃宝箱 → 月签到 / 一乐拉面。</p>
+          <div class="actions">
+            <button class="btn" id="ov-primary">开始完整运行</button>
+            <button class="btn ghost" id="ov-view-run">查看运行与画面</button>
+            <button class="btn ghost" id="install-btn" hidden>安装引擎</button>
           </div>
         </div>
-        <div class="security-banner" id="security-banner" hidden>面板未设访问密码，同一局域网内任何人都能打开并操作任务、账号和配置。<a id="security-open">去设置</a><a id="security-dismiss">暂不设置</a></div>
-        <div class="panel" id="install-panel" style="margin-bottom:12px" hidden>
-          <h2>安装进度 <span class="muted" id="install-state"></span></h2>
-          <div class="steps" id="steps"></div>
-          <div style="margin-top:10px"><pre id="install-log">等待开始…</pre></div>
+        <div class="grid g3" style="margin-bottom:14px">
+          <div class="card stat"><div class="label">引擎环境</div><div class="value small" id="ov-engine">—</div><div class="note" id="ov-engine-note">正在检查安装状态</div></div>
+          <div class="card stat"><div class="label">START 账号</div><div class="value small" id="ov-account">—</div><div class="note" id="ov-account-note">登录态以 START 登录闸为准</div></div>
+          <div class="card stat"><div class="label">当前运行</div><div class="value small" id="ov-run">空闲</div><div class="note" id="ov-run-note">—</div></div>
         </div>
-        <div class="metrics">
-          <div class="metric c1" data-go="mail"><div class="mico"><svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M3 6l9 6 9-6"/></svg></div><div style="flex:1"><div class="label">邮箱</div><div class="value" id="m-mail">—</div><div class="bar"><i id="m-mail-bar" style="width:0%"></i></div><div class="note" id="m-mail-note">运行一次后更新</div></div></div>
-          <div class="metric c2" data-go="chest"><div class="mico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M12 10v10M9 4v3M15 4v3"/></svg></div><div style="flex:1"><div class="label">活跃宝箱</div><div class="value" id="m-chest">—</div><div class="bar"><i id="m-chest-bar" style="width:0%"></i></div><div class="note" id="m-chest-note">运行一次后更新</div></div></div>
-          <div class="metric c3" data-go="sign"><div class="mico"><svg viewBox="0 0 24 24"><path d="M12 4l2.2 5.4 5.8.5-4.4 3.8 1.3 5.7L12 16.8 7.1 19.4l1.3-5.7L4 9.9l5.8-.5z"/></svg></div><div style="flex:1"><div class="label">月签到 / 一乐拉面</div><div class="value" id="m-sign">—</div><div class="bar"><i id="m-sign-bar" style="width:0%"></i></div><div class="note" id="m-sign-note">运行一次后更新</div></div></div>
-          <div class="metric c4" data-go="schedule"><div class="mico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><div style="flex:1"><div class="label">下次定时运行</div><div class="value" id="m-next" style="font-size:16px">—</div><div class="note" id="m-next-note">到点自动运行</div></div></div>
+        <div class="notice" id="ov-collect-note" hidden></div>
+        <div class="card" id="install-card" hidden style="margin-bottom:14px">
+          <div class="row between"><h4>引擎安装进度</h4><span class="msg" id="install-state"></span></div>
+          <pre class="logbox" id="install-log">等待开始…</pre>
         </div>
-        <div class="cols">
-          <div class="panel"><h2>完整运行将执行</h2><div id="plan-list" style="font-size:12px;color:var(--muted)">还没有运行记录</div></div>
-          <div class="panel">
-            <h2>上次运行</h2><div id="lastrun" style="font-size:12px;color:var(--muted)">还没有运行记录</div>
-            <h2 style="margin-top:14px">快捷启动</h2><div class="quick" id="quick"></div>
-            <h2 style="margin-top:14px">建议检查</h2><div id="advice" class="msg">—</div>
+        <div class="grid g2">
+          <div class="card">
+            <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">日常任务清单</h4><button class="btn ghost mini" data-goto="tasks">管理任务</button></div>
+            <div class="task-list" id="ov-tasks"></div>
           </div>
-        </div>
-      </section>
-
-      <section class="page" id="page-account" hidden>
-        <div class="panel" style="margin-bottom:12px">
-          <div class="page-head"><h2>火影 START 账号</h2><p>无头浏览器登录，扫码一次长期有效</p></div>
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">登录状态</div><div class="setting-desc" id="acc-state">—</div></div><span class="badge" id="acc-badge">—</span></div>
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">当前账号</div><div class="setting-desc">从运行日志里识别</div></div><span id="acc-uid">—</span></div>
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">单账号</div><div class="setting-desc">本版固定单账号；登录态自动保存，扫码一次长期有效。</div></div></div>
-          <div class="row"><button class="btn" id="acc-relogin">重新扫码登录</button><button class="btn ghost" id="acc-clear">清除登录态</button><span class="msg" id="acc-msg"></span></div>
-          <div class="setting-card" style="margin-top:10px"><div class="setting-info"><div class="setting-title">仅登录（预登录）</div><div class="setting-desc">只启动浏览器并生成二维码，不跑日常</div></div><button class="btn ghost" id="acc-prelogin">开始</button></div>
-          <div class="setting-card block"><div class="setting-title">账号存档</div><div class="setting-desc">保存当前登录态，切换账号时直接换一套</div><div class="complex-row" style="grid-template-columns:1fr 92px 92px;margin-top:8px"><input id="acc-save-name" placeholder="存档名"><button class="btn ghost mini" id="acc-save">保存当前</button><button class="btn ghost mini" id="acc-switch">切换选中</button></div><select id="acc-list" style="width:100%;margin-top:8px;padding:7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></select></div>
-        </div>
-        <div class="panel">
-          <div class="setting-card"><div class="setting-info"><div class="setting-title">云游戏设置</div><div class="setting-desc">付费时长、排队时间、登录超时</div></div><button class="btn ghost" id="acc-cloud">打开</button></div>
-        </div>
-      </section>
-
-      <section class="page" id="page-tasks" hidden>
-        <div class="split">
-          <aside class="side-list" id="task-list"></aside>
-          <div class="detail" id="task-detail"></div>
-        </div>
-      </section>
-
-      <section class="page" id="page-workflow" hidden>
-        <div class="panel">
-          <div class="page-head"><h2>流程编排</h2><p>把多个步骤串成自定义流程。</p></div>
-          <div class="row" style="margin-bottom:10px"><button class="btn" id="wf-new">新建流程</button><span class="msg" id="wf-msg"></span></div>
-          <div id="wf-list" style="font-size:12px;color:var(--muted)">加载中…</div>
-          <div id="wf-detail" style="margin-top:12px"></div>
-        </div>
-      </section>
-
-      <section class="page" id="page-help" hidden>
-        <div class="panel">
-          <div class="page-head"><h2>帮助</h2><p>使用教程、常见问题和更新日志。</p></div>
-          <div class="taskgrid">
-            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos" target="_blank">使用教程<span class="task-desc">项目 README</span></a>
-            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos" target="_blank">项目主页<span class="task-desc">GitHub 仓库</span></a>
-            <a class="taskbtn" href="https://github.com/xfengyin/m7a-naruto-fnos/issues" target="_blank">常见问题<span class="task-desc">提交 Issue</span></a>
+          <div class="card">
+            <h4>上次运行</h4>
+            <div id="ov-last-run" class="muted" style="line-height:1.7">还没有运行记录</div>
+            <h4 style="margin-top:16px">下一次计划</h4>
+            <div id="ov-next" class="muted" style="line-height:1.7">还没有启用的计划</div>
+            <div class="notice warn" style="margin:14px 0 0">按固定顺序执行；错过计划时间不补跑。单任务 10 分钟，整轮 30 分钟。</div>
           </div>
         </div>
       </section>
 
-      <section class="page" id="page-config" hidden>
-        <div class="split">
-          <aside class="side-list" id="setting-menu"></aside>
-          <div class="detail" id="setting-detail"></div>
+      <!-- ===== 任务 ===== -->
+      <section class="page" id="page-tasks">
+        <div class="page-head">
+          <div><h3>任务</h3><p>每日固定三项，执行顺序不可调整。当前版本不提供单任务持久启停，启停以整轮运行与实际执行状态表示。</p></div>
+          <div class="row"><button class="btn" id="tasks-run-all">开始完整运行</button></div>
         </div>
+        <div class="card" style="margin-bottom:14px">
+          <div class="row between" style="margin-bottom:12px"><h4 style="margin:0">每日必做</h4><span class="badge">固定顺序 · 3 项</span></div>
+          <div class="task-list" id="task-list"></div>
+        </div>
+        <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
       </section>
 
-      <section class="page" id="page-schedule" hidden>
-        <div class="panel">
-          <h2>定时计划 <span class="muted">每天多个时间点，撞车自动跳过</span></h2>
-          <div id="schedule"></div>
-          <div class="row">
-            <button class="btn ghost" id="add-sched">加一条</button>
-            <button class="btn" id="save-sched">保存计划</button>
-            <span class="msg" id="sched-msg"></span>
-          </div>
+      <!-- ===== 运行 ===== -->
+      <section class="page" id="page-running">
+        <div class="run-head">
+          <div><h3 id="run-title">运行与画面</h3><p id="run-sub">当前运行、扫码、实时画面和日志</p></div>
+          <div class="row"><span class="badge" id="run-badge">空闲</span><button class="btn" id="run-full">开始完整运行</button><button class="btn ghost" id="run-stop">停止任务</button></div>
         </div>
-      </section>
-
-      <section class="page" id="page-running" hidden>
-        <div class="panel">
-          <div class="page-head" style="display:flex;justify-content:space-between;align-items:flex-start">
-            <div><h2>运行</h2><p>当前运行、运行记录和日志。</p></div>
-            <div class="row" style="margin:0"><button class="btn" id="run-full">开始完整运行</button></div>
-          </div>
-          <div class="setting-card" style="margin-bottom:12px">
-            <div class="row" style="justify-content:space-between;align-items:center;margin:0">
-              <div class="setting-info"><div class="setting-title" id="run-title">没有任务在运行</div><div class="setting-desc" id="run-sub">任务进程已启动</div></div>
-              <div class="row" style="margin:0"><span class="badge" id="run-badge">空闲</span><span class="msg" id="run-time">—</span><button class="btn ghost" id="run-stop">停止任务</button></div>
-            </div>
-          </div>
-          <div id="run-qr" hidden style="margin-bottom:12px">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">用 START App / QQ 扫码登录</div>
-            <img id="run-qr-img" style="width:180px;border-radius:8px;background:#fff;padding:8px" alt="登录二维码">
-          </div>
-          <div id="live-panel" hidden style="margin-bottom:12px">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px">运行画面 · 火影 START 云游戏</div>
-            <div class="live-stage" id="live-stage">
-              <img id="live-img" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#111" alt="运行画面">
-              <div id="nav-overlay" hidden>
-                <div class="nav-tip">采集辅助 · 人工导航 · 点击画面即转发坐标（仅采集期，后端未开启会提示）</div>
+        <div class="notice err" id="run-reason" hidden></div>
+        <div class="notice" id="run-collect-note" hidden>锚点采集进行中（画面持续刷新）。采集期间不要另开一轮运行；人工导航点击会直接转发到游戏页。</div>
+        <div class="live-layout">
+          <div class="stack">
+            <div class="card" id="qr-card" hidden>
+              <h4>扫码登录</h4>
+              <div id="run-qr" class="qr-box">
+                <img id="run-qr-img" alt="START 登录二维码">
+                <div class="qr-copy"><b>用手机扫码登录 START</b>二维码只在本画面短期展示，不记录图片内容、链接或凭据。二维码失效或登录被阻断后，此区域应立即隐藏。</div>
               </div>
             </div>
+            <div class="card" id="live-panel">
+              <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">运行画面 · 火影 START 云游戏</h4><span class="msg" id="live-state">等待画面</span></div>
+              <div class="live-stage" id="live-stage">
+                <img id="live-img" alt="运行画面">
+                <div id="nav-overlay" hidden><div class="nav-tip">采集辅助 · 人工导航 · 点击画面即转发坐标</div></div>
+              </div>
+              <div class="msg" id="nav-state" style="margin-top:9px">人工导航由后端配置控制；点击画面会按实际绘制区域换算坐标并转发。</div>
+            </div>
+            <div class="card">
+              <div class="row between" style="margin-bottom:9px"><h4 style="margin:0">运行步骤</h4><span class="msg" id="run-time">—</span></div>
+              <div class="steps" id="run-steps"><div class="msg">还没有运行记录</div></div>
+            </div>
           </div>
-          <div class="steps" id="run-steps" style="margin-bottom:12px"></div>
-          <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <select id="log-filter" style="padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:11px">
-              <option value="all">全部日志</option>
-              <option value="important">重要信息</option>
-              <option value="error">警告和错误</option>
-            </select>
-            <div class="row" style="margin:0"><span class="msg" id="log-file">—</span><button class="btn ghost mini" id="log-refresh">刷新</button><button class="btn ghost mini" id="log-copy">复制</button></div>
+          <div class="card">
+            <div class="row between" style="margin-bottom:10px">
+              <h4 style="margin:0">实时日志</h4>
+              <div class="row"><select id="log-filter" class="btn ghost mini" style="padding:6px 8px"><option value="all">全部</option><option value="important">重要</option><option value="error">警告/错误</option></select><button class="btn ghost mini" id="log-refresh">刷新</button></div>
+            </div>
+            <pre id="run-log" class="logbox" style="min-height:260px">等待输出…</pre>
+            <div class="msg" id="log-file" style="margin-top:8px">—</div>
           </div>
-          <pre id="run-log" style="max-height:420px">任务运行时，日志会显示在这里</pre>
         </div>
       </section>
 
-      <section class="page" id="page-settings" hidden>
-        <div class="panel" style="margin-bottom:12px">
-          <h2>下载与更新</h2>
-          <div class="switchrow"><div>依赖下载源<span class="sub">下次安装或更新源码时生效</span></div><select id="mirror-select" style="padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:12px"><option value="cn">国内镜像</option><option value="global">官方源</option></select></div>
-          <div class="switchrow"><div>更新通道<span class="sub">正式版跟官方 Release，公测版跟 main 最新提交</span></div><select id="channel-select" style="padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:12px"><option value="stable">正式版</option><option value="beta">公测版</option></select></div>
-          <div class="row"><button class="btn" id="save-mirror">保存下载设置</button><span class="msg" id="mirror-msg"></span></div>
-          <div class="row"><span class="msg" id="source-label"></span></div>
-        </div>
-        <div class="panel" style="margin-bottom:12px">
-          <h2>面板密码 <span class="muted">默认不设密码，留空新密码保存即关闭</span></h2>
-          <div class="formgrid">
-            <label class="field">当前密码<input type="password" id="old-pass" autocomplete="current-password"></label>
-            <label class="field">新密码（留空关闭）<input type="password" id="new-pass" autocomplete="new-password"></label>
+      <!-- ===== 采集辅助 ===== -->
+      <section class="page" id="page-capture">
+        <div class="page-head"><div><h3>采集辅助</h3><p>它不是一个独立的点击开关：后端配置 manual_nav 开启且处于采集期时，运行画面上的点击才会经人工导航转发到游戏页。</p></div></div>
+        <div class="grid g2">
+          <div class="card">
+            <h4>当前状态</h4>
+            <div class="kv"><span>采集进程</span><span id="cap-state">—</span></div>
+            <div class="kv"><span>画面刷新</span><span id="cap-refresh">—</span></div>
+            <div class="kv"><span>转发入口</span><span>POST /api/nav/click（仅人工点击）</span></div>
+            <div class="row" style="margin-top:14px"><button class="btn" id="cap-open-run">打开运行画面</button><button class="btn ghost" id="cap-open-tasks">查看任务</button></div>
+            <div class="msg" id="cap-msg" style="margin-top:9px">采集期间不要停止当前任务或另开一轮运行。</div>
           </div>
-          <div class="row"><button class="btn" id="save-pass">保存密码</button><span class="msg" id="pass-msg"></span></div>
+          <div class="card">
+            <h4>人工导航边界</h4>
+            <div class="notice" style="margin-bottom:0">只在运行画面出现时转发人工点击；按照片实际绘制区域换算坐标，黑边不转发。后端未开启 manual_nav 时返回 403 并给出原因，不静默吞掉。安全验证出现即停手，严禁穿透或自动点击。</div>
+            <div class="kv" style="margin-top:12px"><span>坐标</span><span>按画面等比缩放后的原始像素转发</span></div>
+            <div class="kv"><span>审计</span><span>后端记录 source=manual 与结果</span></div>
+          </div>
         </div>
-        <div class="panel" style="margin-bottom:12px">
-          <h2>维护</h2>
-          <div class="switchrow"><div>更新引擎<span class="sub">同步火影引擎与依赖，配置和登录态保留</span></div><button class="btn ghost" id="update-src">更新</button></div>
-          <div class="switchrow"><div>面板版本<span class="sub" id="ver-note">—</span></div><span class="badge" id="ver-badge">3.1.0</span></div>
+      </section>
+
+      <!-- ===== 账号 ===== -->
+      <section class="page" id="page-account">
+        <div class="page-head"><div><h3>账号</h3><p>单账号模式。START 会话由手机扫码人工建立，不自动登录、不保存账号密码或验证码。</p></div></div>
+        <div class="grid g2">
+          <div class="card">
+            <h4>START 登录状态</h4>
+            <div class="kv"><span>当前状态</span><span id="acc-state">—</span></div>
+            <div class="kv"><span>账号标识</span><span id="acc-uid">—</span></div>
+            <div class="kv"><span>登录方式</span><span>人工扫码 · 单账号</span></div>
+            <div class="row" style="margin-top:14px"><button class="btn" id="acc-prelogin">仅登录（生成二维码）</button><button class="btn ghost" id="acc-relogin">重新扫码</button><button class="btn ghost" id="acc-clear">清除登录态</button></div>
+            <div class="msg" id="acc-msg" style="margin-top:9px"></div>
+          </div>
+          <div class="card">
+            <h4>操作边界</h4>
+            <div class="notice" style="margin-bottom:0">二维码只在运行画面短期展示；登录框、安全提示、人机验证只做识别与停手，不绕过。账号区域和启动控件在真实页面验证前，自动启动链会停在受限原因。</div>
+            <div class="kv" style="margin-top:12px"><span>游戏内登录</span><span>需在游戏画面人工勾协议并扫码</span></div>
+            <div class="kv"><span>人工导航</span><span>开启后点击运行画面转发坐标</span></div>
+          </div>
         </div>
-        <div class="panel">
-          <h2>关于</h2>
-          <div class="switchrow"><div>运行方式<span class="sub">原生 Python + 无头浏览器，火影 START 云游戏，单账号</span></div><span class="badge">飞牛NAS版</span></div>
-          <div class="switchrow"><div>退出登录</div><button class="btn ghost" id="logout">退出</button></div>
+      </section>
+
+      <!-- ===== 日志 ===== -->
+      <section class="page" id="page-logs">
+        <div class="page-head"><div><h3>日志</h3><p>日志只展示运行阶段与错误信息，不包含二维码、链接、token、cookie 或账号密码值。</p></div><div class="row"><select id="log-page-filter" class="btn ghost mini" style="padding:8px 10px"><option value="all">全部日志</option><option value="important">重要信息</option><option value="error">警告/错误</option></select><button class="btn ghost" id="log-page-refresh">刷新</button><button class="btn ghost" id="log-copy">复制</button></div></div>
+        <div class="card"><div class="row between" style="margin-bottom:9px"><h4 style="margin:0">当前任务日志</h4><span class="msg" id="log-page-file">—</span></div><pre class="logbox tall" id="log-page-text">等待输出…</pre></div>
+      </section>
+
+      <!-- ===== 计划 ===== -->
+      <section class="page" id="page-schedule">
+        <div class="page-head"><div><h3>调度计划</h3><p>每天可配置多个时间点；到点自动运行，撞车自动跳过，错过不补跑。</p></div></div>
+        <div class="card"><div id="schedule"></div><div class="row" style="margin-top:12px"><button class="btn ghost" id="add-sched">加一条</button><button class="btn" id="save-sched">保存计划</button><span class="msg" id="sched-msg"></span></div></div>
+      </section>
+
+      <!-- ===== 设置与更新 ===== -->
+      <section class="page" id="page-settings">
+        <div class="page-head"><div><h3>设置与更新</h3><p>下载源、密码、引擎更新与客户端 FPK 更新。更新客户端后仍需在飞牛应用中心安装 FPK。</p></div></div>
+        <div class="settings-grid">
+          <div class="stack">
+            <div class="card">
+              <h4>下载与更新</h4>
+              <div class="form-row">
+                <label class="field">依赖下载源<select id="mirror-select"><option value="cn">国内镜像</option><option value="global">官方源</option></select></label>
+                <label class="field">更新通道<select id="channel-select"><option value="stable">正式版</option><option value="beta">公测版</option></select></label>
+              </div>
+              <div class="row" style="margin-top:12px"><button class="btn ghost" id="save-mirror">保存下载设置</button><span class="msg" id="mirror-msg"></span></div>
+              <div class="notice" style="margin:14px 0 0" id="source-label"></div>
+            </div>
+            <div class="card">
+              <h4>客户端更新</h4>
+              <div class="kv"><span>当前面板版本</span><span id="ver-current">—</span></div>
+              <div class="kv"><span>更新状态</span><span id="update-result">尚未检查</span></div>
+              <div class="row" style="margin-top:12px"><button class="btn" id="check-client-update">检查更新</button><button class="btn ghost" id="download-update" hidden>下载 FPK</button><button class="btn ghost" id="update-engine">更新引擎</button></div>
+              <div class="msg" id="update-msg" style="margin-top:9px"></div>
+            </div>
+            <div class="card">
+              <h4>面板密码</h4>
+              <div class="form-row">
+                <label class="field">当前密码<input type="password" id="old-pass" autocomplete="current-password"></label>
+                <label class="field">新密码（留空则关闭密码）<input type="password" id="new-pass" autocomplete="new-password"></label>
+              </div>
+              <div class="row" style="margin-top:12px"><button class="btn" id="save-pass">保存密码</button><span class="msg" id="pass-msg"></span></div>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <h4>数据与安全</h4>
+              <div class="kv"><span>访问入口</span><span>面板地址由飞牛应用入口提供</span></div>
+              <div class="kv"><span>运行模式</span><span>原生 Python + 无头 Chromium + START 云游戏</span></div>
+              <div class="kv"><span>证据策略</span><span>二维码/凭据不展示值，不写入日志</span></div>
+              <div class="row" style="margin-top:14px"><button class="btn ghost" id="logout-btn" onclick="location.href='/logout'">退出面板登录</button></div>
+            </div>
+            <div class="card">
+              <h4>开源许可与来源</h4>
+              <div class="notice" style="margin-bottom:10px">本项目为 AGPL-3.0；基座（March7thAssistant 及其 FNOS 移植版）原为 GPL-3.0，依 GPLv3 §13 组合作品按 AGPL-3.0 分发。</div>
+              <div class="kv"><span>基座</span><span>moesnow/March7thAssistant · Nosafari/March7thAssistant-fnos</span></div>
+              <div class="kv"><span>界面信息架构参考</span><span>duorua/narutomobile（AGPL-3.0）</span></div>
+              <div class="row" style="margin-top:12px"><a class="btn ghost mini link" href="https://github.com/xfengyin/m7a-naruto-fnos" target="_blank" rel="noopener">项目仓库</a><a class="btn ghost mini link" href="https://github.com/xfengyin/m7a-naruto-fnos/issues" target="_blank" rel="noopener">反馈问题</a></div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
   </div>
 </div>
-<datalist id="char-list"></datalist>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'm7a_token';
@@ -478,1271 +387,289 @@ function api(path, opts) {
   opts.headers = Object.assign({}, opts.headers, TOKEN ? {'Authorization': 'Bearer ' + TOKEN} : {});
   return fetch(path, opts).then((r) => { if (r.status === 401) location.href = '/login'; return r; });
 }
-const TASKS = [["main","完整运行"],["mail","邮箱"],["chest","活跃宝箱"],["sign","月签到 / 一乐拉面"]];
-let STATUS = null, SCHEMA = {pages:[]}, VALUES = {}, scheduleData = [], currentPage = 'overview', mascotName = 'chibi_wave', INSTALLED = false, ACCOUNT = {};
-
-let currentPose = 'chibi_wave';
-
-function setMascot(name) {
-  if (name === mascotName) return;
-  mascotName = name;
-  const img = $('mascot');
-  img.style.opacity = '0';
-  setTimeout(() => {
-    img.src = '/assets/poses/' + name + '.webp';
-    img.onerror = () => { img.src = '/assets/poses/chibi_wave.webp'; };
-    img.onload = () => { img.style.opacity = '1'; };
-  }, 120);
-}
-
-let bubbleTimer = null;
-function showBubble(text) {
-  const bubble = $('mascot-bubble');
-  if (!bubble) return;
-  bubble.textContent = text;
-  bubble.classList.add('show');
-  clearTimeout(bubbleTimer);
-  bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2000);
-}
-
-function mascotPlay() {
-  const poses = ['chibi_gift', 'chibi_cloud', 'chibi_search'];
-  const lines = ['今天也交给我吧', '日常领完了吗？', '记得领奖励哦', '我在呢，别担心', '点我干嘛呀'];
-  const pose = poses[Math.floor(Math.random() * poses.length)];
-  setMascot(pose);
-  showBubble(lines[Math.floor(Math.random() * lines.length)]);
-  setTimeout(() => setMascot(currentPose), 1800);
-}
-
-function switchPage(name) {
-  currentPage = name;
-  document.querySelectorAll('.nav[data-page]').forEach((el) => el.classList.toggle('active', el.dataset.page === name));
-  document.querySelectorAll('.page').forEach((el) => { el.hidden = el.id !== 'page-' + name; });
-  if (name === 'logs') loadLogs();
-  if (name === 'settings') loadSettings();
-  if (name === 'schedule') loadSchedule();
-  if (name === 'account') loadAccount();
-  if (name === 'overview') loadAccount();
-  if (name === 'tasks') { const id = currentTask || ((SCHEMA.pages.find((p) => p.kind !== 'setting') || {}).id); if (id) selectTask(id); }
-  if (name === 'config') { const id = currentSetting || ((SCHEMA.pages.find((p) => p.kind === 'setting') || {}).id); if (id) selectSetting(id); }
-  if (name === 'running') startRunningPoll(); else stopRunningPoll();
-  if (name === 'workflow') loadWorkflows();
-}
-
-const ENABLE_KEYS = {
-  power: 'power_enable', daily: 'daily_enable', activity: 'activity_enable', reward: 'reward_enable',
-  echo: 'echo_of_war_enable', currencywars: 'currencywars_enable', universe: 'weekly_divergent_enable',
-  fight: 'fight_enable', assets: 'asset_manager_enable',
+const TASK_META = {
+  main: ['完整运行', '按固定顺序执行邮箱 → 活跃宝箱 → 月签到 / 一乐拉面'],
+  mail: ['邮箱', '领取邮件奖励'],
+  chest: ['活跃宝箱', '领取活跃宝箱'],
+  sign: ['月签到 / 一乐拉面', '签到与拉面领取']
 };
-const TASK_FOR_PAGE = { power: 'power', daily: 'daily', currencywars: 'currencywars', universe: 'divergent', fight: 'fight', unknowable: 'unknowable' };
-let currentTask = null, currentSetting = null;
+const TASK_ORDER = ['mail','chest','sign'];
+let STATUS = null, ACCOUNT = {}, RUN = null, SCHEDULE = [], PAGE = 'overview', TASKS = [];
+let runTimer = null, statusTimer = null, logMode = 'all', pageLogMode = 'all', TOAST_TIMER = null;
+let installTimer = null;
 
-function renderPageInto(page, el, opts) {
-  opts = opts || {};
-  let html = '';
-  if (page.id === 'run_mode') {
-    html += '<div class="crumb">设置 › 运行方式</div>';
-    html += '<div class="page-head"><h2>运行方式</h2><p>选择游戏在哪里运行，以及小助手怎样操作它。切换后从下一次任务开始生效。</p></div>';
-    html += '<div class="mode-grid">'
-      + '<div class="mode-card disabled" data-mode="local"><span class="dot"></span><h3>本地客户端</h3><p>Windows 本机运行，NAS 不支持</p></div>'
-      + '<div class="mode-card active" data-mode="cloud"><span class="dot"></span><h3>火影 START 云游戏</h3><p>云游戏 + 无头浏览器，当前固定</p></div>'
-      + '<div class="mode-card disabled" data-mode="adb"><span class="dot"></span><h3>安卓设备</h3><p>ADB 连接，NAS 不支持</p></div>'
-      + '</div>';
-  } else {
-    html += '<div class="page-head"><h2>' + page.name + '</h2><p>' + (opts.desc || '') + '</p></div>';
-  }
-  if (opts.actions) html += opts.actions;
-  page.groups.forEach((g) => {
-    if (opts.skipHeader && g.id === 'header') return;
-    const collapse = ['任务相关'].includes(g.title);
-    if (collapse) html += '<details class="group-collapse"><summary>' + g.title + '</summary>';
-    else html += '<div class="group-title">' + (page.id === 'run_mode' && g.title === '火影 START 云游戏' ? '火影 START 云游戏' : g.title) + '</div>';
-    if (page.id === 'reward' && g.id === 'items') {
-      html += '<div class="reward-grid">';
-      g.fields.forEach((f) => { html += '<label class="reward-item"><input type="checkbox" data-key="' + f.key + '" data-type="switch"><span>' + f.label + '</span></label>'; });
-      html += '</div>';
-    } else {
-      g.fields.forEach((f) => { html += fieldHtml(f); });
-    }
-    if (collapse) html += '</details>';
-  });
-  el.innerHTML = html;
-  bindFields(el);
-  if (page.id === 'run_mode') {
-    el.querySelectorAll('.mode-card.disabled').forEach((card) => {
-      card.onclick = () => toast('NAS 版固定使用火影 START 云游戏');
-    });
-  }
-}
-
-function bindRunButtons() {
-  document.querySelectorAll('[data-run]').forEach((b) => {
-    b.onclick = () => runTask(b.dataset.run);
-  });
-}
-
-const TASK_DESC = {
-  main: '按固定顺序完成全部日常：邮箱 → 活跃宝箱 → 月签到 / 一乐拉面。',
-  mail: '领取游戏内邮件奖励。',
-  chest: '领取活跃宝箱（每日活跃度奖励）。',
-  sign: '完成月签到 / 一乐拉面领取。',
-};
-
-function selectTask(id) {
-  const page = SCHEMA.pages.find((p) => p.id === id);
-  if (!page) return;
-  currentTask = id;
-  document.querySelectorAll('#task-list .task-item').forEach((el) => el.classList.toggle('active', el.dataset.page === id));
-  const taskId = TASK_FOR_PAGE[id];
-  const enableKey = ENABLE_KEYS[id];
-  const step = ((RUN && RUN.steps) || []).find((s) => s.id === id);
-  const enabled = enableKey ? !!VALUES[enableKey] : true;
-  let badge = enabled ? '将执行' : '未开启';
-  let badgeCls = enabled ? 'do' : '';
-  if (step && step.status === 'success') { badge = '上次成功'; badgeCls = 'done'; }
-  else if (step && step.status === 'failed') { badge = '上次失败'; badgeCls = 'err'; }
-  const last = step && step.ended_at ? ('上次完成 ' + new Date(step.ended_at).toLocaleString()) : '';
-  const statusRow = '<div class="row" style="margin-bottom:8px"><span class="pill ' + badgeCls + '">' + badge + '</span><span class="msg">' + last + '</span></div>';
-  const enableCard = enableKey
-    ? '<div class="setting-card" style="margin-bottom:8px"><div class="setting-info"><div class="setting-title">加入完整运行</div></div><div class="setting-control"><div class="sw" data-key="' + enableKey + '" data-type="switch"></div></div></div>'
-    : '';
-  const runBtn = taskId ? '<div class="row" style="margin-bottom:10px"><button class="btn" data-run="' + taskId + '">立即运行</button></div>' : '';
-  renderPageInto(page, $('task-detail'), {desc: TASK_DESC[id] || '', actions: statusRow + enableCard + runBtn, skipHeader: true});
-  bindRunButtons();
-  loadValues();
-}
-
-function buildTaskList() {
-  const box = $('task-list');
-  if (!box) return;
-  box.innerHTML = '';
-  const groups = new Map();
-  SCHEMA.pages.filter((p) => p.kind !== 'setting').forEach((p) => {
-    const g = p.task_group || '其他';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(p);
-  });
-  ['每天', '每周', '按月和其他', '限时', '常驻', '其他'].forEach((g) => {
-    if (!groups.has(g)) return;
-    const label = document.createElement('div'); label.className = 'group-label'; label.dataset.group = g; label.textContent = g; box.appendChild(label);
-    groups.get(g).forEach((p) => {
-      const item = document.createElement('div');
-      item.className = 'task-item'; item.dataset.page = p.id; item.dataset.group = g;
-      const key = ENABLE_KEYS[p.id];
-      if (key) item.dataset.enable = key;
-      const name = document.createElement('span'); name.className = 'name'; name.textContent = p.name;
-      item.appendChild(name);
-      if (p.id === 'echo') {
-        const tag = document.createElement('span'); tag.className = 'status'; tag.textContent = '每周一次'; item.appendChild(tag);
-      }
-      if (key) {
-        const sw = document.createElement('div'); sw.className = 'sw'; sw.dataset.enable = key;
-        item.appendChild(sw);
-      }
-      item.onclick = (e) => { if (e.target.classList.contains('sw')) return; selectTask(p.id); };
-      box.appendChild(item);
-    });
-  });
-}
-
-let CHANNELS = null;
-
-async function loadChannels() {
-  const wall = $('channel-wall');
-  if (!wall) return;
-  const r = await api('/api/channels', {cache:'no-store'});
-  if (!r.ok) { wall.textContent = '渠道信息加载失败'; return; }
-  CHANNELS = await r.json();
-  const byId = {}; (CHANNELS.channels || []).forEach((c) => { byId[c.id] = c; });
-  const added = (CHANNELS.added || []).map((id) => byId[id]).filter(Boolean);
-  wall.innerHTML = '<div class="group-title">已添加的渠道</div>';
-  if (!added.length) wall.innerHTML += '<div class="muted" style="font-size:12px;margin-bottom:8px">还没有添加渠道。</div>';
-  added.forEach((c) => {
-    const card = document.createElement('div'); card.className = 'setting-card';
-    card.innerHTML = '<div class="setting-info"><div class="setting-title">' + c.name + '</div><div class="setting-desc">' + c.description + '</div></div>'
-      + '<div class="setting-control"><button class="btn ghost mini" data-ch-edit="' + c.id + '">编辑</button><button class="btn ghost mini" data-ch-del="' + c.id + '">删除</button><div class="sw' + (c.enable ? ' on' : '') + '" data-ch-enable="' + c.enable_key + '"></div></div>';
-    wall.appendChild(card);
-  });
-  const addTitle = document.createElement('div'); addTitle.className = 'group-title'; addTitle.textContent = '添加渠道'; wall.appendChild(addTitle);
-  const grid = document.createElement('div'); grid.className = 'channel-grid';
-  (CHANNELS.channels || []).filter((c) => !added.some((a) => a.id === c.id)).forEach((c) => {
-    const b = document.createElement('button'); b.className = 'channel-add'; b.textContent = c.name;
-    b.onclick = () => toggleChannel(c.id, true); grid.appendChild(b);
-  });
-  wall.appendChild(grid);
-  wall.querySelectorAll('[data-ch-del]').forEach((b) => { b.onclick = () => toggleChannel(b.dataset.chDel, false); });
-  wall.querySelectorAll('[data-ch-enable]').forEach((sw) => {
-    sw.onclick = () => { sw.classList.toggle('on'); saveField(sw.dataset.chEnable, sw.classList.contains('on')); };
-  });
-  wall.querySelectorAll('[data-ch-edit]').forEach((b) => { b.onclick = () => editChannel(byId[b.dataset.chEdit]); });
-}
-
-async function toggleChannel(id, add) {
-  const added = (CHANNELS.added || []).slice();
-  const next = add ? (added.includes(id) ? added : added.concat(id)) : added.filter((x) => x !== id);
-  const r = await api('/api/values', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({values:{notification_added_channels:next}})});
-  if (r.ok) { CHANNELS.added = next; loadChannels(); }
-}
-
-function editChannel(c) {
-  const wall = $('channel-wall');
-  if (!wall) return;
-  wall.innerHTML = '<div class="group-title">' + c.name + '</div>';
-  const form = document.createElement('div');
-  (c.fields || []).forEach((f) => {
-    const row = document.createElement('div'); row.className = 'setting-card';
-    let input;
-    if (f.kind === 'switch') input = '<div class="sw' + (f.value ? ' on' : '') + '" data-chf="' + f.key + '"></div>';
-    else if (f.kind === 'choice') input = '<select class="ctl" data-chf="' + f.key + '">' + (f.choices || []).map((x) => '<option' + (x === f.value ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>';
-    else input = '<input class="ctl" type="' + (f.secret ? 'password' : 'text') + '" data-chf="' + f.key + '" value="' + (f.value == null ? '' : f.value) + '" placeholder="' + (f.placeholder || '') + '">';
-    row.innerHTML = '<div class="setting-info"><div class="setting-title">' + f.label + (f.required ? ' *' : '') + '</div><div class="setting-desc">' + (f.description || '') + '</div></div><div class="setting-control">' + input + '</div>';
-    form.appendChild(row);
-  });
-  const back = document.createElement('button'); back.className = 'btn ghost'; back.textContent = '返回渠道列表'; back.onclick = () => loadChannels();
-  form.appendChild(back); wall.appendChild(form);
-  form.querySelectorAll('[data-chf]').forEach((el) => {
-    const key = el.dataset.chf;
-    if (el.classList.contains('sw')) el.onclick = () => { el.classList.toggle('on'); saveField(key, el.classList.contains('on')); };
-    else el.onchange = () => saveField(key, el.value);
-  });
-}
-
-function renderTaskListToggles() {
-  document.querySelectorAll('#task-list .sw[data-enable]').forEach((sw) => {
-    sw.classList.toggle('on', !!VALUES[sw.dataset.enable]);
-    sw.onclick = (e) => {
-      e.stopPropagation();
-      sw.classList.toggle('on');
-      saveField(sw.dataset.enable, sw.classList.contains('on'));
-    };
-  });
-  document.querySelectorAll('#task-list .group-label').forEach((label) => {
-    const group = label.dataset.group;
-    const items = [...document.querySelectorAll('#task-list .task-item')].filter((el) => el.dataset.group === group);
-    const keys = items.map((el) => el.dataset.enable).filter(Boolean);
-    const on = keys.filter((k) => VALUES[k]).length;
-    label.textContent = keys.length ? (group + ' ' + on + '/' + keys.length + ' 已启用') : group;
-  });
-}
-
-function buildSettingMenu() {
-  const box = $('setting-menu');
-  if (!box) return;
-  box.innerHTML = '';
-  SCHEMA.pages.filter((p) => p.kind === 'setting').forEach((p) => {
-    const item = document.createElement('div');
-    item.className = 'task-item'; item.dataset.page = p.id;
-    item.innerHTML = '<span class="name">' + p.name + '</span>';
-    item.onclick = () => selectSetting(p.id);
-    box.appendChild(item);
-  });
-  [['data', '数据与备份'], ['about', '关于']].forEach(([id, name]) => {
-    const item = document.createElement('div');
-    item.className = 'task-item'; item.dataset.page = id;
-    item.innerHTML = '<span class="name">' + name + '</span>';
-    item.onclick = () => selectStaticSetting(id, name);
-    box.appendChild(item);
-  });
-}
-
-function selectStaticSetting(id, name) {
-  document.querySelectorAll('#setting-menu .task-item').forEach((el) => el.classList.toggle('active', el.dataset.page === id));
-  const el = $('setting-detail');
-  if (id === 'data') {
-    const dir = (STATUS && STATUS.data_dir) || '—';
-    el.innerHTML = '<div class="page-head"><h2>数据与备份</h2><p>数据目录、备份和导出。</p></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">数据目录</div><div class="setting-desc">' + dir + '</div></div></div>'
-      + '<div class="row"><button class="btn" id="backup-btn">备份数据</button><span class="msg" id="backup-msg"></span></div>'
-      + '<div class="setting-card" style="margin-top:12px"><div class="setting-info"><div class="setting-title">卸载全部资源</div><div class="setting-desc">停止任务和定时，删除源码、运行时、浏览器、OCR、配置和账号。飞牛应用本体仍需在应用中心卸载。</div></div><div class="setting-control"><button class="btn ghost" id="uninstall-btn" style="border-color:#c42b1c;color:#c42b1c;white-space:nowrap">卸载</button></div></div>';
-    $('backup-btn').onclick = async () => {
-      $('backup-msg').textContent = '备份中…';
-      const r = await api('/api/backup', {method:'POST'});
-      const d = await r.json().catch(() => ({}));
-      $('backup-msg').textContent = r.ok ? ('已备份到 ' + (d.path || '')) : '备份失败';
-    };
-    $('uninstall-btn').onclick = async () => {
-      if (!await askConfirm('卸载全部资源', '将停止任务和定时，并删除源码、运行时、浏览器、OCR、配置和账号。')) return;
-      if (!await askConfirm('再次确认', '此操作不可恢复。删除后将无法运行任务，需要重新安装资源。确定继续？')) return;
-      $('backup-msg').textContent = '正在清理…';
-      const r = await api('/api/uninstall', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dry_run:false})});
-      const d = await r.json().catch(() => ({}));
-      $('backup-msg').textContent = r.ok ? ('已清理 ' + (d.removed || []).length + ' 项，请到应用中心卸载应用') : '卸载失败';
-    };
-  } else {
-    const ver = (STATUS && STATUS.panel_version) || '—';
-    const src = (STATUS && STATUS.source_version) || '—';
-    const srcTime = (STATUS && STATUS.install && STATUS.install.source_version) || '—';
-    el.innerHTML = '<div class="page-head"><h2>关于</h2><p>火影日常小助手 · 飞牛NAS版</p></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">飞牛客户端版本</div><div class="setting-desc">' + ver + '</div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">原版服务版本</div><div class="setting-desc">' + src + '</div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">源码更新时间</div><div class="setting-desc">' + srcTime + '</div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">本项目</div><div class="setting-desc"><a href="https://github.com/Nosafari/March7thAssistant-fnos" target="_blank" rel="noopener" style="color:var(--pink-ink)">github.com/Nosafari/March7thAssistant-fnos</a></div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">上游项目</div><div class="setting-desc"><a href="https://github.com/moesnow/March7thAssistant" target="_blank" rel="noopener" style="color:var(--pink-ink)">github.com/moesnow/March7thAssistant</a></div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">开源许可</div><div class="setting-desc">本项目为 AGPL-3.0；基座（March7thAssistant 及其 FNOS 移植版）原为 GPL-3.0，依 GPLv3 §13 组合作品按 AGPL-3.0 分发</div></div></div>'
-      + '<div class="setting-card"><div class="setting-info"><div class="setting-title">参考来源</div><div class="setting-desc"><a href="https://github.com/duorua/narutomobile" target="_blank" rel="noopener" style="color:var(--pink-ink)">duorua/narutomobile</a>（AGPL-3.0）：任务组织与界面信息架构参考</div></div></div>';
-  }
-}
-
-const SETTING_DESC = {
-  run_mode: '当前固定为火影 START 云游戏，只能调整云游戏相关选项。',
-  notify: '配置任务完成后的消息推送。',
-  after_run: '配置任务完成后的动作。',
-  advanced: '日志、OCR 和调试选项。',
-  appearance: '主题、语言和背景。',
-  update: '更新通道、下载代理和版本检查。',
-  game: '游戏刷新时间等少量设置。',
-};
-
-function selectSetting(id) {
-  const page = SCHEMA.pages.find((p) => p.id === id);
-  if (!page) return;
-  currentSetting = id;
-  document.querySelectorAll('#setting-menu .task-item').forEach((el) => el.classList.toggle('active', el.dataset.page === id));
-  renderPageInto(page, $('setting-detail'), {desc: SETTING_DESC[id] || ''});
-  if (id === 'update') {
-    const box = $('setting-detail');
-    const card = document.createElement('div'); card.className = 'setting-card';
-    card.innerHTML = '<div class="setting-info"><div class="setting-title">检查更新</div><div class="setting-desc" id="upd-note">对比原版服务版本</div></div><button class="btn" id="upd-check">检查</button>';
-    box.appendChild(card);
-    $('upd-check').onclick = async () => {
-      $('upd-note').textContent = '检查中…';
-      const r = await api('/api/check_update', {cache:'no-store'});
-      const d = await r.json().catch(() => ({}));
-      if (!d.ok) { $('upd-note').textContent = d.error || '检查失败'; return; }
-      if (d.up_to_date) { $('upd-note').textContent = '已是最新：' + d.current + (d.source ? '（' + d.source + '）' : ''); return; }
-      $('upd-note').innerHTML = '发现新版本 ' + d.latest + '（当前 ' + d.current + (d.source ? '，来源 ' + d.source : '') + '）<div class="setting-desc">这是基座版本号。引擎更新请用「更新引擎」同步，不要下载客户端包。</div> <button class="btn mini" id="upd-source">更新引擎</button>';
-      $('upd-source').onclick = async () => {
-        if (!await askConfirm('更新引擎', '同步火影引擎并重建菜单？运行时、浏览器和 OCR 会保留。')) return;
-        const rr = await api('/api/update', {method:'POST'});
-        $('upd-note').textContent = rr.ok ? '已开始更新引擎，去总览看进度' : '更新失败';
-      };
-    };
-    const clientCard = document.createElement('div'); clientCard.className = 'setting-card';
-    clientCard.innerHTML = '<div class="setting-info"><div class="setting-title">客户端更新</div><div class="setting-desc" id="client-note">检查 FPK 新版本，下载后到应用中心手动安装</div></div><button class="btn" id="client-check">检查</button>';
-    box.appendChild(clientCard);
-    $('client-check').onclick = async () => {
-      $('client-note').textContent = '检查中…';
-      const r = await api('/api/client_update/check', {cache:'no-store'});
-      const d = await r.json().catch(() => ({}));
-      if (!d.ok) { $('client-note').textContent = d.error || '检查失败'; return; }
-      if (d.up_to_date) { $('client-note').textContent = '已是最新：' + d.current; return; }
-      $('client-note').innerHTML = '发现新版本 ' + d.latest + '（当前 ' + d.current + '） <button class="btn mini" id="client-download">下载 FPK</button>';
-      $('client-download').onclick = async () => {
-        $('client-note').textContent = '下载中…';
-        const rr = await api('/api/client_update/download', {method:'POST'});
-        const dd = await rr.json().catch(() => ({}));
-        $('client-note').textContent = rr.ok ? ('已下载到 ' + dd.path + '，请到应用中心手动安装') : '下载失败';
-      };
-    };
-  }
-  if (id === 'advanced') {
-    const box = $('setting-detail');
-    const card = document.createElement('div'); card.className = 'setting-card';
-    card.innerHTML = '<div class="setting-info"><div class="setting-title">允许局域网访问</div><div class="setting-desc" id="net-note">关闭后只监听 127.0.0.1，飞牛桌面入口可能无法打开。修改后重启应用生效。</div></div><div class="setting-control"><div class="sw" id="net-lan"></div></div>';
-    box.appendChild(card);
-    const sw = $('net-lan');
-    api('/api/network').then((r) => r.json()).then((d) => { sw.classList.toggle('on', !!d.allow_lan); });
-    sw.onclick = async () => {
-      const next = !sw.classList.contains('on');
-      sw.classList.toggle('on', next);
-      const r = await api('/api/network', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({allow_lan: next})});
-      if (!r.ok) { sw.classList.toggle('on', !next); toast('保存失败', true); }
-      else { $('net-note').textContent = next ? '已允许局域网访问，重启应用后生效' : '已关闭局域网访问，重启应用后生效'; }
-    };
-  }
-  loadValues();
-}
-
-function buildNav() {
-  const taskBox = $('sub-tasks'), setBox = $('sub-settings');
-  taskBox.innerHTML = ''; setBox.innerHTML = '';
-  const groups = new Map();
-  SCHEMA.pages.forEach((p) => {
-    if (p.kind === 'setting') {
-      const el = document.createElement('div');
-      el.className = 'nav'; el.dataset.page = 'cfg-' + p.id; el.textContent = p.name;
-      el.onclick = () => switchPage('cfg-' + p.id);
-      setBox.appendChild(el);
-    } else {
-      const g = p.task_group || '其他';
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(p);
-    }
-  });
-  ['每天', '每周', '按月和其他', '限时', '常驻', '其他'].forEach((g) => {
-    if (!groups.has(g)) return;
-    const title = document.createElement('div'); title.className = 'subgroup'; title.textContent = g; taskBox.appendChild(title);
-    groups.get(g).forEach((p) => {
-      const el = document.createElement('div');
-      el.className = 'nav'; el.dataset.page = 'cfg-' + p.id; el.textContent = p.name;
-      el.onclick = () => switchPage('cfg-' + p.id);
-      taskBox.appendChild(el);
-    });
-  });
-}
-
-function whenAttr(f) {
-  return f.visible_if ? ' data-when="' + encodeURIComponent(JSON.stringify(f.visible_if)) + '"' : '';
-}
-
-function applyVisibility() {
-  document.querySelectorAll('[data-when]').forEach((el) => {
-    let cond;
-    try { cond = JSON.parse(decodeURIComponent(el.dataset.when)); } catch (e) { return; }
-    const v = VALUES[cond.key];
-    const ok = Array.isArray(cond.equals) ? cond.equals.includes(v) : v === cond.equals;
-    el.hidden = !ok;
-  });
-}
-
-function fieldHtml(f) {
-  const desc = f.help ? '<div class="setting-desc">' + f.help + '</div>' : '';
-  const info = '<div class="setting-info"><div class="setting-title">' + f.label + '</div>' + desc + '</div>';
-  const when = whenAttr(f);
-  const SLIDERS = {
-    cloud_game_max_queue_time: {min: 10, max: 120, step: 10},
-    cloud_game_login_timeout: {min: 5, max: 60, step: 5},
-    browser_scale_factor: {min: 0.5, max: 2, step: 0.05},
-  };
-  if (SLIDERS[f.key]) {
-    const s = SLIDERS[f.key];
-    return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control slider-control"><button class="btn ghost mini" data-step="-1" data-key="' + f.key + '">−</button><input type="range" class="slider" data-key="' + f.key + '" min="' + s.min + '" max="' + s.max + '" step="' + s.step + '"><span class="slider-value" data-value="' + f.key + '">—</span><button class="btn ghost mini" data-step="1" data-key="' + f.key + '">+</button></div></div>';
-  }
-  if (f.type === 'switch') return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control"><div class="sw" data-key="' + f.key + '" data-type="switch"></div></div></div>';
-  if (f.key === 'banner_path') {
-    return '<div class="setting-card"' + when + '><div class="setting-info"><div class="setting-title">' + f.label + '</div><div class="setting-desc">' + (VALUES.banner_path || '默认背景') + '</div></div><div class="setting-control"><button class="btn ghost mini" id="banner-select">选择图片</button><button class="btn ghost mini" id="banner-reset">恢复默认</button><input type="file" id="banner-file" accept="image/*" hidden></div></div>';
-  }
-  if (f.type === 'channels') {
-    return '<div class="setting-card block"' + when + '><div class="setting-title">' + f.label + '</div><div id="channel-wall" style="margin-top:8px">加载中…</div></div>';
-  }
-  if (f.type === 'select') {
-    const opts = (f.options || []).map((o) => {
-      const label = typeof o === 'string' ? o : o.label;
-      let value = typeof o === 'string' ? o : o.value;
-      if (typeof value === 'boolean') value = value ? 'true' : 'false';
-      return '<option value="' + value + '">' + label + '</option>';
-    }).join('');
-    return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control"><select class="ctl" data-key="' + f.key + '" data-type="select" data-vt="' + (f.value_type || 'string') + '">' + opts + '</select></div></div>';
-  }
-  if (f.type === 'number') return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control"><input class="ctl" type="number" step="any" data-key="' + f.key + '" data-type="number"></div></div>';
-  if (f.type === 'password') return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control"><input class="ctl" type="password" data-key="' + f.key + '" data-type="text"></div></div>';
-  if (f.type === 'text') return '<div class="setting-card"' + when + '>' + info + '<div class="setting-control"><input class="ctl" type="text" data-key="' + f.key + '" data-type="text"></div></div>';
-  if (f.type === 'team') return '<div class="teamcard"' + when + '><h3>' + f.label + '</h3><div data-team-key="' + f.key + '"></div></div>';
-  if (['power_plan','kv','kv_number','friend_list','team_list','kv_select'].includes(f.type)) {
-    const add = (f.type === 'power_plan' || f.type === 'team_list') ? '<button class="btn ghost mini" data-add="' + f.key + '" data-addtype="' + f.type + '">加一行</button>' : '';
-    const choices = f.choices ? ' data-choices="' + encodeURIComponent(JSON.stringify(f.choices)) + '"' : '';
-    return '<div class="setting-card block"' + when + '><div class="setting-title">' + f.label + '</div>' + desc + '<div class="complex-rows" data-complex="' + f.key + '" data-ctype="' + f.type + '"' + choices + '></div>' + add + '</div>';
-  }
-  return '<div class="setting-card block"' + when + '><div class="setting-title">' + f.label + ' <span class="setting-desc">高级 · JSON</span></div>' + desc + '<textarea class="jsonarea" data-key="' + f.key + '" data-type="json" placeholder="JSON 格式"></textarea></div>';
-}
-
-function buildPages() {
-  document.querySelectorAll('.dynpage').forEach((el) => el.remove());
-  const main = document.querySelector('main');
-  SCHEMA.pages.forEach((p) => {
-    const sec = document.createElement('section');
-    sec.className = 'page dynpage'; sec.id = 'page-cfg-' + p.id; sec.hidden = true;
-    let html = '<div class="panel"><div class="page-head"><h2>' + p.name + '</h2><p>修改即时保存</p></div>';
-    p.groups.forEach((g) => {
-      html += '<div class="group-title">' + g.title + '</div>';
-      g.fields.forEach((f) => { html += fieldHtml(f); });
-    });
-    html += '</div>';
-    sec.innerHTML = html;
-    main.appendChild(sec);
-  });
-  bindFields();
-}
-
-async function loadSchema() {
-  const r = await api('/api/schema', {cache:'no-store'});
-  if (!r.ok) return;
-  SCHEMA = await r.json();
-  if (!INSTALLED) { updateNav(); return; }
-  buildTaskList(); buildSettingMenu();
-  const firstTask = (SCHEMA.pages.find((p) => p.kind !== 'setting') || {}).id;
-  const firstSetting = (SCHEMA.pages.find((p) => p.kind === 'setting') || {}).id;
-  if (firstTask) selectTask(firstTask);
-  if (firstSetting) selectSetting(firstSetting);
-  await loadValues();
-  renderTaskListToggles();
-  updateNav();
-}
-
-function updateNav() {
-  ['tasks', 'schedule', 'config', 'running', 'workflow'].forEach((page) => {
-    const el = document.querySelector('.nav[data-page="' + page + '"]');
-    if (el) el.hidden = !INSTALLED;
-  });
-  if (!INSTALLED && !['overview', 'logs', 'settings'].includes(currentPage)) switchPage('overview');
-}
-
-function renderTeam(key, list) {
-  const box = document.querySelector('[data-team-key="' + key + '"]');
-  if (!box) return;
-  const summary = (list || []).map((x) => CHAR_NAMES[x[0]] || x[0]).join(' / ') || '未配置';
-  box.innerHTML = '<div class="team-summary"><span class="team-text">' + summary + '</span><button class="btn ghost mini" data-edit-team="' + key + '">修改</button></div><div class="team-editor" hidden></div>';
-  const editor = box.querySelector('.team-editor');
-  for (let i = 0; i < 4; i++) {
-    const en = list && list[i] ? list[i][0] : '';
-    const n = en ? (CHAR_NAMES[en] || en) : '';
-    const c = list && list[i] ? list[i][1] : 0;
-    const row = document.createElement('div'); row.className = 'teammember';
-    row.innerHTML = '<input data-team="' + key + '" data-slot="' + i + '" data-part="name" placeholder="角色中文名" list="char-list" value="' + n + '"><input type="number" data-team="' + key + '" data-slot="' + i + '" data-part="count" value="' + c + '">';
-    editor.appendChild(row);
-  }
-  box.querySelector('[data-edit-team]').onclick = () => { editor.hidden = !editor.hidden; };
-  editor.querySelectorAll('input').forEach((el) => { el.onchange = () => saveTeam(key); });
-}
-
-async function loadValues() {
-  const r = await api('/api/values', {cache:'no-store'});
-  if (!r.ok) return;
-  VALUES = await r.json();
-  document.querySelectorAll('[data-key]').forEach((el) => {
-    const key = el.dataset.key, type = el.dataset.type, v = VALUES[key];
-    if (type === 'switch') { if (el.type === 'checkbox') el.checked = !!v; else el.classList.toggle('on', !!v); }
-    else if (type === 'json') el.value = (v === null || v === undefined) ? '' : JSON.stringify(v, null, 2);
-    else el.value = (v === null || v === undefined) ? '' : v;
-    if (el.classList && el.classList.contains('slider')) {
-      const out = document.querySelector('[data-value="' + key + '"]');
-      if (out) out.textContent = el.value;
-    }
-  });
-  SCHEMA.pages.forEach((p) => p.groups.forEach((g) => g.fields.forEach((f) => {
-    if (f.type === 'team') renderTeam(f.key, VALUES[f.key]);
-    else if (['power_plan','kv','kv_number','friend_list','team_list','kv_select'].includes(f.type)) renderComplex(f, VALUES[f.key]);
-  })));
-  applyVisibility();
-  if (STATUS) updateOverview(STATUS);
-  if ($('channel-wall')) loadChannels();
-}
-
-function collectPage(id) {
-  const page = SCHEMA.pages.find((p) => p.id === id);
-  const values = {};
-  page.groups.forEach((g) => g.fields.forEach((f) => {
-    if (f.type === 'team') {
-      const arr = [[], [], [], []];
-      document.querySelectorAll('input[data-team="' + f.key + '"]').forEach((el) => {
-        const slot = Number(el.dataset.slot);
-        if (!arr[slot] || !arr[slot][0]) arr[slot] = ['', 0];
-        if (el.dataset.part === 'name') arr[slot][0] = el.value;
-        else arr[slot][1] = Number(el.value || 0);
-      });
-      values[f.key] = arr.filter((x) => x && x[0]);
-    } else {
-      const el = document.querySelector('[data-key="' + f.key + '"]');
-      if (!el) return;
-      if (f.type === 'switch') values[f.key] = !el.classList.contains('off');
-      else if (f.type === 'number') values[f.key] = Number(el.value || 0);
-      else if (f.type === 'select' || f.type === 'text' || f.type === 'password') values[f.key] = el.value;
-      else {
-        try { values[f.key] = el.value.trim() ? JSON.parse(el.value) : null; }
-        catch (e) { throw new Error(f.label + ' 不是合法 JSON'); }
-      }
-    }
-  }));
-  return values;
-}
-
-function askConfirm(title, message) {
-  return new Promise((resolve) => {
-    const mask = document.createElement('div');
-    mask.className = 'modal-mask';
-    mask.innerHTML = '<div class="modal"><div class="modal-title">' + title + '</div><div class="modal-body">' + (message || '') + '</div><div class="modal-actions"><button class="btn ghost" data-cancel>取消</button><button class="btn" data-ok>确定</button></div></div>';
-    document.body.appendChild(mask);
-    const close = (value) => { mask.remove(); resolve(value); };
-    mask.querySelector('[data-ok]').onclick = () => close(true);
-    mask.querySelector('[data-cancel]').onclick = () => close(false);
-    mask.onclick = (e) => { if (e.target === mask) close(false); };
-    setTimeout(() => mask.querySelector('[data-ok]').focus(), 30);
-  });
-}
-
-let securityShown = false;
-function showSecurityModal() {
-  if (securityShown) return;
-  securityShown = true;
-  const mask = document.createElement('div');
-  mask.className = 'modal-mask';
-  mask.innerHTML = '<div class="modal"><div class="modal-title">设置访问密码</div><div class="modal-body">面板现在没有密码，同一局域网内的任何人都能打开并操作任务、账号和配置。<br><br><input id="sec-pass" type="password" placeholder="新密码（至少 4 位）" style="width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text)"><div class="modal-actions"><button class="btn ghost" id="sec-skip">暂不设置</button><button class="btn" id="sec-save">设置密码</button></div></div>';
-  document.body.appendChild(mask);
-  const close = () => { mask.remove(); securityShown = false; };
-  mask.querySelector('#sec-save').onclick = async () => {
-    const pwd = mask.querySelector('#sec-pass').value;
-    if (pwd.length < 4) { toast('密码至少 4 位', true); return; }
-    const r = await api('/api/settings/password', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({old:'', new:pwd})});
-    if (r.ok) { toast('密码已设置'); close(); setTimeout(() => location.reload(), 600); }
-    else { toast(await r.text(), true); }
-  };
-  mask.querySelector('#sec-skip').onclick = () => {
-    if (confirm('不设密码，局域网内任何人都能访问面板。确定跳过？')) {
-      localStorage.setItem('m7a_skip_password', '1');
-      close();
-    }
-  };
-}
-
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(text, err) {
-  let el = document.getElementById('toast');
-  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); }
-  el.textContent = text;
+  const el = $('toast'); if (!el) return;
+  el.textContent = text || '';
   el.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(window._toastTimer);
-  window._toastTimer = setTimeout(() => { el.className = 'toast'; }, 1600);
+  clearTimeout(TOAST_TIMER);
+  TOAST_TIMER = setTimeout(() => { el.className = 'toast'; }, 3800);
 }
-
-async function saveField(key, value) {
-  const r = await api('/api/values', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({values:{[key]:value}})});
-  if (r.ok) { VALUES[key] = value; applyVisibility(); renderTaskListToggles(); if (key === 'ui_theme') applyTheme(value); toast('已保存'); }
-  else toast('保存失败：' + await r.text(), true);
+async function readError(r) {
+  const t = await r.text().catch(() => '');
+  try { const j = JSON.parse(t); return j.error || j.message || t || ('HTTP ' + r.status); }
+  catch (e) { return t || ('HTTP ' + r.status); }
 }
-
-function saveTeam(key) {
-  const arr = [[], [], [], []];
-  document.querySelectorAll('input[data-team="' + key + '"]').forEach((el) => {
-    const slot = Number(el.dataset.slot);
-    if (!arr[slot] || !arr[slot][0]) arr[slot] = ['', 0];
-    if (el.dataset.part === 'name') { const raw = el.value.trim(); arr[slot][0] = CN2EN[raw] || raw; }
-    else arr[slot][1] = Number(el.value || 0);
-  });
-  const list = arr.filter((x) => x && x[0]);
-  saveField(key, list);
-  renderTeam(key, list);
+function postJSON(path, payload) {
+  return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload || {})});
 }
-
-const PLAN_TYPES = ['邮箱', '活跃宝箱', '月签到 / 一乐拉面'];
-const KV_KEYS = ['邮箱', '活跃宝箱', '月签到 / 一乐拉面'];
-
-function planRow(item) {
-  const row = document.createElement('div'); row.className = 'complex-row';
-  const sel = document.createElement('select');
-  PLAN_TYPES.forEach((t) => { const o = document.createElement('option'); o.value = t; o.textContent = t; sel.appendChild(o); });
-  if (item && item[0]) sel.value = item[0];
-  const name = document.createElement('input'); name.placeholder = '副本名称'; name.dataset.name = '1'; name.value = item && item[1] ? item[1] : '';
-  const cnt = document.createElement('input'); cnt.type = 'number'; cnt.dataset.count = '1'; cnt.value = item && item[2] != null ? item[2] : 0;
-  const rm = document.createElement('button'); rm.className = 'rm'; rm.textContent = '×'; rm.title = '删除这一行';
-  rm.onclick = () => { const box = row.closest('[data-complex]'); row.remove(); saveComplexBox(box); };
-  row.appendChild(sel); row.appendChild(name); row.appendChild(cnt); row.appendChild(rm);
-  return row;
+function taskName(id) { return (TASK_META[id] && TASK_META[id][0]) || id; }
+function statusText(st) {
+  return ({running:'运行中', success:'成功', failed:'失败', stopped:'已停止', finished:'已结束', blocked:'已阻塞', idle:'空闲'}[st] || st || '空闲');
 }
-
-function friendRow(item) {
-  const row = document.createElement('div'); row.className = 'complex-row friend';
-  const name = document.createElement('input'); name.placeholder = '角色英文名'; name.dataset.name = '1'; name.value = item && item[0] ? item[0] : '';
-  const note = document.createElement('input'); note.placeholder = '备注'; note.dataset.note = '1'; note.value = item && item[1] ? item[1] : '';
-  row.appendChild(name); row.appendChild(note);
-  return row;
+function badgeClass(st) {
+  if (st === 'success') return 'ok';
+  if (st === 'failed' || st === 'blocked') return 'err';
+  if (st === 'running' || st === 'stopped') return 'warn';
+  return '';
 }
-
-function teamRow(item) {
-  const row = document.createElement('div'); row.className = 'complex-row team';
-  const name = document.createElement('input'); name.placeholder = '副本名称'; name.dataset.name = '1'; name.value = item && item.instance_name ? item.instance_name : '';
-  const team = document.createElement('input'); team.type = 'number'; team.placeholder = '队伍'; team.dataset.team = '1'; team.value = item && item.team_number != null ? item.team_number : 1;
-  const rm = document.createElement('button'); rm.className = 'rm'; rm.textContent = '×';
-  rm.onclick = () => { const box = row.closest('[data-complex]'); row.remove(); saveComplexBox(box); };
-  row.appendChild(name); row.appendChild(team); row.appendChild(rm);
-  return row;
-}
-
-function renderComplex(f, value) {
-  const box = document.querySelector('[data-complex="' + f.key + '"]');
-  if (!box) return;
-  box.innerHTML = '';
-  if (f.type === 'kv' || f.type === 'kv_number' || f.type === 'kv_select') {
-    const obj = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    if (f.type === 'kv_select') {
-      const choices = f.choices || {};
-      Object.keys(choices).forEach((k) => {
-        const row = document.createElement('div'); row.className = 'complex-row kv'; row.dataset.k = k;
-        const label = document.createElement('span'); label.style.cssText = 'font-size:11px;color:var(--muted)'; label.textContent = k;
-        const sel = document.createElement('select');
-        (choices[k] || []).forEach((name) => { const o = document.createElement('option'); o.value = name; o.textContent = name; sel.appendChild(o); });
-        if (obj[k]) sel.value = obj[k];
-        row.appendChild(label); row.appendChild(sel); box.appendChild(row);
-      });
-      box.querySelectorAll('select').forEach((el) => { el.onchange = () => saveComplexBox(box); });
-      return;
-    }
-    KV_KEYS.forEach((k) => {
-      const row = document.createElement('div'); row.className = 'complex-row kv'; row.dataset.k = k;
-      const label = document.createElement('span'); label.style.cssText = 'font-size:11px;color:var(--muted)'; label.textContent = k;
-      const input = document.createElement('input'); input.value = obj[k] != null ? obj[k] : '';
-      row.appendChild(label); row.appendChild(input); box.appendChild(row);
-    });
-  } else if (f.type === 'power_plan') {
-    (Array.isArray(value) ? value : []).forEach((item) => box.appendChild(planRow(item)));
-  } else if (f.type === 'friend_list') {
-    const rows = Array.isArray(value) ? value : [];
-    for (let i = 0; i < 6; i++) box.appendChild(friendRow(rows[i] || ['', '']));
-  } else if (f.type === 'team_list') {
-    (Array.isArray(value) ? value : []).forEach((item) => box.appendChild(teamRow(item)));
-  }
-  box.querySelectorAll('input,select').forEach((el) => { el.onchange = () => saveComplexBox(box); });
-}
-
-function saveComplexBox(box) {
-  if (!box) return;
-  const key = box.dataset.complex, type = box.dataset.ctype;
-  let value;
-  if (type === 'kv' || type === 'kv_number' || type === 'kv_select') {
-    value = {};
-    box.querySelectorAll('.complex-row').forEach((row) => {
-      const k = row.dataset.k; const input = row.querySelector('select') || row.querySelector('input');
-      if (!k || !input) return;
-      if (type === 'kv_number') value[k] = Number(input.value || 0);
-      else if (input.value !== '') value[k] = input.value;
-    });
-  } else if (type === 'power_plan') {
-    value = [...box.querySelectorAll('.complex-row')].map((row) => {
-      const t = row.querySelector('select').value;
-      const name = row.querySelector('input[data-name]').value;
-      const count = Number(row.querySelector('input[data-count]').value || 0);
-      return [t, name, count];
-    }).filter((x) => x[1]);
-  } else if (type === 'friend_list') {
-    value = [...box.querySelectorAll('.complex-row')].map((row) => {
-      return [row.querySelector('input[data-name]').value, row.querySelector('input[data-note]').value];
-    }).filter((x) => x[0]);
-  } else if (type === 'team_list') {
-    value = [...box.querySelectorAll('.complex-row')].map((row) => {
-      return {instance_name: row.querySelector('input[data-name]').value, team_number: Number(row.querySelector('input[data-team]').value || 1)};
-    }).filter((x) => x.instance_name);
-  }
-  saveField(key, value);
-}
-
-function bindFields(rootEl) {
-  const root = rootEl || document;
-  root.querySelectorAll('.sw[data-type="switch"]').forEach((sw) => {
-    sw.onclick = () => { sw.classList.toggle('on'); saveField(sw.dataset.key, sw.classList.contains('on')); };
-  });
-  root.querySelectorAll('select.ctl,input.ctl').forEach((el) => {
-    el.onchange = () => {
-      let value = el.value;
-      const vt = el.dataset.vt || 'string';
-      if (vt === 'number') value = Number(value);
-      else if (vt === 'bool') value = (value === 'true');
-      else if (el.dataset.type === 'number') value = Number(value);
-      saveField(el.dataset.key, value);
-    };
-  });
-  root.querySelectorAll('textarea[data-type="json"]').forEach((el) => {
-    el.onchange = () => {
-      try { saveField(el.dataset.key, el.value.trim() ? JSON.parse(el.value) : null); }
-      catch (e) { toast('JSON 格式不正确', true); }
-    };
-  });
-  root.querySelectorAll('input.slider').forEach((el) => {
-    el.oninput = () => { const out = root.querySelector('[data-value="' + el.dataset.key + '"]'); if (out) out.textContent = el.value; };
-    el.onchange = () => saveField(el.dataset.key, Number(el.value));
-  });
-  root.querySelectorAll('[data-step]').forEach((btn) => {
-    btn.onclick = () => {
-      const key = btn.dataset.key;
-      const input = root.querySelector('input.slider[data-key="' + key + '"]');
-      if (!input) return;
-      let value = Number(input.value) + Number(btn.dataset.step) * Number(input.step);
-      value = Math.max(Number(input.min), Math.min(Number(input.max), value));
-      input.value = value;
-      const out = root.querySelector('[data-value="' + key + '"]');
-      if (out) out.textContent = value;
-      saveField(key, value);
-    };
-  });
-  root.querySelectorAll('input[type=checkbox][data-key]').forEach((cb) => {
-    cb.onchange = () => saveField(cb.dataset.key, cb.checked);
-  });
-  root.querySelectorAll('input[data-team]').forEach((el) => {
-    el.onchange = () => saveTeam(el.dataset.team);
-  });
-  const bannerSelect = root.querySelector('#banner-select');
-  if (bannerSelect) {
-    const file = root.querySelector('#banner-file');
-    bannerSelect.onclick = () => file.click();
-    root.querySelector('#banner-reset').onclick = () => saveField('banner_path', '');
-    file.onchange = () => {
-      const picked = file.files[0];
-      if (!picked) return;
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const r = await api('/api/upload/banner', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({data:reader.result})});
-        if (r.ok) { toast('背景已更新'); loadValues(); }
-      };
-      reader.readAsDataURL(picked);
-    };
-  }
-  root.querySelectorAll('[data-add]').forEach((btn) => {
-    btn.onclick = () => {
-      const box = root.querySelector('[data-complex="' + btn.dataset.add + '"]');
-      if (!box) return;
-      const type = btn.dataset.addtype;
-      if (type === 'power_plan') box.appendChild(planRow(null));
-      else if (type === 'team_list') box.appendChild(teamRow(null));
-      box.querySelectorAll('input,select').forEach((el) => { el.onchange = () => saveComplexBox(box); });
-    };
-  });
-}
-
-async function savePage(id) {
-  let values;
-  try { values = collectPage(id); }
-  catch (e) { $('msg-' + id).textContent = e.message; return; }
-  const r = await api('/api/values', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({values:values})});
-  $('msg-' + id).textContent = r.ok ? '已保存' : ('保存失败：' + await r.text());
-}
-
-function renderQuick() {
-  const box = $('quick'); box.innerHTML = '';
-  const icons = {
-    mail: '<svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M3 6l9 6 9-6"/></svg>',
-    chest: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M12 10v10M9 4v3M15 4v3"/></svg>',
-    sign: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.3 5.7"/><path d="M4 18v-6h6"/></svg>',
+function reasonText(r) {
+  if (!r) return '';
+  const map = {
+    account_selector_unverified: '账号区域选择器尚未验证，已停手',
+    blocked_by_overlay: '启动按钮被遮挡，未点击',
+    enter_game_timeout: '进入游戏超时或启动前被拦截',
+    login_timeout: '扫码超时，START 会话未建立',
+    security_check: '检测到安全验证，已停止',
+    anchor_unverified: '锚点尚未验证，禁止点击'
   };
-  [['mail','邮箱'],['chest','活跃宝箱'],['sign','月签到 / 一乐拉面']].forEach(([id,name]) => {
-    const b = document.createElement('button'); b.className='qbtn'; b.innerHTML=(icons[id]||'') + '<span>' + name + '</span>';
-    b.onclick=()=>runTask(id); box.appendChild(b);
-  });
-}
-function renderTasks() {
-  const box = $('taskgrid'); box.innerHTML = '';
-  TASKS.forEach(([id,name]) => {
-    const b = document.createElement('button'); b.className='taskbtn'; b.textContent=name; b.onclick=()=>runTask(id); box.appendChild(b);
-  });
+  return map[r] ? r + ' — ' + map[r] : String(r);
 }
 
-function renderInstall(s) {
-  const inst = s.install || {};
-  const running = inst.status === 'running';
-  $('install-panel').hidden = s.installed && !running;
-  const steps = $('steps'); steps.innerHTML = '';
-  [['source','准备引擎（火影 START）'],['runtime','准备 Python 3.12'],['deps','安装依赖'],['browser','下载浏览器'],['ocr','初始化 OCR'],['finalize','收尾']].forEach(([key,label]) => {
-    const st = (inst.steps || {})[key] || 'pending';
-    const row = document.createElement('div'); row.className = 'step ' + st;
-    row.innerHTML = '<span class="dot"></span><span>' + label + '</span><span class="st">' + ({pending:'等待',running:'进行中',done:'完成',failed:'失败'}[st] || st) + '</span>';
-    steps.appendChild(row);
-  });
-  $('install-state').textContent = running ? ('正在：' + (inst.current || '')) : (inst.error || (inst.status === 'done' ? '已完成' : ''));
-  const tag = $('w-tag'), title = $('w-title'), sub = $('w-sub'), btn = $('w-btn');
-  if (!s.installed) {
-    tag.textContent = running ? '安装中' : (inst.status === 'failed' ? '安装失败' : '待安装');
-    title.textContent = running ? '正在把环境装好' : (inst.status === 'failed' ? '安装中断了，可以重试' : '还差一步就能开始');
-    sub.textContent = running ? '引擎、运行时、浏览器和 OCR 会依次装好' : (inst.error || '引擎、运行时和浏览器都可以在这里装好');
-    const arch = String(s.arch || '').toLowerCase();
-    if (arch.includes('aarch64') || arch.includes('arm64')) {
-      sub.textContent = '当前为 arm64：内置浏览器不可用，安装前请先装 chromium 和 chromium-driver';
-    }
-    btn.textContent = running ? '安装中…' : (inst.status === 'failed' ? '重试安装' : '安装引擎（火影 START）');
-    btn.disabled = running;
-  } else {
-    const t = s.task || {};
-    const logged = !!(ACCOUNT && ACCOUNT.logged_in);
-    if (t.status === 'running') {
-      tag.textContent = '运行中';
-      title.textContent = '正在运行：' + (t.name || '');
-      sub.textContent = '任务结束后面板会自动更新状态';
-      btn.textContent = '运行中…';
-      btn.disabled = true;
-    } else if (!logged) {
-      tag.textContent = '待登录';
-      title.textContent = '环境就绪，扫码后开始';
-      sub.textContent = '点下面开始完整运行，二维码会出现在执行页';
-      btn.textContent = '开始登录并运行';
-      btn.disabled = false;
-    } else {
-      tag.textContent = '就绪';
-      title.textContent = '今天也把日常领完吧';
-      sub.textContent = '点下面开始完整运行，或先去任务页挑一个';
-      btn.textContent = '开始完整运行';
-      btn.disabled = false;
-    }
-  }
-  const envEl = $('m-env'); if (envEl) envEl.textContent = s.installed ? '已就绪' : (running ? '安装中' : '未安装');
-  const envNote = $('m-env-note'); if (envNote) envNote.textContent = s.installed ? 'Python 3.12 · 无头浏览器' : (inst.error || '点上方按钮安装');
-  let pose = 'chibi_wave';
-  if (!s.installed) pose = running ? 'chibi_typing' : 'chibi_lost';
-  else {
-    const t = s.task || {};
-    if (t.status === 'running') pose = 'chibi_typing';
-    else if (t.status === 'success') pose = 'chibi_wave';
-    else if (t.status === 'failed' || t.status === 'stopped') pose = 'chibi_lost';
-  }
-  setMascot(pose);
-  currentPose = pose;
+const PAGE_TITLES = {overview:'总览', tasks:'任务', running:'运行与画面', capture:'采集辅助', account:'账号', schedule:'调度计划', logs:'日志', settings:'设置与更新'};
+function switchPage(name) {
+  if (!PAGE_TITLES[name]) name = 'overview';
+  PAGE = name;
+  document.querySelectorAll('.nav[data-page]').forEach((el) => el.classList.toggle('active', el.dataset.page === name));
+  document.querySelectorAll('.page').forEach((el) => el.classList.toggle('active', el.id === 'page-' + name));
+  if ($('top-title')) $('top-title').textContent = PAGE_TITLES[name];
+  if ($('sidebar')) $('sidebar').classList.remove('open');
+  history.replaceState(null, '', '#' + name);
+  if (name === 'running') startRunningPoll(); else stopRunningPoll();
+  loadPageData(name);
+}
+function loadPageData(name) {
+  if (name === 'overview' || name === 'tasks' || name === 'running' || name === 'capture') { refreshStatus(); loadRun(); }
+  if (name === 'account') loadAccount();
+  if (name === 'schedule') loadSchedule();
+  if (name === 'logs') loadLogPage();
+  if (name === 'settings') loadSettings();
 }
 
-function renderTask(s) {
-  const t = s.task || {};
-  const running = t.status === 'running';
-  const runMain = $('run-main'); if (runMain) runMain.disabled = !s.installed || running;
-  const stopBtn = $('stop-task'); if (stopBtn) stopBtn.disabled = !running;
-  const runStop = $('run-stop'); if (runStop) runStop.disabled = !running;
-  document.querySelectorAll('.taskbtn').forEach((b) => { b.disabled = !s.installed || running; });
-  document.querySelectorAll('.qbtn').forEach((b) => { b.disabled = !s.installed || running; });
+function applyTheme(theme) {
+  document.body.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  try { localStorage.setItem('nd_shell_theme', document.body.dataset.theme); } catch (e) {}
 }
-
-const PLAN_NAMES = {
-  mail: '邮箱', chest: '活跃宝箱', sign: '月签到 / 一乐拉面', main: '完整运行',
-};
-let RUN = null;
-
-function fmtOverviewTime(raw) {
-  if (raw == null || raw === '') return '';
-  let n = Number(raw);
-  if (!isNaN(n) && n > 0) {
-    if (n > 1e12) n = n / 1000;
-    const d = new Date(n * 1000);
-    if (!isNaN(d.getTime())) {
-      return d.toLocaleString('zh-CN', {month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false});
-    }
-  }
-  return String(raw);
-}
-
-function readOverview(v) {
-  if (v == null) return null;
-  if (Array.isArray(v)) return {value: v[0], note: fmtOverviewTime(v[1]), ts: Number(v[1]) || 0};
-  if (typeof v === 'object') {
-    const value = v.value ?? v.power ?? v.current ?? v.count ?? v.activity ?? null;
-    const rawTs = v.timestamp ?? v.time ?? v.updated_at ?? '';
-    return value != null ? {value: value, note: fmtOverviewTime(rawTs), ts: Number(rawTs) || 0} : null;
-  }
-  return {value: v, note: '', ts: 0};
-}
-
-function updateOverview(s) {
-  const ov = (s && s.overview) || {};
-  // L0 换皮：三任务状态。字段名与后端 status 契约对齐（后端定稿后复核 ov.mail/chest/sign）。
-  const mail = readOverview(ov.mail);
-  const chest = readOverview(ov.chest);
-  const sign = readOverview(ov.sign);
-  for (const [id, task] of [['mail', mail], ['chest', chest], ['sign', sign]]) {
-    const el = $('m-' + id);
-    if (!el) continue;
-    el.textContent = task ? task.value : '—';
-    const bar = $('m-' + id + '-bar');
-    if (bar) bar.style.width = task && Number(task.value) > 0 ? '100%' : '0%';
-    const note = $('m-' + id + '-note');
-    if (note) note.textContent = task ? ('上次读取 ' + task.note) : '运行一次后更新';
-  }
-  const jobs = (scheduleData || []).filter((j) => j.enabled !== false).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
-  if ($('m-next')) {
-    if (jobs.length) {
-      const [hh, mm] = String(jobs[0].time).split(':').map(Number);
-      const now = new Date();
-      const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm);
-      if (target <= now) target.setDate(target.getDate() + 1);
-      const dayLabel = target.getDate() === now.getDate() ? '今天' : '明天';
-      $('m-next').textContent = dayLabel + ' ' + jobs[0].time;
-      $('m-next-note').textContent = (TASKS.find((t) => t[0] === jobs[0].task) || ['', '任务'])[1];
-    } else {
-      $('m-next').textContent = '—';
-      $('m-next-note').textContent = '还没有启用的计划';
-    }
-  }
-  const advice = $('advice');
-  if (advice) {
-    const items = [];
-    if (!(ACCOUNT && ACCOUNT.logged_in)) items.push('账号未登录');
-    if (!jobs.length) items.push('还没有启用的定时');
-    advice.textContent = items.length ? items.join(' · ') : '一切正常';
-    advice.onclick = () => {
-      if (!(ACCOUNT && ACCOUNT.logged_in)) switchPage('account');
-      else switchPage('schedule');
-    };
-  }
-}
-
-async function loadRun() {
-  const r = await api('/api/run', {cache:'no-store'});
-  if (!r.ok) return;
-  const d = await r.json();
-  RUN = d.run;
-  renderPlan();
-  renderLastRun();
-}
-
-function renderPlan() {
-  const box = $('plan-list');
-  if (!box) return;
-  const plan = (RUN && RUN.plan) || [];
-  const steps = (RUN && RUN.steps) || [];
-  const byId = {};
-  steps.forEach((step) => { byId[step.id] = step; });
-  let items = plan.slice();
-  if (!items.length) items = Object.keys(ENABLE_KEYS).filter((k) => VALUES[ENABLE_KEYS[k]]);
-  if (!items.length) { box.innerHTML = '<span class="muted">还没有可执行的计划，去任务页启用几个。</span>'; return; }
-  box.innerHTML = '';
-  items.slice(0, 10).forEach((id) => {
-    const step = byId[id];
-    const status = step ? step.status : 'pending';
-    const label = status === 'success' ? '已完成' : (status === 'skipped' ? '跳过' : (status === 'failed' ? '失败' : '将执行'));
-    const cls = status === 'success' ? 'done' : (status === 'failed' ? 'err' : 'do');
-    const desc = status === 'success' ? '本次已完成' : (status === 'skipped' ? '本次跳过' : (status === 'failed' ? '执行失败' : '等待执行'));
-    const row = document.createElement('div'); row.className = 'plan-row';
-    row.innerHTML = '<span class="plan-icon"></span><span class="plan-name">' + (PLAN_NAMES[id] || id) + '<span class="plan-desc">' + desc + '</span></span><span class="pill ' + cls + '">' + label + '</span><span class="plan-arrow">›</span>';
-    row.onclick = () => {
-      const pageId = id === 'divergent' ? 'universe' : id;
-      if (SCHEMA.pages.find((p) => p.id === pageId)) { switchPage('tasks'); selectTask(pageId); }
-    };
-    box.appendChild(row);
-  });
-}
-
-function renderLastRun() {
-  const box = $('lastrun');
-  if (!box) return;
-  if (!RUN) { box.innerHTML = '还没有运行记录'; return; }
-  const status = RUN.status === 'success' ? '成功' : (RUN.status === 'failed' ? '失败' : '已结束');
-  const cls = RUN.status === 'success' ? 'done' : (RUN.status === 'failed' ? 'err' : 'do');
-  const start = RUN.started_at ? new Date(RUN.started_at) : null;
-  const end = RUN.ended_at ? new Date(RUN.ended_at) : null;
-  const seconds = start && end ? Math.max(0, Math.round((end - start) / 1000)) : 0;
-  box.innerHTML = '<div class="lastrun-head"><span class="pill ' + cls + '">' + status + '</span><span class="msg">' + fmtDur(seconds) + (start ? ' · ' + start.toLocaleString() : '') + '</span></div>'
-    + '<div class="msg">后台触发</div><div class="link" id="lastrun-view">查看日志</div>';
-  const view = $('lastrun-view');
-  if (view) view.onclick = () => switchPage('running');
-}
+$('theme-btn').onclick = () => applyTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark');
+$('menu-btn').onclick = () => $('sidebar').classList.toggle('open');
+document.querySelectorAll('.nav[data-page]').forEach((el) => el.addEventListener('click', () => switchPage(el.dataset.page)));
+document.querySelectorAll('[data-goto]').forEach((el) => el.addEventListener('click', () => switchPage(el.dataset.goto)));
 
 async function refreshStatus() {
   try {
     const r = await api('/api/status', {cache:'no-store'});
+    if (!r.ok) return;
     const s = await r.json(); STATUS = s;
-    const ar = await api('/api/account', {cache:'no-store'});
-    if (ar.ok) ACCOUNT = await ar.json();
-    const was = INSTALLED;
-    INSTALLED = !!s.installed;
-    if (INSTALLED !== was) { if (INSTALLED) loadSchema(); else updateNav(); }
-    renderInstall(s); renderTask(s); updateOverview(s); loadRun();
-    const banner = $('security-banner');
-    if (banner) banner.hidden = !!s.password_set;
-    if (s.password_set === false && !localStorage.getItem('m7a_skip_password')) showSecurityModal();
-    if (s.install && s.install.status === 'running') refreshInstallLog();
+    renderShellStatus();
+    renderOverview();
+    renderTasks();
+    renderCapture();
+    syncNavHint();
   } catch (e) {}
 }
-async function refreshInstallLog() {
-  const r = await api('/api/install/log?n=60', {cache:'no-store'});
-  const t = await r.text();
-  const pre = $('install-log'); pre.textContent = t || '等待开始…'; pre.scrollTop = pre.scrollHeight;
+async function loadTasks() {
+  try {
+    const r = await api('/api/tasks', {cache:'no-store'});
+    if (r.ok) { const d = await r.json(); if (Array.isArray(d)) TASKS = d; }
+  } catch (e) {}
+  renderTasks();
 }
-async function runTask(id) {
-  if (!await askConfirm('运行任务', '运行「' + ((TASKS.find((t) => t[0] === id) || [id,id])[1]) + '」？')) return;
-  const r = await api('/api/task/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({task:id})});
-  const d = await r.json().catch(() => ({}));
-  const name = (TASKS.find((t) => t[0] === id) || [id, id])[1];
-  const msg = $('task-msg'); if (msg) msg.textContent = r.ok ? '已启动' : (d.error || '启动失败');
-  if (r.ok) {
-    toast('已启动：' + name);
-    switchPage('running'); runStartedAt = Date.now(); startRunningPoll();
-  } else {
-    // 失败信息必须在当前页可见：之前只写任务页 task-msg，概览/运行页点击会「没反应」
-    toast((d.error || '启动失败') + '（' + name + '）', true);
+function renderShellStatus() {
+  const s = STATUS || {};
+  if ($('side-version')) $('side-version').textContent = '版本 ' + (s.panel_version || '—');
+  const eng = $('top-engine');
+  if (eng) { eng.textContent = s.installed ? '引擎就绪' : '引擎未安装'; eng.className = 'pill hide-sm ' + (s.installed ? 'ok' : 'warn'); }
+  const acct = $('top-account');
+  if (acct) { const logged = !!(ACCOUNT && ACCOUNT.logged_in); acct.textContent = logged ? '已登录' : '未登录'; acct.className = 'pill hide-sm ' + (logged ? 'ok' : 'warn'); }
+  const t = s.task || {};
+  const topTask = $('top-task');
+  if (topTask) {
+    topTask.textContent = s.collecting ? '采集中' : (t.status === 'running' ? '运行中' : statusText(t.status));
+    topTask.className = 'pill ' + (s.collecting ? 'warn' : (t.status === 'running' ? 'ok' : (t.status === 'failed' || t.status === 'blocked' ? 'err' : '')));
   }
-  setTimeout(refreshStatus, 1200);
+  if ($('ov-collect-note')) {
+    $('ov-collect-note').hidden = !s.collecting;
+    if (s.collecting) $('ov-collect-note').textContent = '锚点采集进行中：保持当前会话与运行画面，不要开始新一轮运行。';
+  }
+  if ($('ov-engine')) $('ov-engine').textContent = s.installed ? '已就绪' : ((s.install && s.install.status === 'running') ? '安装中' : '未安装');
+  if ($('ov-engine-note')) $('ov-engine-note').textContent = s.installed ? ((s.source_version || s.arch || '原生环境') + ' · 暂无可用构建工具') : ((s.install && s.install.error) || '可在此安装引擎、运行时与浏览器');
+  if ($('install-btn')) $('install-btn').hidden = !!s.installed || (s.install && s.install.status === 'running');
+  const inst = s.install || {};
+  if ($('install-card')) $('install-card').hidden = !!s.installed || (!inst.status && !inst.current);
+  if ($('install-state')) $('install-state').textContent = inst.status === 'running' ? ('正在：' + (inst.current || '处理中')) : (inst.error || (inst.status === 'done' ? '已完成' : ''));
+  if (inst.status === 'running' && !installTimer) installTimer = setInterval(refreshInstallLog, 1500);
+  if (inst.status !== 'running' && installTimer) { clearInterval(installTimer); installTimer = null; }
 }
-async function loadLogs() {
-  const r = await api('/api/logs?n=300', {cache:'no-store'});
-  const t = await r.text();
-  const box = $('run-log');
-  if (!box) return;
-  const mode = ($('log-filter') || {}).value || 'all';
-  let lines = t.split('\n');
-  if (mode === 'error') lines = lines.filter((line) => /ERROR|FAIL|失败|错误/.test(line));
-  else if (mode === 'important') lines = lines.filter((line) => /完成|ERROR|FAIL|失败|错误|邮箱|活跃宝箱|月签到|一乐拉面/.test(line));
-  box.textContent = lines.join('\n') || '任务运行时，日志会显示在这里';
-  const file = $('log-file'); if (file) file.textContent = r.headers.get('X-Log-File') || '—';
-  box.scrollTop = box.scrollHeight;
-  box.dataset.init = '1';
+function renderCapture() {
+  const s = STATUS || {};
+  if ($('cap-state')) $('cap-state').textContent = s.collecting ? '进行中（已锁定采集互斥）' : '未采集';
+  if ($('cap-refresh')) $('cap-refresh').textContent = s.collecting ? '每 2 秒刷新运行画面（采集期间持续）' : '任务运行时每 2 秒刷新；采集期间不掉线';
+  if ($('cap-msg')) $('cap-msg').textContent = s.collecting ? '采集进行中：请只在运行画面上进行人工导航，不要停止任务或另开运行。' : '人工导航需要后端 manual_nav 配置开启；未开启时点击会返回明确失败原因。';
 }
-function renderSchedule() {
-  const box = $('schedule'); box.innerHTML = '';
-  scheduleData.forEach((job, idx) => {
-    const row = document.createElement('div'); row.className = 'schedrow';
-    const [hh, mm] = String(job.time || '04:00').split(':');
-    const hour = document.createElement('select');
-    for (let i = 0; i < 24; i++) { const v = String(i).padStart(2, '0'); const o = document.createElement('option'); o.value = v; o.textContent = v + ' 时'; hour.appendChild(o); }
-    hour.value = hh || '04';
-    const minute = document.createElement('select');
-    for (let i = 0; i < 60; i++) { const v = String(i).padStart(2, '0'); const o = document.createElement('option'); o.value = v; o.textContent = v + ' 分'; minute.appendChild(o); }
-    minute.value = mm || '00';
-    hour.onchange = minute.onchange = () => { job.time = hour.value + ':' + minute.value; };
-    const task = document.createElement('select');
-    TASKS.forEach(([id,name]) => { const o=document.createElement('option'); o.value=id; o.textContent=name; task.appendChild(o); });
-    task.value = job.task || 'main'; task.onchange=()=>{job.task=task.value;};
-    const en = document.createElement('label'); en.style.cssText='display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)';
-    const cb = document.createElement('input'); cb.type='checkbox'; cb.checked=job.enabled!==false; cb.onchange=()=>{job.enabled=cb.checked;};
-    en.appendChild(cb); en.appendChild(document.createTextNode('启用'));
-    const del = document.createElement('button'); del.className='btn ghost'; del.textContent='×'; del.style.padding='5px 9px';
-    del.onclick=()=>{scheduleData.splice(idx,1); renderSchedule();};
-    row.appendChild(hour); row.appendChild(minute); row.appendChild(task); row.appendChild(en); row.appendChild(del); box.appendChild(row);
+async function refreshInstallLog() {
+  try { const r = await api('/api/install/log?n=80', {cache:'no-store'}); if (!r.ok) return; const t = await r.text(); const el = $('install-log'); if (el) { el.textContent = t || '等待开始…'; el.scrollTop = el.scrollHeight; } } catch (e) {}
+}
+if ($('install-btn')) $('install-btn').onclick = async () => {
+  $('install-btn').disabled = true;
+  try { const r = await postJSON('/api/install/start', {}); if (!r.ok) toast(await readError(r), true); else { toast('开始安装引擎'); refreshStatus(); } }
+  finally { $('install-btn').disabled = false; }
+};
+
+function taskState(id) {
+  const tasks = (RUN && (RUN.tasks || [])) || [];
+  const hit = tasks.find((x) => x && (x.task === id || x.id === id));
+  if (hit) return hit;
+  const state = (RUN && (RUN.state || RUN.status || RUN.round)) || '';
+  return state ? {task:id, status:state} : null;
+}
+function renderTaskRows(container, showRun) {
+  if (!container) return;
+  container.innerHTML = '';
+  TASK_ORDER.forEach((id, idx) => {
+    const meta = TASK_META[id];
+    const st = taskState(id);
+    const row = document.createElement('div'); row.className = 'task-row';
+    row.innerHTML = '<span class="task-check lock" title="固定顺序启用">' + (idx + 1) + '</span>'
+      + '<div class="task-main"><b>' + esc(meta[0]) + '</b><span>' + esc(meta[1]) + ' · 固定启用</span></div>'
+      + '<div class="task-actions"><span class="badge ' + badgeClass(st && st.status) + '">' + esc(statusText(st && st.status)) + '</span></div>';
+    if (showRun) {
+      const btn = document.createElement('button'); btn.className = 'btn ghost mini'; btn.textContent = '立即运行';
+      btn.disabled = !STATUS || !STATUS.installed || !!(STATUS && STATUS.task && STATUS.task.status === 'running') || !!(STATUS && STATUS.collecting);
+      btn.onclick = () => runTask(id);
+      row.querySelector('.task-actions').prepend(btn);
+    }
+    container.appendChild(row);
   });
 }
-async function loadSchedule() {
-  const r = await api('/api/schedule', {cache:'no-store'});
-  if (r.ok) { scheduleData = await r.json(); renderSchedule(); if (STATUS) updateOverview(STATUS); }
+function renderTasks() {
+  renderTaskRows($('task-list'), true);
+  renderTaskRows($('ov-tasks'), false);
+  const busy = !STATUS || !STATUS.installed || !!(STATUS && STATUS.task && STATUS.task.status === 'running') || !!(STATUS && STATUS.collecting);
+  if ($('tasks-run-all')) $('tasks-run-all').disabled = busy;
+  if ($('run-full')) $('run-full').disabled = busy;
+  if ($('ov-primary')) { $('ov-primary').disabled = busy; $('ov-primary').textContent = !STATUS || !STATUS.installed ? '安装引擎' : (busy ? (STATUS && STATUS.collecting ? '采集中…' : '运行中…') : '开始完整运行'); }
+}
+function renderOverview() {
+  const s = STATUS || {};
+  const t = s.task || {};
+  const logged = !!(ACCOUNT && ACCOUNT.logged_in);
+  const busy = !!(t.status === 'running' || s.collecting);
+  if ($('ov-title')) {
+    if (!s.installed) $('ov-title').textContent = '环境还没准备好';
+    else if (s.collecting) $('ov-title').textContent = '锚点采集进行中';
+    else if (busy) $('ov-title').textContent = '正在运行日常任务';
+    else if (!logged) $('ov-title').textContent = '登录 START 后开始';
+    else $('ov-title').textContent = '环境就绪，开始今天的日常';
+  }
+  if ($('ov-sub')) $('ov-sub').textContent = !s.installed ? '先安装引擎、运行时与浏览器；安装完成后可按固定顺序运行三任务。' : (logged ? '固定顺序：邮箱 → 活跃宝箱 → 月签到 / 一乐拉面。' : '点击开始运行后，面板会在运行页展示 START 登录二维码，扫码由你人工完成。');
+  if ($('ov-account')) $('ov-account').textContent = logged ? (ACCOUNT.nickname || '已登录（START）') : '未登录';
+  if ($('ov-account-note')) $('ov-account-note').textContent = logged ? '本地已有登录态；实际会话状态仍以 START 登录闸为准' : '首次运行或预登录时生成二维码';
+  if ($('ov-run')) $('ov-run').textContent = s.collecting ? '采集中' : statusText(t.status);
+  if ($('ov-run-note')) $('ov-run-note').textContent = t.status === 'running' ? ('当前任务：' + (taskName(t.name) || t.name || '运行中')) : (t.finished_at || (t.error || '—'));
+  const lr = RUN || {};
+  const ovLast = $('ov-last-run');
+  if (ovLast) {
+    const tasks = Array.isArray(lr.tasks) ? lr.tasks : [];
+    if (!lr.id && !tasks.length) ovLast.textContent = '还没有运行记录';
+    else {
+      const lines = [];
+      lines.push('记录 ' + (lr.id || '当前') + ' · ' + statusText(lr.state || lr.status || lr.round));
+      tasks.forEach((x) => { const r = x.reason || x.status; lines.push(taskName(x.task || x.id) + '：' + (r ? reasonText(r) : statusText(x.status))); });
+      ovLast.textContent = lines.join('\n');
+      ovLast.style.whiteSpace = 'pre-wrap';
+    }
+  }
+  renderNextSchedule();
+  const note = $('ov-collect-note'); if (note) note.hidden = !s.collecting;
+}
+function renderNextSchedule() {
+  const el = $('ov-next'); if (!el) return;
+  const jobs = (SCHEDULE || []).filter((j) => j.enabled !== false).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  if (!jobs.length) { el.textContent = '还没有启用的计划'; return; }
+  const now = new Date(); const [hh, mm] = String(jobs[0].time || '04:00').split(':').map(Number);
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh || 0, mm || 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  el.textContent = (target.getDate() === now.getDate() ? '今天 ' : '明天 ') + jobs[0].time + ' · ' + taskName(jobs[0].task || 'main');
+}
+async function loadRun() {
+  try { const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return; const d = await r.json(); RUN = d.run || null; renderOverview(); renderTasks(); renderRunDetails(RUN); }
+  catch (e) {}
 }
 async function loadAccount() {
-  const r = await api('/api/account', {cache:'no-store'});
-  if (!r.ok) return;
-  const d = await r.json();
-  const logged = !!d.logged_in;
-  $('acc-name').textContent = logged ? (d.nickname || (d.uid ? ('UID ' + d.uid) : '已登录')) : '未登录';
-  $('acc-sub').textContent = logged ? '已登录 · 点击查看' : '点击扫码登录';
-  $('acc-state').textContent = logged ? '本地已有登录态，任务可以直接运行' : '还没有登录态，首次运行会生成二维码';
-  $('acc-badge').textContent = logged ? '已登录' : '未登录';
-  $('acc-badge').className = 'badge' + (logged ? ' ok' : ' warn');
-  $('acc-uid').textContent = d.uid ? ((d.nickname ? d.nickname + ' · ' : '') + 'UID ' + d.uid) : '—';
+  try {
+    const r = await api('/api/account', {cache:'no-store'}); if (!r.ok) return;
+    const d = await r.json(); ACCOUNT = d || {};
+    const logged = !!ACCOUNT.logged_in;
+    if ($('acc-state')) $('acc-state').textContent = logged ? '本地已有登录态（以 START 登录闸为准）' : '还没有登录态';
+    if ($('acc-uid')) $('acc-uid').textContent = ACCOUNT.uid ? ('UID ' + ACCOUNT.uid) : '—';
+    renderShellStatus(); renderOverview();
+  } catch (e) {}
 }
+if ($('acc-prelogin')) $('acc-prelogin').onclick = async () => { const r = await postJSON('/api/account/prelogin', {}); if (r.ok) { toast('已开始预登录，请查看运行页'); switchPage('running'); } else toast(await readError(r), true); };
+if ($('acc-relogin')) $('acc-relogin').onclick = async () => { if (!confirm('重新扫码会停止当前任务并清除旧登录态，继续？')) return; const r = await postJSON('/api/account/relogin', {}); if (r.ok) { toast('已清除旧登录态，请重新扫码'); switchPage('running'); } else toast(await readError(r), true); };
+if ($('acc-clear')) $('acc-clear').onclick = async () => { if (!confirm('确定清除当前登录态？')) return; const r = await postJSON('/api/account/clear', {}); if (r.ok) { toast('已清除登录态'); loadAccount(); } else toast(await readError(r), true); };
 
-async function loadWorkflows() {
-  const box = $('wf-list');
-  if (!box) return;
-  const r = await api('/api/workflows', {cache:'no-store'});
-  if (!r.ok) { box.textContent = '读取失败'; return; }
-  const d = await r.json();
-  if (!d.workflows || !d.workflows.length) { box.innerHTML = '<div style="padding:20px 0">还没有流程。点「新建流程」开始。</div>'; return; }
-  box.innerHTML = '';
-  d.workflows.forEach((w) => {
-    const card = document.createElement('div'); card.className = 'setting-card';
-    card.innerHTML = '<div class="setting-info"><div class="setting-title">' + w.title + '</div><div class="setting-desc">' + w.steps + ' 个步骤 · ' + w.mtime + '</div></div><button class="btn ghost mini">删除</button>';
-    card.onclick = () => loadWorkflow(w.name);
-    card.querySelector('button').onclick = (e) => { e.stopPropagation(); delWorkflow(w.name); };
-    box.appendChild(card);
-  });
-}
-
-async function loadWorkflow(name) {
-  const r = await api('/api/workflow?name=' + encodeURIComponent(name), {cache:'no-store'});
-  const d = $('wf-detail');
-  if (!r.ok) { d.textContent = '读取失败'; return; }
-  const w = await r.json();
-  d.innerHTML = '<div class="group-title">' + w.name + '</div><pre style="white-space:pre-wrap;font-size:11px;color:var(--muted)">' + JSON.stringify(w.steps || [], null, 2) + '</pre>';
-}
-
-async function newWorkflow() {
-  const name = prompt('流程名称');
-  if (!name) return;
-  const r = await api('/api/workflow/new', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
-  $('wf-msg').textContent = r.ok ? '已创建' : '创建失败';
-  if (r.ok) loadWorkflows();
-}
-
-async function delWorkflow(name) {
-  if (!confirm('删除流程「' + name + '」？')) return;
-  const r = await api('/api/workflow/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
-  if (r.ok) loadWorkflows();
-}
-$('wf-new').onclick = newWorkflow;
-if ($('security-open')) $('security-open').onclick = () => { securityShown = false; showSecurityModal(); };
-if ($('security-dismiss')) $('security-dismiss').onclick = () => {
-  localStorage.setItem('m7a_skip_password', '1');
-  if ($('security-banner')) $('security-banner').hidden = true;
-};
-document.querySelectorAll('.metric[data-go]').forEach((card) => {
-  card.onclick = () => {
-    const go = card.dataset.go;
-    if (go === 'schedule') { switchPage('schedule'); return; }
-    switchPage('tasks');
-    selectTask(go);
-  };
-});
-if ($('log-refresh')) $('log-refresh').onclick = loadLogs;
-if ($('log-copy')) $('log-copy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('run-log').textContent || ''); toast('已复制'); }
-  catch (e) { toast('复制失败', true); }
-};
-if ($('log-filter')) $('log-filter').onchange = loadLogs;
-if ($('run-full')) $('run-full').onclick = () => runTask('main');
-$('mascot').onclick = mascotPlay;
-$('account-card').onclick = () => switchPage('account');
-$('acc-relogin').onclick = async () => {
-  if (!await askConfirm('重新扫码', '清除当前登录态并重新扫码？旧登录态会备份。')) return;
-  const r = await api('/api/account/relogin', {method:'POST'});
-  $('acc-msg').textContent = r.ok ? '已开始运行，去总览扫码' : await r.text();
-  if (r.ok) setTimeout(() => switchPage('overview'), 800);
-};
-$('acc-clear').onclick = async () => {
-  if (!await askConfirm('清除登录态', '清除登录态？下次运行需要重新扫码。')) return;
-  const r = await api('/api/account/clear', {method:'POST'});
-  $('acc-msg').textContent = r.ok ? '已清除' : await r.text();
-  loadAccount();
-};
-$('acc-cloud').onclick = () => { switchPage('config'); selectSetting('run_mode'); };
-$('acc-prelogin').onclick = async () => {
-  const r = await api('/api/account/prelogin', {method:'POST'});
-  if (r.ok) { switchPage('running'); runStartedAt = Date.now(); startRunningPoll(); }
-  else $('acc-msg').textContent = await r.text();
-};
-$('acc-save').onclick = async () => {
-  const name = $('acc-save-name').value.trim();
-  if (!name) { $('acc-msg').textContent = '先填存档名'; return; }
-  const r = await api('/api/accounts/save', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
-  $('acc-msg').textContent = r.ok ? '已保存存档' : await r.text();
-  if (r.ok) loadAccounts();
-};
-$('acc-switch').onclick = async () => {
-  const name = $('acc-list').value;
-  if (!name) { $('acc-msg').textContent = '没有可选存档'; return; }
-  if (!await askConfirm('切换账号', '切换到存档「' + name + '」并重新打开浏览器？')) return;
-  const r = await api('/api/accounts/switch', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
-  if (r.ok) { switchPage('running'); runStartedAt = Date.now(); startRunningPoll(); }
-  else $('acc-msg').textContent = await r.text();
-};
-
-let runTimer = null, runStartedAt = 0;
-
-function fmtDur(sec) {
-  sec = Math.max(0, Math.floor(sec));
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  const pad = (n) => (n < 10 ? '0' + n : '' + n);
-  return h ? (h + ':' + pad(m) + ':' + pad(s)) : (pad(m) + ':' + pad(s));
-}
-
-function startRunningPoll() {
-  if (runTimer) clearInterval(runTimer);
-  loadRunning();
-  runTimer = setInterval(loadRunning, 2000);
-}
-
-function stopRunningPoll() {
-  if (runTimer) { clearInterval(runTimer); runTimer = null; }
-}
-
+function fmtDur(sec) { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; const p = (n) => (n < 10 ? '0' + n : '' + n); return h ? (h + ':' + p(m) + ':' + p(s)) : (p(m) + ':' + p(s)); }
+let runStartedAt = 0;
+function startRunningPoll() { if (runTimer) clearInterval(runTimer); loadRunning(); runTimer = setInterval(loadRunning, 2000); }
+function stopRunningPoll() { if (runTimer) { clearInterval(runTimer); runTimer = null; } }
 function renderRunSteps(run) {
-  const box = $('run-steps'); box.innerHTML = '';
-  if (!run) return;
+  const box = $('run-steps'); if (!box) return;
+  box.innerHTML = '';
+  if (!run) { box.innerHTML = '<div class="msg">还没有运行记录</div>'; return; }
   let steps = run.steps || run.step_list || [];
-  if (!Array.isArray(steps)) steps = Object.entries(steps).map(([k, v]) => ({name: k, status: v}));
-  steps.slice(0, 20).forEach((s) => {
-    const name = s.name || s.label || s.title || s.id || '';
+  if (!Array.isArray(steps)) steps = Object.entries(steps).map(([k, v]) => ({name:k, status:v}));
+  if (!steps.length && Array.isArray(run.tasks)) steps = run.tasks.map((x) => ({name: taskName(x.task || x.id), status: x.reason || x.status, raw:x}));
+  if (!steps.length) { box.innerHTML = '<div class="msg">本次运行还没有步骤记录</div>'; return; }
+  steps.slice(0, 24).forEach((s) => {
+    const name = s.name || s.label || s.title || s.id || s.task || '';
     const st = s.status || s.state || '';
-    const cls = st === 'done' || st === 'success' ? 'done' : (st === 'running' ? 'running' : (st === 'failed' || st === 'error' ? 'failed' : ''));
+    const cls = (st === 'done' || st === 'success') ? 'done' : (st === 'running' ? 'running' : ((st === 'failed' || st === 'error' || st === 'blocked') ? 'failed' : ''));
     const row = document.createElement('div'); row.className = 'step ' + cls;
-    row.innerHTML = '<span class="dot"></span><span>' + name + '</span><span class="st">' + st + '</span>';
+    row.innerHTML = '<span class="dot"></span><span>' + esc(s.task ? taskName(s.task) : name) + '</span><span class="st">' + esc(s.reason ? reasonText(s.reason) : statusText(st)) + '</span>';
     box.appendChild(row);
   });
 }
-
-/* START 登录闸结果为准：扫码/会话建立后账号卡显示已登录（不沿用基座旧壳 profile 路径） */
-function applyStartLogin() {
-  const name = $('acc-name'); if (name) name.textContent = '已登录（START）';
-  const sub = $('acc-sub'); if (sub) sub.textContent = '扫码已通过 · 会话已建立';
-  const badge = $('acc-badge'); if (badge) { badge.textContent = '已登录'; badge.className = 'badge ok'; }
-  const st = $('acc-state'); if (st) st.textContent = 'START 会话已建立，可运行任务';
-  const uid = $('acc-uid'); if (uid) uid.textContent = '—';
-}
-
-/* blocked reason 中文映射（后端 logs/runs/<id>.json 的 reason 原文展示） */
-function reasonText(r) {
-  if (r === 'login_timeout') return '扫码超时，START 会话未建立';
-  if (r && r.indexOf('anchor_unverified') === 0) {
-    const rest = r.split(':').slice(1).join(':').trim();
-    return '锚点未通过 stage5 验证，禁止点击' + (rest ? '（' + rest + '）' : '');
+function renderRunDetails(run) {
+  renderRunSteps(run);
+  const reason = $('run-reason');
+  if (reason) {
+    const tasks = (run && Array.isArray(run.tasks)) ? run.tasks : [];
+    const blocked = tasks.filter((x) => x && (x.status === 'blocked' || x.reason));
+    const text = blocked.map((x) => (taskName(x.task || x.id) || '任务') + '：' + reasonText(x.reason || x.status)).join('\n');
+    reason.hidden = !text; reason.textContent = text; reason.style.whiteSpace = 'pre-wrap';
   }
-  return r || '未知原因';
+  renderOverview();
 }
-
+function renderStatusBadge(s, t) {
+  const badge = $('run-badge'); if (!badge) return;
+  if (s.collecting) { badge.textContent = '采集中'; badge.className = 'badge warn'; }
+  else if (t.status === 'running') { badge.textContent = '运行中'; badge.className = 'badge ok'; }
+  else { badge.textContent = statusText(t.status); badge.className = 'badge ' + badgeClass(t.status); }
+  if ($('run-title')) $('run-title').textContent = t.name ? ('运行：' + taskName(t.name)) : '运行与画面';
+  if ($('run-sub')) $('run-sub').textContent = s.collecting ? '锚点采集进行中（画面持续刷新）' : (t.status === 'running' ? '任务运行中，请保持页面打开或稍后查看结果' : '当前运行、扫码、实时画面和日志');
+  if ($('run-collect-note')) $('run-collect-note').hidden = !s.collecting;
+  if ($('run-full')) $('run-full').disabled = !s.installed || !!(t.status === 'running') || !!s.collecting;
+  if ($('run-stop')) $('run-stop').disabled = !(t.status === 'running');
+  if ($('run-time')) $('run-time').textContent = t.status === 'running' ? '已运行 ' + fmtDur((Date.now() - (runStartedAt || Date.now())) / 1000) : (t.finished_at || (s.collecting ? '采集进行中' : '—'));
+}
+function syncNavHint() {
+  const overlay = $('nav-overlay'); if (!overlay) return;
+  const collecting = !!(STATUS && STATUS.collecting);
+  overlay.hidden = !collecting;
+  if ($('nav-state')) $('nav-state').textContent = collecting ? '采集中：点击画面将按实际绘制区域换算坐标并转发；仅用于人工导航。' : '人工导航由后端配置控制；点击画面会按实际绘制区域换算坐标并转发。';
+}
 /* ===== nav-pure:begin ===== */
 /* 人工导航纯函数（无 DOM 依赖；tests/test_manual_nav_frontend_019.py 经 node 直接验证） */
 function navPollDecision(taskStatus, collecting) {
@@ -1750,8 +677,6 @@ function navPollDecision(taskStatus, collecting) {
   if (taskStatus === 'running' || taskStatus === 'idle' || !taskStatus) return 'poll';
   return 'stop';                                       /* 未采集且任务已终态 → 停轮询 */
 }
-/* #live-img object-fit:contain：按自然宽高比等比缩放，返回实际绘制区内的像素坐标；
-   点在 letterbox 黑边（绘制区外）返回 null，不转发（0.1.19 letterbox 校正）。 */
 function liveImgPointToPixel(clientX, clientY, rect, naturalWidth, naturalHeight) {
   const nw = naturalWidth, nh = naturalHeight;
   if (!nw || !nh || !rect || rect.width <= 0 || rect.height <= 0) return null;
@@ -1763,16 +688,6 @@ function liveImgPointToPixel(clientX, clientY, rect, naturalWidth, naturalHeight
   return [Math.round(dx / scale), Math.round(dy / scale)];
 }
 /* ===== nav-pure:end ===== */
-
-/* 采集辅助·人工导航（仅 stage5 采集期）：用户在画面上显式点击即转发——
-   0.1.19 取消前端二次开关（旧 #nav-toggle/localStorage nav_manual 会拦截点击造成「点了没反应」）；
-   后端 manual_nav_enabled() 仍是总闸，未开启时 403 并 toast 提示。
-   坐标换算为图片实际绘制区（letterbox 校正）像素后 POST /api/nav/click（后端 CDP 落点）。
-   不自动点击/连点；不含任何绕过检测类参数。 */
-function syncNavHint() {
-  const overlay = $('nav-overlay');
-  if (overlay) overlay.hidden = !(STATUS && STATUS.collecting);   /* 仅采集期显示提示框 */
-}
 function setupManualNav() {
   const img = $('live-img'); if (!img) return;
   img.addEventListener('click', async (e) => {
@@ -1781,9 +696,9 @@ function setupManualNav() {
     if (!pt) { toast('点在画面外（letterbox 黑边），未转发', true); return; }
     const px = pt[0], py = pt[1];
     try {
-      const res = await api('/api/nav/click', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({x: px, y: py})});
+      const res = await api('/api/nav/click', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({x:px, y:py})});
       const d = await res.json().catch(() => ({}));
-      if (res.ok && d.ok) toast('人工导航: 已转发 (' + px + ',' + py + ')' + (d.x != null ? ' → 游戏(' + d.x + ',' + d.y + ')' : ''));
+      if (res.ok && d.ok) toast('人工导航: 已转发 (' + px + ',' + py + ')');
       else toast('转发失败: ' + (d.error || d.message || res.status), true);
     } catch (err) { toast('转发失败: ' + (err.message || err), true); }
   });
@@ -1792,186 +707,140 @@ function setupManualNav() {
 setupManualNav();
 
 async function loadRunning() {
-  const sr = await api('/api/status', {cache:'no-store'});
-  if (!sr.ok) return;
-  const s = await sr.json(); STATUS = s;
-  const t = s.task || {};
-  const collecting = !!s.collecting;
-  const badge = $('run-badge');
-  $('run-title').textContent = t.name || '运行中';
-  if (collecting) {
-    // 0.1.19：collect_batch 不写 task_state.json（task 常显「已结束」），
-    // 采集期画面必须持续刷新，并把运行页标注成「采集进行中」。
-    badge.textContent = '采集中'; badge.className = 'badge warn';
-    $('run-time').textContent = '锚点采集进行中（画面持续刷新）';
-  } else if (t.status === 'running') {
-    badge.textContent = '运行中'; badge.className = 'badge ok';
-    const start = t.started_at ? new Date(t.started_at.replace(/-/g, '/')).getTime() : runStartedAt;
-    $('run-time').textContent = '已运行 ' + fmtDur((Date.now() - (start || Date.now())) / 1000);
-  } else if (t.status === 'success') {
-    badge.textContent = '成功'; badge.className = 'badge ok';
-    $('run-time').textContent = t.finished_at || '已完成';
-  } else if (t.status === 'failed') {
-    badge.textContent = '失败'; badge.className = 'badge err';
-    $('run-time').textContent = t.finished_at || '已结束';
-  } else if (t.status === 'finished') {
-    badge.textContent = '已结束'; badge.className = 'badge';
-    $('run-time').textContent = t.finished_at || '已结束';
-  } else if (t.status === 'stopped') {
-    badge.textContent = '已停止'; badge.className = 'badge warn';
-    $('run-time').textContent = t.finished_at || '已停止';
-  } else if (t.status === 'idle' || !t.status) {
-    badge.textContent = '空闲'; badge.className = 'badge';
-    $('run-time').textContent = '没有运行中的任务';
-  }
-  // 0.1.19 轮询决策：collecting 为真 → 继续轮询（2s）；collecting 为假才按 task 状态停轮询
-  if (navPollDecision(t.status, collecting) === 'stop') stopRunningPoll();
-  syncNavHint();
-  const rr = await api('/api/run', {cache:'no-store'});
-  let run = null;
-  if (rr.ok) { const d = await rr.json(); run = d.run || null; renderRunSteps(run); }
-  // START 登录闸结果为准：run 已放行（无 login_timeout 且进入任务阶段）→ 账号卡显示已登录
-  const tasks = (run && Array.isArray(run.tasks)) ? run.tasks : [];
-  const blockedTasks = tasks.filter((x) => x && x.status === 'blocked');
-  const loginTimedOut = blockedTasks.some((x) => x && x.reason === 'login_timeout');
-  if (tasks.length && !loginTimedOut) applyStartLogin();
-  if (blockedTasks.length && !loginTimedOut) {
-    const reason = blockedTasks.map((x) => x.reason || x.status).join('；');
-    const badge = $('run-badge');
-    if (badge) { badge.textContent = '已阻塞'; badge.className = 'badge warn'; }
-    const sub = $('run-sub');
-    if (sub) sub.textContent = 'BLOCKED: ' + reasonText(reason);
-  }
-  const lr = await api('/api/logs?n=200', {cache:'no-store'});
-  if (lr.ok) {
-    const text = await lr.text();
-    const pre = $('run-log');
-    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 40;
-    const first = pre.dataset.init !== '1';
-    pre.textContent = text || '等待输出…';
-    if (first || atBottom) { pre.scrollTop = pre.scrollHeight; pre.dataset.init = '1'; }
-    // 后端 0.1.15 登录闸成功会打「登录成功，START 会话已建立」：日志命中即刷新账号卡
-    if (text.includes('登录成功') || text.includes('会话已建立')) applyStartLogin();
-  }
-  const qr = await api('/api/qrcode', {cache:'no-store'});
-  if (qr.ok) {
-    const info = await qr.json();
-    if (info.exists) {
-      $('run-qr').hidden = false;
-      $('run-qr-img').src = '/api/qrcode.png?v=' + info.mtime;
-    } else {
-      $('run-qr').hidden = true;
-    }
-  }
   try {
-    const live = await api('/api/live?t=' + Date.now(), {cache:'no-store'});
-    if (live.ok) {
-      $('live-panel').hidden = false;
-      const img = $('live-img');
-      const blob = await live.blob();
-      if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
-      const url = URL.createObjectURL(blob);
-      img.src = url;
-      img.dataset.url = url;
-    } else {
-      $('live-panel').hidden = true;
+    const sr = await api('/api/status', {cache:'no-store'});
+    if (!sr.ok) return;
+    const s = await sr.json(); STATUS = s;
+    const t = s.task || {};
+    const collecting = !!s.collecting;
+    renderStatusBadge(s, t);
+    renderShellStatus();
+    if (navPollDecision(t.status, collecting) === 'stop') stopRunningPoll();
+    syncNavHint();
+    const rr = await api('/api/run', {cache:'no-store'});
+    let run = null;
+    if (rr.ok) { const d = await rr.json(); run = d.run || null; RUN = run; renderRunDetails(run); }
+    const lr = await api('/api/logs?n=200', {cache:'no-store'});
+    if (lr.ok) {
+      const text = await lr.text();
+      updateLogView($('run-log'), text, logMode);
+      if ($('log-file')) $('log-file').textContent = lr.headers.get('X-Log-File') || '—';
     }
+    const qr = await api('/api/qrcode', {cache:'no-store'});
+    const info = qr.ok ? await qr.json() : {exists:false};
+    const tasksNow = (run && Array.isArray(run.tasks)) ? run.tasks : [];
+    const blocked = tasksNow.some((x) => x && (x.status === 'blocked' || x.reason));
+    const showQR = !!info.exists && (s.task || {}).status === 'running' && !blocked;
+    const qrBox = $('run-qr'), qrCard = $('qr-card'), qrImg = $('run-qr-img');
+    if (qrCard) qrCard.hidden = !showQR;
+    if (qrBox) qrBox.hidden = !showQR;
+    if (showQR && qrImg) { const v = String(info.mtime || ''); if (qrImg.dataset.v !== v) { qrImg.dataset.v = v; qrImg.src = '/api/qrcode.png?v=' + encodeURIComponent(v); } }
+    else if (qrImg) { qrImg.removeAttribute('src'); qrImg.dataset.v = ''; }
+    try {
+      const live = await api('/api/live?t=' + Date.now(), {cache:'no-store'});
+      const panel = $('live-panel'), img = $('live-img');
+      if (live.ok && panel && img) {
+        panel.hidden = false;
+        const blob = await live.blob();
+        if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+        const url = URL.createObjectURL(blob);
+        img.src = url; img.dataset.url = url;
+        if ($('live-state')) $('live-state').textContent = '画面已更新';
+      } else if (panel) { panel.hidden = true; }
+    } catch (e) { if ($('live-panel')) $('live-panel').hidden = true; }
   } catch (e) {}
 }
-
-$('run-stop').onclick = async () => {
-  if (!await askConfirm('停止任务', '停止当前任务？')) return;
-  const r = await api('/api/task/stop', {method:'POST'});
-  toast(r.ok ? '已停止' : '停止失败', !r.ok);
-  loadRunning();
-};
-
-let CHAR_NAMES = {}, CN2EN = {};
-
-async function loadCharacters() {
-  const r = await api('/api/characters', {cache:'no-store'});
-  if (!r.ok) return;
-  CHAR_NAMES = await r.json();
-  CN2EN = {};
-  Object.entries(CHAR_NAMES).forEach(([en, cn]) => { CN2EN[cn] = en; });
-  const dl = $('char-list');
-  if (dl) { dl.innerHTML = ''; Object.values(CHAR_NAMES).forEach((cn) => { const o = document.createElement('option'); o.value = cn; dl.appendChild(o); }); }
+function updateLogView(el, text, mode) {
+  if (!el) return;
+  let lines = String(text || '').split('\n');
+  if (mode === 'error') lines = lines.filter((line) => /ERROR|FAIL|失败|错误|blocked|timeout|unverified/i.test(line));
+  else if (mode === 'important') lines = lines.filter((line) => /完成|ERROR|FAIL|失败|错误|blocked|timeout|unverified|登录|二维码|运行|安装/i.test(line));
+  const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 36;
+  const first = el.dataset.init !== '1';
+  el.textContent = lines.join('\n') || (mode === 'all' ? '等待输出…' : '没有符合条件的日志');
+  if (first || atBottom) el.scrollTop = el.scrollHeight;
+  el.dataset.init = '1';
 }
-
-async function loadAccounts() {
-  const r = await api('/api/accounts', {cache:'no-store'});
-  if (!r.ok) return;
-  const d = await r.json();
-  const sel = $('acc-list');
-  if (!sel) return;
-  sel.innerHTML = '';
-  (d.accounts || []).forEach((name) => { const o = document.createElement('option'); o.value = name; o.textContent = name; sel.appendChild(o); });
-  if (!sel.options.length) { const o = document.createElement('option'); o.value = ''; o.textContent = '还没有存档'; sel.appendChild(o); }
+async function runTask(id) {
+  const name = taskName(id);
+  if (!confirm('运行「' + name + '」？')) return;
+  try {
+    const r = await postJSON('/api/task/start', {task:id});
+    if (!r.ok) { toast((await readError(r)) + '（' + name + '）', true); return; }
+    toast('已启动：' + name);
+    runStartedAt = Date.now();
+    switchPage('running');
+  } catch (e) { toast('启动失败：' + (e.message || e), true); }
 }
+if ($('run-full')) $('run-full').onclick = () => runTask('main');
+if ($('tasks-run-all')) $('tasks-run-all').onclick = () => runTask('main');
+if ($('ov-primary')) $('ov-primary').onclick = () => { if (STATUS && STATUS.installed) runTask('main'); else if ($('install-btn')) $('install-btn').click(); };
+if ($('ov-view-run')) $('ov-view-run').onclick = () => switchPage('running');
+if ($('cap-open-run')) $('cap-open-run').onclick = () => switchPage('running');
+if ($('cap-open-tasks')) $('cap-open-tasks').onclick = () => switchPage('tasks');
+if ($('run-stop')) $('run-stop').onclick = async () => { if (!confirm('停止当前任务？')) return; const r = await postJSON('/api/task/stop', {}); toast(r.ok ? '已发送停止' : await readError(r), !r.ok); loadRunning(); };
+if ($('log-filter')) $('log-filter').onchange = async () => { logMode = $('log-filter').value; const r = await api('/api/logs?n=300', {cache:'no-store'}); if (r.ok) updateLogView($('run-log'), await r.text(), logMode); };
+if ($('log-refresh')) $('log-refresh').onclick = async () => { const r = await api('/api/logs?n=300', {cache:'no-store'}); if (r.ok) { updateLogView($('run-log'), await r.text(), logMode); if ($('log-file')) $('log-file').textContent = r.headers.get('X-Log-File') || '—'; } };
 
-function loadSettings() {
-  const r = api('/api/settings', {cache:'no-store'}).then(async (res) => {
-    if (!res.ok) return;
-    const d = await res.json();
-    $('mirror-select').value = d.mirror || 'cn';
-    $('channel-select').value = d.channel || 'stable';
-    $('source-label').textContent = STATUS && STATUS.source_label ? ('当前已安装：' + STATUS.source_label) : '';
+async function loadLogPage() {
+  try { const r = await api('/api/logs?n=500', {cache:'no-store'}); if (!r.ok) return; const text = await r.text(); updateLogView($('log-page-text'), text, pageLogMode); if ($('log-page-file')) $('log-page-file').textContent = r.headers.get('X-Log-File') || '—'; window.__pageLogRaw = text; } catch (e) {}
+}
+if ($('log-page-filter')) $('log-page-filter').onchange = () => { pageLogMode = $('log-page-filter').value; updateLogView($('log-page-text'), window.__pageLogRaw || '', pageLogMode); };
+if ($('log-page-refresh')) $('log-page-refresh').onclick = loadLogPage;
+if ($('log-copy')) $('log-copy').onclick = async () => { try { await navigator.clipboard.writeText(window.__pageLogRaw || $('log-page-text').textContent); toast('日志已复制'); } catch (e) { toast('复制失败，请手动选择文本', true); } };
+
+async function loadSchedule() {
+  try { const r = await api('/api/schedule', {cache:'no-store'}); if (!r.ok) return; SCHEDULE = await r.json(); renderSchedule(); renderNextSchedule(); renderOverview(); } catch (e) {}
+}
+function renderSchedule() {
+  const box = $('schedule'); if (!box) return; box.innerHTML = '';
+  if (!SCHEDULE.length) { box.innerHTML = '<div class="msg">还没有计划，点击「加一条」添加。</div>'; return; }
+  SCHEDULE.forEach((job, idx) => {
+    const row = document.createElement('div'); row.className = 'sched-row';
+    const [hh, mm] = String(job.time || '04:00').split(':');
+    const hour = document.createElement('select'); for (let i=0;i<24;i++) { const v=String(i).padStart(2,'0'); const o=document.createElement('option'); o.value=v; o.textContent=v+' 时'; hour.appendChild(o); } hour.value = hh || '04';
+    const minute = document.createElement('select'); for (let i=0;i<60;i++) { const v=String(i).padStart(2,'0'); const o=document.createElement('option'); o.value=v; o.textContent=v+' 分'; minute.appendChild(o); } minute.value = mm || '00';
+    hour.className = minute.className = 'wide';
+    hour.onchange = minute.onchange = () => { job.time = hour.value + ':' + minute.value; renderNextSchedule(); };
+    const task = document.createElement('select'); TASKS.forEach(([id,name]) => { const o=document.createElement('option'); o.value=id; o.textContent=name; task.appendChild(o); }); task.value = job.task || 'main'; task.onchange = () => { job.task = task.value; renderNextSchedule(); };
+    const en = document.createElement('label'); en.className = 'switch'; const cb = document.createElement('input'); cb.type='checkbox'; cb.checked = job.enabled !== false; cb.onchange = () => { job.enabled = cb.checked; renderNextSchedule(); }; en.appendChild(cb); en.appendChild(document.createTextNode('启用'));
+    const del = document.createElement('button'); del.className = 'btn ghost mini'; del.textContent = '删除'; del.onclick = () => { SCHEDULE.splice(idx,1); renderSchedule(); renderNextSchedule(); };
+    row.append(hour, minute, task, en, del); box.appendChild(row);
   });
 }
+if ($('add-sched')) $('add-sched').onclick = () => { SCHEDULE.push({time:'04:00', task:'main', enabled:true}); renderSchedule(); };
+if ($('save-sched')) $('save-sched').onclick = async () => { const r = await postJSON('/api/schedule', SCHEDULE); if (r.ok) { $('sched-msg').textContent = '已保存'; loadSchedule(); } else $('sched-msg').textContent = '保存失败：' + await readError(r); };
 
-function applyTheme(mode) {
-  const dark = mode === 'dark' || mode === 'evernight' || (mode === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.body.classList.toggle('dark', dark);
-  $('theme').textContent = dark ? '三月' : '长夜';
-  localStorage.setItem('m7a_theme', dark ? 'dark' : 'light');
+async function loadSettings() {
+  try {
+    const r = await api('/api/settings', {cache:'no-store'}); if (r.ok) { const d = await r.json(); if ($('mirror-select')) $('mirror-select').value = d.mirror || 'cn'; if ($('channel-select')) $('channel-select').value = d.channel || 'stable'; }
+    if ($('ver-current')) $('ver-current').textContent = (STATUS && STATUS.panel_version) || '—';
+    if ($('source-label')) $('source-label').textContent = (STATUS && STATUS.source_label) ? ('当前已安装：' + STATUS.source_label) : '当前已安装版本以运行环境为准。';
+  } catch (e) {}
 }
+if ($('save-mirror')) $('save-mirror').onclick = async () => { const r = await postJSON('/api/settings', {mirror:$('mirror-select').value, channel:$('channel-select').value}); $('mirror-msg').textContent = r.ok ? '已保存' : ('保存失败：' + await readError(r)); };
+if ($('save-pass')) $('save-pass').onclick = async () => { const r = await postJSON('/api/settings/password', {old:$('old-pass').value, new:$('new-pass').value}); if (r.ok) { $('pass-msg').textContent = '已保存'; $('old-pass').value = ''; $('new-pass').value = ''; } else $('pass-msg').textContent = '保存失败：' + await readError(r); };
+if ($('update-engine')) $('update-engine').onclick = async () => { if (!confirm('同步火影引擎与依赖？配置和登录态会保留。')) return; const r = await postJSON('/api/update', {}); toast(r.ok ? '已开始更新引擎' : await readError(r), !r.ok); if (r.ok) refreshStatus(); };
+if ($('check-client-update')) $('check-client-update').onclick = async () => {
+  $('update-result').textContent = '检查中…'; $('download-update').hidden = true; $('update-msg').textContent = '';
+  try { const r = await api('/api/client_update/check', {cache:'no-store'}); const d = await r.json(); if (!d.ok) { $('update-result').textContent = d.error || '检查失败'; return; } $('update-result').textContent = d.up_to_date ? ('已是最新（' + d.latest + '）') : ('发现新版本 ' + d.latest + '（当前 ' + d.current + '）'); if (!d.up_to_date) { $('download-update').hidden = false; $('download-update').dataset.url = d.url || ''; $('update-msg').textContent = '下载后请在飞牛应用中心手动安装 FPK。'; } } catch (e) { $('update-result').textContent = '检查失败：' + (e.message || e); }
+};
+if ($('download-update')) $('download-update').onclick = async () => { $('download-update').disabled = true; $('update-msg').textContent = '正在下载 FPK…'; try { const r = await postJSON('/api/client_update/download', {}); if (r.ok) { const d = await r.json(); $('update-msg').textContent = '已下载：' + (d.path || '更新目录'); } else $('update-msg').textContent = '下载失败：' + await readError(r); } finally { $('download-update').disabled = false; } };
 
-$('theme').onclick = () => applyTheme(document.body.classList.contains('dark') ? 'light' : 'dark');
-applyTheme(localStorage.getItem('m7a_theme') || 'light');
-
-document.querySelectorAll('.sub-toggle').forEach((t) => {
-  t.onclick = () => {
-    const box = $('sub-' + t.dataset.sub);
-    box.classList.toggle('open');
-    const arrow = t.querySelector('.arrow');
-    if (arrow) arrow.style.transform = box.classList.contains('open') ? 'rotate(90deg)' : '';
-  };
-});
-document.querySelectorAll('.nav[data-page]').forEach((el) => { el.addEventListener('click', () => switchPage(el.dataset.page)); });
-
-$('w-btn').onclick = async () => {
-  if (STATUS && STATUS.installed) { runTask('main'); return; }
-  const r = await api('/api/install/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
-  if (!r.ok) $('install-state').textContent = await r.text();
-  setTimeout(refreshStatus, 1000);
-};
-$('add-sched').onclick = () => { scheduleData.push({time:'04:00',task:'main',enabled:true}); renderSchedule(); };
-$('save-sched').onclick = async () => {
-  const r = await api('/api/schedule', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(scheduleData)});
-  if (r.ok) { $('sched-msg').textContent = '已保存'; loadSchedule(); }
-  else $('sched-msg').textContent = '保存失败：' + (await r.text());
-};
-$('save-mirror').onclick = async () => {
-  const r = await api('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mirror:$('mirror-select').value, channel:$('channel-select').value})});
-  $('mirror-msg').textContent = r.ok ? '已保存' : '保存失败';
-};
-$('save-pass').onclick = async () => {
-  const old = $('old-pass').value, nw = $('new-pass').value;
-  const r = await api('/api/settings/password', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({old:old,new:nw})});
-  if (r.ok) { $('pass-msg').textContent = nw ? '已设置密码，请重新登录' : '已关闭密码'; if (nw) { localStorage.removeItem(TOKEN_KEY); setTimeout(()=>{location.href='/login';},800); } }
-  else $('pass-msg').textContent = await r.text();
-};
-$('update-src').onclick = async () => {
-  if (!await askConfirm('更新引擎', '同步火影引擎与依赖？配置和登录态会保留。')) return;
-  const r = await api('/api/update', {method:'POST'});
-  $('ver-note').textContent = r.ok ? '已开始更新引擎，去总览看进度' : '更新失败';
-  switchPage('overview');
-};
-$('logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); location.href = '/logout'; };
-
-renderQuick(); loadSchedule(); loadAccount(); loadCharacters(); loadAccounts(); updateNav(); refreshStatus();
-setInterval(refreshStatus, 4000);
-setInterval(() => { if (currentPage === 'logs') loadLogs(); }, 5000);
+(async function init() {
+  applyTheme(localStorage.getItem('nd_shell_theme') || 'light');
+  try {
+    const r = await api('/api/status', {cache:'no-store'}); if (r.ok) { STATUS = await r.json(); }
+    const ar = await api('/api/account', {cache:'no-store'}); if (ar.ok) ACCOUNT = await ar.json();
+    const tr = await api('/api/tasks', {cache:'no-store'}); if (tr.ok) { const d = await tr.json(); if (Array.isArray(d)) TASKS = d; }
+    const sr = await api('/api/schedule', {cache:'no-store'}); if (sr.ok) SCHEDULE = await sr.json();
+    const rr = await api('/api/run', {cache:'no-store'}); if (rr.ok) { const d = await rr.json(); RUN = d.run || null; }
+  } catch (e) {}
+  renderShellStatus(); renderOverview(); renderTasks(); renderRunDetails(RUN); renderNextSchedule();
+  const hash = (location.hash || '').replace('#',''); switchPage(PAGE_TITLES[hash] ? hash : 'overview');
+  statusTimer = setInterval(refreshStatus, 5000);
+  if (!STATUS || !STATUS.installed) refreshInstallLog();
+})();
 </script>
 </body>
 </html>

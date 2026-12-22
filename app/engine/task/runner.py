@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from engine.task.anchors import AnchorRegistry  # noqa: E402
 from engine.task.detector import NullDetector, RapidOcrDetector  # noqa: E402
-from engine.task.executor import resolve_executor  # noqa: E402
+from engine.task.executor import resolve_executor, start_failure  # noqa: E402
 from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, RoundFlow  # noqa: E402
 from engine.task.pipelines import build_pipeline  # noqa: E402
 
@@ -85,37 +85,36 @@ def main() -> int:
     executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
     # 真实执行器（NARUTO_EXECUTOR=1）：先过登录闸出码等扫码（人工），会话就绪再跑任务
     if getattr(executor, "ensure_start_login", None) is not None:
-        print("[runner] 登录闸：启动浏览器出码，等待人工扫码…")
+        print('[runner] 登录闸：检查 START 会话')
         if not executor.ensure_start_login():
+            phase, failure = start_failure(executor, login=True)
             result = {
                 "date": _date.today().isoformat(),
                 "round": ROUND_BLOCKED,
                 "clicks": 0,
-                "tasks": [{"task": task, "status": "blocked", "reason": "login_timeout"}],
+                "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
             }
             surface_run(data_dir, result)
-            print("BLOCKED: 扫码超时（START 会话未建立）")
+            print(f'BLOCKED: 登录闸未放行 phase={phase} reason={failure}')
             return 3
-        print("[login] 登录成功，START 会话已建立")
+        print("[login] START 页面登录标志复核通过，准备检查启动按钮")
         # 0.1.17：登录后先进游戏——真实点击「启动游戏」→ 等 /game/ 窗口（timeout）→
         # 等画面就绪（ready_timeout，排队可数十分钟）；画面就绪后再跑任务流水线
         # （锚点点击依赖游戏画面帧坐标）。失败原因可区分（last_enter：queue_timeout=排队未轮到）。
         if getattr(executor, "enter_game", None) is not None:
             if not executor.enter_game(timeout=60, ready_timeout=1800):
-                _le = getattr(executor, "last_enter", None) or {}
-                _reason = str(_le.get("reason") or "enter_game_timeout")
-                _blocked = "enter_game_queued" if _reason == "queue_timeout" else "enter_game_timeout"
-                print("[runner] 进游戏失败：%s（%s，本轮 blocked）" % (_blocked, _reason))
+                phase, failure = start_failure(executor)
+                print(f'BLOCKED: 进游戏失败 phase={phase} reason={failure}')
                 result = {
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
-                    "tasks": [{"task": task, "status": "blocked", "reason": _blocked}],
+                    "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
                 }
                 surface_run(data_dir, result)
                 return 3
             # 返回后立即进流水线（游戏长时间不操作会被踢出，真机实测）
-            print("[runner] 已进入游戏画面（video/canvas 就绪，content_rect=%s）" % (executor.content_rect(),))
+            print('[runner] 已进入游戏画面 phase=ready reason=canvas_ready')
     detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
         os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
     ) else NullDetector()

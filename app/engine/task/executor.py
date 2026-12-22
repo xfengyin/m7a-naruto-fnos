@@ -15,12 +15,29 @@ import time
 from pathlib import Path
 from typing import Any
 
-from engine.start_cloud import START_URL, StartCloudController
+from engine.start_cloud import START_URL, StartCloudController, invalidate_qr_file
 from engine.task.flow import ClickExecutor
 
 EXECUTOR_ENV = "NARUTO_EXECUTOR"
 SCAN_TIMEOUT_SECONDS = 300  # 用户扫码等待上限（单任务 10 分钟预算内）
 QR_REFRESH_SECONDS = 90     # 0.1.14：QQ 登录码约 2 分钟过期，提前 ~30s 刷新保码可扫
+
+
+def start_failure(executor: Any, *, login: bool = False) -> tuple[str, str]:
+    """只将已知阶段和原因交给 CLI、运行记录与面板。"""
+    entry = {} if login else getattr(executor, 'last_enter', None) or {}
+    phase = entry.get('phase', 'pre_click')
+    reason = getattr(executor, 'login_failure', 'login_timeout') if login else entry.get('reason')
+    if phase not in ('pre_click', 'dispatch', 'window', 'ready'):
+        phase = 'unknown'
+    if reason not in (*StartCloudController._TARGET_FAILURES, 'login_timeout', 'login_probe_failed',
+                      'oauth_frame_failed', 'oauth_security_probe_failed', 'qr_probe_failed', 'qr_capture_failed',
+                      'qr_invalidate_failed',
+                      'blocked_by_overlay', 'no_driver', 'no_button', 'navigation_failed',
+                      'button_probe_failed', 'hit_probe_failed', 'click_error', 'window_probe_failed',
+                      'no_window_unknown', 'no_window_with_modal', 'queue_timeout', 'ready_timeout', 'ready_probe_failed'):
+        reason = 'unknown'
+    return phase, reason
 
 
 class StartCloudExecutor(ClickExecutor):
@@ -42,6 +59,7 @@ class StartCloudExecutor(ClickExecutor):
             os.environ.get("NARUTO_PROFILE_DIR", self.data_dir / "private" / "profiles" / "s2-webpc-6"))
         self._controller: StartCloudController | None = None
         self._login_done = False
+        self.login_failure = 'login_timeout'
         self._qr_saved = False
         self._qr_saved_at: float | None = None
         self._log = lambda msg: print(
@@ -140,40 +158,83 @@ class StartCloudExecutor(ClickExecutor):
         放行前一律 close_login_dialog()：无论「本来已登录」还是「扫码成功」，
         弹层都必须清掉再返回，并把「弹层已关闭」写日志。
         """
-        if self._login_done:
-            return True
         ctl = self._ensure_controller()
-        # 0.1.19：入口先判登录态（有会话 cookie 且页面已渲染出登录态 → 直接放行）
+        self._login_done = False
+        self.login_failure = 'login_timeout'
+        self._qr_saved = False
+        self._qr_saved_at = None
+        # 新一轮开始：上一轮遗留的码立即作废，避免用户继续扫描旧码。
+        if not invalidate_qr_file(self.qr_file):
+            self.login_failure = 'qr_invalidate_failed'
+            self._log('[login] 未放行：qr_invalidate_failed')
+            return False
+
+        def fail(reason: str | None = None) -> bool:
+            self.login_failure = reason or getattr(ctl, 'login_block', None) or self.login_failure
+            if not invalidate_qr_file(self.qr_file):
+                self.login_failure = 'qr_invalidate_failed'
+            return False
+
+        def confirm() -> bool:
+            # 登录信号必须跨越关闭动作，且不能把探测失败视为已关闭。
+            if ctl.close_login_dialog():
+                time.sleep(0.25)
+                if ctl.login_ok():
+                    if not invalidate_qr_file(self.qr_file):
+                        fail('qr_invalidate_failed')
+                        self._log('[login] 未放行：%s' % self.login_failure)
+                        return False
+                    self._login_done = True
+                    return True
+            fail(getattr(ctl, 'login_block', None) or 'login_unconfirmed')
+            self._log('[login] 未放行：%s' % self.login_failure)
+            return False
+
+        # 首次加载和授权回跳均可能没有入口或本人区域；只读等待，不推断成功。
         if ctl.login_ok():
-            ctl.close_login_dialog()
-            self._login_done = True
-            return True
+            return confirm()
         deadline = time.monotonic() + scan_timeout
         relaunch_count = 0
+        observing = False
         while time.monotonic() < deadline:
+            if getattr(ctl, 'login_block', None):
+                return fail(ctl.login_block)
             # 0.1.13：浏览器进程退出后不再对死连接每 2 秒假报「未找到登录按钮」，
             # 先健康检查，失效则重启（限 3 次），仍失败本轮 blocked。
-            if not ctl.driver_alive():
+            if (getattr(ctl, 'login_state', None) not in ('account_selector_unverified', 'login_unconfirmed', 'authorizing')
+                    and not ctl.driver_alive()):
+                # 浏览器将重启：当前码已不可用，先作废。
+                if not invalidate_qr_file(self.qr_file):
+                    return fail('qr_invalidate_failed')
+                self._qr_saved = False
+                self._qr_saved_at = None
                 relaunch_count += 1
                 if relaunch_count > 3:
                     self._log("[login] 浏览器连续重启仍失效，登录闸放弃（本轮 blocked）")
-                    return False
+                    return fail('login_timeout')
                 self._log("[login] 浏览器进程可能已退出，准备重启（第 %d 次）" % relaunch_count)
                 if not ctl.relaunch():
                     time.sleep(2)
                     continue
-                # 浏览器重启后弹层/二维码已失效：重置，重新开弹层提码
-                self._qr_saved = False
-                self._qr_saved_at = None
                 time.sleep(2)  # 等新进程起稳
                 continue
+            if ctl.login_ok():
+                return confirm()
+            if getattr(ctl, 'login_block', None):
+                fail(ctl.login_block)
+                self._log('[login] 未放行：%s' % self.login_failure)
+                return False
+            state = getattr(ctl, 'login_state', None)
+            if state in ('account_selector_unverified', 'login_unconfirmed'):
+                self.login_failure = state
+                if not observing:
+                    self._log('[login] 身份未核实，仅等待页面状态更新')
+                observing = True
+                time.sleep(2)
+                continue
+            observing = False
+            self.login_failure = 'login_timeout'
             try:
-                if ctl.login_ok():
-                    # 0.1.19：放行前必须关弹层（竞态：登录态在弹层后渲染完成，
-                    # 弹层不关会挡住「启动游戏」按钮 → no_game_window）
-                    ctl.close_login_dialog()
-                    self._login_done = True
-                    return True
                 if not self._qr_saved:
                     # 首提：幂等开弹层（已开不重开）+ 提码存 private/0700（首存去重）
                     if ctl.ensure_login_dialog():
@@ -189,10 +250,15 @@ class StartCloudExecutor(ClickExecutor):
                     if png:
                         ctl.save_qr(png)
                         self._qr_saved_at = time.monotonic()
-            except Exception:  # noqa: BLE001 - 出码失败下一轮重试
-                pass
+                elif state == 'authorizing':
+                    # 已展示的码不重复截图；仍逐轮检查跨域授权框内安全提示。
+                    ctl.check_oauth_status()
+            except Exception:  # noqa: BLE001
+                return fail(getattr(ctl, 'login_block', None) or 'login_probe_failed')
+            if getattr(ctl, 'login_block', None):
+                return fail(ctl.login_block)
             time.sleep(2)
-        return False
+        return fail(self.login_failure)
 
 
 def resolve_executor(
