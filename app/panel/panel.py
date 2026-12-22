@@ -153,6 +153,7 @@ PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone
 TASKS = [
     ("main", "完整运行", "按固定顺序执行邮箱→活跃宝箱→月签到/一乐拉面"),
     ("login", "仅登录", "只完成 START 登录，不启动游戏或任务"),
+    ("game", "游戏登录", "只执行启动游戏与游戏内登录检测，不运行任务"),
     ("mail", "邮箱", "领取邮件奖励"),
     ("chest", "活跃宝箱", "领取活跃宝箱"),
     ("sign", "月签到/一乐拉面", "签到与拉面领取"),
@@ -1070,6 +1071,53 @@ def _game_auth_path():
     return DATA / "game_login_auth.json"
 
 
+def _game_state_path():
+    return DATA / "game_login_state.json"
+
+
+def _default_game_state():
+    return {
+        "authenticated": False,
+        "next_entry_requires_reverify": False,
+        "checked_at": None,
+        "main_screen_confirmed_by": None,
+        "reason": None,
+    }
+
+
+def load_game_state():
+    state = _default_game_state()
+    raw = read_json(_game_state_path(), None)
+    if isinstance(raw, dict):
+        for key in state:
+            if key in raw:
+                state[key] = raw[key]
+    return state
+
+
+def _write_game_state(state):
+    path = _game_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+
+
+def clear_game_login_state():
+    state = load_game_state()
+    state.update({
+        "authenticated": False,
+        "next_entry_requires_reverify": True,
+        "checked_at": now_text(),
+        "main_screen_confirmed_by": None,
+        "reason": "cleared_local_game_confirmation",
+    })
+    _write_game_state(state)
+    return True, None
+
+
 def _default_game_auth():
     return {
         "preferred_platform": None,
@@ -1189,6 +1237,7 @@ def clean_lines(path, count):
 def account_state():
     profile = active_start_profile_dir()
     auth = load_game_auth()
+    game_state = load_game_state()
     task = task_snapshot()
     active = task.get("status") == "running"
     run = latest_run() or {}
@@ -1208,9 +1257,9 @@ def account_state():
             "can_clear": not active,
         },
         "game": {
-            "status": "unknown",
+            "status": "authenticated" if game_state.get("authenticated") is True else "unknown",
             "reused": False,
-            "status_text": "待核验",
+            "status_text": "已登录" if game_state.get("authenticated") is True else "待核验",
             "account_label": None,
             "platform": None,
             "last_platform": auth.get("preferred_platform"),
@@ -1220,16 +1269,16 @@ def account_state():
                 "consent_version": auth.get("consent_version"),
                 "authorized_at": auth.get("authorized_at"),
             },
-            "main_screen_confirmed_by": None,
-            "checked_at": None,
-            "reason": None,
+            "main_screen_confirmed_by": game_state.get("main_screen_confirmed_by"),
+            "checked_at": game_state.get("checked_at"),
+            "reason": game_state.get("reason"),
             "can_login": not active,
             "can_reselect_platform": not active,
             "can_authorize": not active,
             "can_revoke_authorization": bool(auth.get("click_authorized")),
             "can_relogin": not active,
             "can_clear": not active,
-            "next_entry_requires_reverify": False,
+            "next_entry_requires_reverify": bool(game_state.get("next_entry_requires_reverify")),
         },
         "run": {
             "active": active,
@@ -2984,11 +3033,43 @@ class Handler(BaseHTTPRequestHandler):
             revoke_game_click()
             self.send_json(200, {"ok": True})
             return
-        if path in ("/api/account/game/login", "/api/account/game/relogin"):
-            self.send_json(409, {"ok": False, "error": "game_login_runner_not_integrated"})
+        if path == "/api/account/game/login":
+            if task_snapshot().get("status") == "running":
+                self.send_json(409, {"ok": False, "error": "task_running"})
+                return
+            if not _profile_has_login():
+                self.send_json(409, {"ok": False, "error": "start_login_required"})
+                return
+            ok, error = start_task("game")
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_text(400, error)
+            return
+        if path == "/api/account/game/relogin":
+            stop_task()
+            state = load_game_state()
+            state.update({
+                "authenticated": False,
+                "next_entry_requires_reverify": False,
+                "checked_at": None,
+                "main_screen_confirmed_by": None,
+                "reason": "relogin_requested",
+            })
+            _write_game_state(state)
+            ok, error = start_task("game")
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_text(400, error)
             return
         if path == "/api/account/game/clear":
-            self.send_json(409, {"ok": False, "error": "game_login_state_not_integrated"})
+            stop_task()
+            ok, error = clear_game_login_state()
+            if ok:
+                self.send_json(200, {"ok": True, "next_entry_requires_reverify": True})
+            else:
+                self.send_text(400, error)
             return
         if path == "/api/account/prelogin":
             ok, error = prelogin()
