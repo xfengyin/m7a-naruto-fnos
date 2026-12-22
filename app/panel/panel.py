@@ -14,6 +14,7 @@
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import platform
@@ -31,12 +32,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import deque
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
 DATA = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
@@ -1939,36 +1941,227 @@ def _version_key(value):
 
 
 ENGINE_REPO = "xfengyin/m7a-naruto-fnos"  # 火影二次开发仓：引擎/FPK 均随本仓发版（基座 Nosafari/March7thAssistant-fnos 仅作版权归属）
+FPK_ASSET_NAME = "com.naruto.daily.fpk"
+
+
+def _valid_release_tag(tag):
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag or ""))
+
+
+def _is_github_release_url(url, repo, tag):
+    parsed = urlparse(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == "github.com"
+        and parsed.path == "/%s/releases/tag/%s" % (repo, quote(tag, safe=""))
+    )
+
+
+def _is_github_asset_url(url, repo, tag):
+    parsed = urlparse(url)
+    expected = "/%s/releases/download/%s/%s" % (repo, quote(tag, safe=""), FPK_ASSET_NAME)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == "github.com"
+        and unquote(parsed.path) == unquote(expected)
+    )
+
+
+def _is_github_expanded_url(url, repo, tag):
+    parsed = urlparse(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == "github.com"
+        and parsed.path == "/%s/releases/expanded_assets/%s" % (repo, quote(tag, safe=""))
+    )
+
+
+UPDATE_TIMEOUT = 10
+
+
+def _update_error_detail(exc):
+    """只输出固定错误类别，不把 URL、响应正文或 token 带到面板。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        code = exc.code
+        if code == 403:
+            body = ""
+            try:
+                body = exc.read(4096).decode("utf-8", "replace").lower()
+            except Exception:
+                pass
+            try:
+                remaining = str((exc.headers or {}).get("X-RateLimit-Remaining") or "")
+            except Exception:
+                remaining = ""
+            if remaining == "0" or "rate limit" in body:
+                return "API 限流（HTTP 403）"
+        return "HTTP %s" % code
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout)):
+        return "网络不可达"
+    if isinstance(exc, (json.JSONDecodeError, ET.ParseError, ValueError)):
+        return "响应格式异常"
+    return "请求异常"
+
+
+def _update_request(url, timeout=UPDATE_TIMEOUT):
+    request = urllib.request.Request(url, headers={"User-Agent": "naruto-daily-fnos"})
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def _release_from_api(repo):
+    urls = (
+        ("GitHub API", "https://api.github.com/repos/%s/releases/latest" % repo),
+        ("备用镜像", "https://github.kotori.top/https://api.github.com/repos/%s/releases/latest" % repo),
+    )
+    errors = []
+    for label, url in urls:
+        try:
+            with _update_request(url) as response:
+                data = json.loads(response.read())
+            if not isinstance(data, dict):
+                raise ValueError("invalid release json")
+            tag = str(data.get("tag_name") or "").strip()
+            if not _valid_release_tag(tag):
+                raise ValueError("missing tag_name")
+            assets = data.get("assets") or []
+            fpk = next((item for item in assets if item.get("name") == FPK_ASSET_NAME), None)
+            asset_url = (fpk or {}).get("browser_download_url") or ""
+            if not _is_github_asset_url(asset_url, repo, tag):
+                asset_url = ""
+            return {
+                "tag": tag,
+                "release_url": "https://github.com/%s/releases/tag/%s" % (repo, quote(tag, safe="")),
+                "notes": data.get("body") or "",
+                "asset_url": asset_url,
+                "asset_name": FPK_ASSET_NAME if asset_url else "",
+                "source": label,
+            }, errors
+        except Exception as exc:
+            errors.append("%s：%s" % (label, _update_error_detail(exc)))
+    return None, errors
+
+
+def _release_from_html(repo):
+    latest_url = "https://github.com/%s/releases/latest" % repo
+    try:
+        with _update_request(latest_url) as response:
+            final_url = response.geturl() or latest_url
+            response.read()
+        match = re.search(r"/releases/tag/([^/?#]+)", urlparse(final_url).path)
+        if not match:
+            raise ValueError("missing release tag")
+        tag = unquote(match.group(1))
+        if not _valid_release_tag(tag) or not _is_github_release_url(final_url, repo, tag):
+            raise ValueError("untrusted release redirect")
+        release_url = "https://github.com/%s/releases/tag/%s" % (repo, quote(tag, safe=""))
+        asset_url = ""
+        asset_name = ""
+        errors = []
+        expanded_url = "https://github.com/%s/releases/expanded_assets/%s" % (
+            repo, quote(tag, safe=""))
+        try:
+            with _update_request(expanded_url) as response:
+                final_expanded = response.geturl() or expanded_url
+                page = response.read().decode("utf-8", "replace")
+            if not _is_github_expanded_url(final_expanded, repo, tag):
+                raise ValueError("untrusted expanded assets redirect")
+        except Exception as exc:
+            page = ""
+            errors.append("Releases 网页资产：%s" % _update_error_detail(exc))
+        if page:
+            for href in re.findall(r'href="([^"]+)"', page):
+                href = html.unescape(href)
+                candidate = urljoin("https://github.com/", href)
+                if _is_github_asset_url(candidate, repo, tag):
+                    asset_url = candidate
+                    asset_name = FPK_ASSET_NAME
+                    break
+            if not asset_url:
+                errors.append("Releases 网页资产：未找到本仓 FPK 链接")
+        return {
+            "tag": tag,
+            "release_url": release_url,
+            "notes": "",
+            "asset_url": asset_url,
+            "asset_name": asset_name,
+            "source": "GitHub Releases HTML",
+        }, errors
+    except Exception as exc:
+        return None, ["Releases 网页：%s" % _update_error_detail(exc)]
+
+
+def _release_from_atom(repo):
+    url = "https://github.com/%s/releases.atom" % repo
+    try:
+        with _update_request(url) as response:
+            root = ET.fromstring(response.read())
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        entry = root.find("atom:entry", ns)
+        if entry is None:
+            raise ValueError("missing release entry")
+        tag = ""
+        release_url = ""
+        for link in entry.findall("atom:link", ns):
+            href = link.get("href") or ""
+            match = re.search(r"/releases/tag/([^/?#]+)", urlparse(href).path)
+            if match:
+                candidate = unquote(match.group(1))
+                if not _valid_release_tag(candidate) or not _is_github_release_url(href, repo, candidate):
+                    continue
+                tag = candidate
+                release_url = "https://github.com/%s/releases/tag/%s" % (
+                    repo, quote(tag, safe=""))
+                break
+        if not tag:
+            raise ValueError("missing release tag")
+        notes = entry.findtext("atom:content", default="", namespaces=ns) or ""
+        return {
+            "tag": tag,
+            "release_url": release_url,
+            "notes": html.unescape(notes),
+            "asset_url": "",
+            "asset_name": "",
+            "source": "GitHub Releases Atom",
+        }, []
+    except Exception as exc:
+        return None, ["Releases Atom：%s" % _update_error_detail(exc)]
+
+
+def _release_info(repo):
+    info, errors = _release_from_api(repo)
+    if info:
+        return info, errors
+    html_info, html_errors = _release_from_html(repo)
+    errors.extend(html_errors)
+    if html_info:
+        return html_info, errors
+    atom_info, atom_errors = _release_from_atom(repo)
+    errors.extend(atom_errors)
+    return atom_info, errors
+
+
+def _update_failure_message(errors):
+    detail = "；".join(errors)
+    return "无法访问 GitHub Releases" + ("：" + detail if detail else "")
 
 
 def github_update():
-    urls = (
-        "https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
-        "https://github.kotori.top/https://api.github.com/repos/%s/releases/latest" % ENGINE_REPO,
-    )
-    for url in urls:
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "naruto-daily-fnos"})
-            with urllib.request.urlopen(request, timeout=10) as response:
-                data = json.loads(response.read())
-            tag = str(data.get("tag_name") or "").strip()
-            if tag:
-                return {"latest": tag, "url": data.get("html_url") or "", "notes": data.get("body") or ""}
-        except Exception:
-            continue
-    return None
+    info, _ = _release_info(ENGINE_REPO)
+    if not info:
+        return None
+    return {"latest": info["tag"], "url": info["release_url"], "notes": info["notes"]}
 
 
 def check_update():
     current = str((latest_run() or {}).get("version") or "").strip()
-    github = github_update()
-    if github:
-        latest = github["latest"]
+    info, errors = _release_info(ENGINE_REPO)
+    if info:
+        latest = info["tag"]
         if current and _version_key(latest) <= _version_key(current):
             return {"ok": True, "up_to_date": True, "current": current, "latest": current, "source": "GitHub"}
         return {"ok": True, "up_to_date": False, "current": current, "latest": latest,
-                "url": github["url"], "notes": github["notes"], "source": "GitHub"}
-    return {"ok": False, "error": "检查更新失败：无法访问 GitHub Releases", "current": current}
+                "url": info["release_url"], "notes": info["notes"], "source": "GitHub"}
+    return {"ok": False, "error": _update_failure_message(errors), "current": current}
 
 
 def weekly_status(text):
@@ -2038,40 +2231,30 @@ FPK_REPO = ENGINE_REPO  # 本仓发版 FPK（基座版权归属见 LICENSE）
 
 
 def client_release():
-    urls = (
-        "https://api.github.com/repos/%s/releases/latest" % FPK_REPO,
-        "https://github.kotori.top/https://api.github.com/repos/%s/releases/latest" % FPK_REPO,
-    )
-    for url in urls:
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "naruto-daily-fnos"})
-            with urllib.request.urlopen(request, timeout=10) as response:
-                data = json.loads(response.read())
-            tag = str(data.get("tag_name") or "").strip()
-            assets = data.get("assets") or []
-            fpk = next((item for item in assets if str(item.get("name", "")).endswith(".fpk")), None)
-            if tag:
-                return {
-                    "tag": tag,
-                    "url": (fpk or {}).get("browser_download_url") or "",
-                    "name": (fpk or {}).get("name") or "",
-                    "notes": data.get("body") or "",
-                }
-        except Exception:
-            continue
-    return None
+    info, _ = _release_info(FPK_REPO)
+    if not info:
+        return None
+    return {
+        "tag": info["tag"],
+        "url": info["asset_url"],
+        "name": info["asset_name"],
+        "notes": info["notes"],
+    }
 
 
 def check_client_update():
     current = panel_version()
-    release = client_release()
-    if not release:
-        return {"ok": False, "error": "无法访问 GitHub Releases", "current": current}
-    latest = release["tag"].lstrip("v")
+    info, errors = _release_info(FPK_REPO)
+    if not info:
+        return {"ok": False, "error": _update_failure_message(errors), "current": current}
+    latest = info["tag"].lstrip("v")
     if _version_key(latest) <= _version_key(current):
         return {"ok": True, "up_to_date": True, "current": current, "latest": current}
+    if not info["asset_url"] or info["asset_name"] != FPK_ASSET_NAME:
+        return {"ok": False, "error": "发现新版本 %s，但未找到本仓 FPK 下载地址" % latest,
+                "current": current, "latest": latest}
     return {"ok": True, "up_to_date": False, "current": current, "latest": latest,
-            "url": release["url"], "name": release["name"], "notes": release["notes"]}
+            "url": info["asset_url"], "name": info["asset_name"], "notes": info["notes"]}
 
 
 def download_client_update():
