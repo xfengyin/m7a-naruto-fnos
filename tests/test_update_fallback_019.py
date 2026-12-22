@@ -216,6 +216,7 @@ def test_html_rejects_cross_domain_and_wrong_repo_assets(monkeypatch) -> None:
             return FakeResponse(
                 b'<a href="https://evil.example/xfengyin/m7a-naruto-fnos/releases/download/v0.1.19/com.naruto.daily.fpk">bad</a>'
                 b'<a href="/other/repo/releases/download/v0.1.19/com.naruto.daily.fpk">wrong repo</a>'
+                b'<a href="/xfengyin/m7a-naruto-fnos/releases/download/v0.1.19/other.fpk">wrong name</a>'
             )
         raise AssertionError("unexpected update URL: " + url)
 
@@ -248,6 +249,32 @@ def test_atom_only_tag_does_not_claim_update_ready(monkeypatch) -> None:
             raise urllib.error.URLError("html unavailable")
         if url == ATOM:
             return FakeResponse(atom)
+        raise AssertionError("unexpected update URL: " + url)
+
+    _install(monkeypatch, panel, handler)
+    result = panel.check_client_update()
+    assert result["ok"] is False
+    assert result.get("up_to_date") is not True
+    assert "未找到本仓 FPK 下载地址" in result["error"]
+    assert panel.client_release()["url"] == ""
+
+
+def test_html_rejects_cross_domain_expanded_assets_redirect(monkeypatch) -> None:
+    panel = _load_panel()
+    monkeypatch.setattr(panel, "panel_version", lambda: "0.1.18")
+
+    def handler(url: str):
+        if url == API:
+            raise _http_error(url, 403, {"X-RateLimit-Remaining": "0"}, b'{"message":"API rate limit exceeded"}')
+        if url == MIRROR:
+            raise _http_error(url, 502, body=b"502")
+        if url == LATEST:
+            return FakeResponse(b"<html>release</html>", TAG_URL)
+        if url == EXPANDED:
+            return FakeResponse(
+                b'<a href="/xfengyin/m7a-naruto-fnos/releases/download/v0.1.19/com.naruto.daily.fpk">fpk</a>',
+                "https://evil.example/xfengyin/m7a-naruto-fnos/releases/expanded_assets/v0.1.19",
+            )
         raise AssertionError("unexpected update URL: " + url)
 
     _install(monkeypatch, panel, handler)
