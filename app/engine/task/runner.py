@@ -29,7 +29,7 @@ from engine.task.executor import resolve_executor, start_failure  # noqa: E402
 from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, RoundFlow  # noqa: E402
 from engine.task.pipelines import build_pipeline  # noqa: E402
 
-ALLOWED_TASKS = ("main", "login", "mail", "chest", "sign")
+ALLOWED_TASKS = ("main", "login", "game", "mail", "chest", "sign")
 
 
 def _run_id() -> str:
@@ -125,6 +125,31 @@ def main() -> int:
                 return 3
             # 返回后立即进流水线（游戏长时间不操作会被踢出，真机实测）
             print('[runner] 已进入游戏画面 phase=ready reason=canvas_ready')
+            if task == "game":
+                from engine.game_login import evidence_status  # noqa: PLC0415
+
+                ready, reason = evidence_status(data_dir)
+                if not ready:
+                    print(f'BLOCKED: 游戏内登录门 fail-closed reason={reason}')
+                    result = {
+                        "date": _date.today().isoformat(),
+                        "round": ROUND_BLOCKED,
+                        "clicks": 0,
+                        "tasks": [{"task": "game", "status": "blocked",
+                                   "phase": "game_login", "reason": reason}],
+                    }
+                    surface_run(data_dir, result)
+                    return 3
+                print('BLOCKED: 游戏内登录门证据已存在但自动点击运行器尚未接入 reason=game_login_runtime_unavailable')
+                result = {
+                    "date": _date.today().isoformat(),
+                    "round": ROUND_BLOCKED,
+                    "clicks": 0,
+                    "tasks": [{"task": "game", "status": "blocked",
+                               "phase": "game_login", "reason": "game_login_runtime_unavailable"}],
+                }
+                surface_run(data_dir, result)
+                return 3
     detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
         os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
     ) else NullDetector()
