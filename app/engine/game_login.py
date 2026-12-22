@@ -30,6 +30,8 @@ def load_evidence(data_dir: Path) -> dict | None:
         return None
     if not isinstance(data, dict):
         return None
+    if data.get("verified") is not True:
+        return None
     if not isinstance(data.get("platform_options"), dict) or not isinstance(data.get("agreement"), dict):
         return None
     if not set(PLATFORMS).issubset(set(data["platform_options"])):
