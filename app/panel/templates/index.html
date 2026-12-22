@@ -101,6 +101,10 @@ a{color:var(--accent)}
 .field input,.field select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);color:var(--ink);outline:none}
 .field input:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
 .form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.platform-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.platform-option{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);cursor:pointer}
+.platform-option:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 2px var(--focus)}
+.platform-option input{accent-color:var(--accent)}
 .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .row.between{justify-content:space-between}
 .stack{display:grid;gap:14px}
@@ -166,7 +170,7 @@ a.link{text-decoration:none}
     <div class="nav-group">诊断与设置</div>
     <div class="nav" data-page="logs"><svg viewBox="0 0 24 24"><path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4"/></svg>日志</div>
     <div class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.3-1-2 3.4L6 11a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.3 1 2-3.4L19 13a7 7 0 0 0 .1-1z"/></svg>设置与更新</div>
-    <div class="side-foot"><b id="side-version">版本 —</b><br>单账号 · 人工扫码<br>证据与凭据不落到界面</div>
+    <div class="side-foot"><b id="side-version">版本 —</b><br>START + 游戏账号 · 本人扫码<br>证据与凭据不落到界面</div>
   </aside>
   <div class="view">
     <header class="topbar">
@@ -235,6 +239,23 @@ a.link{text-decoration:none}
           <div><h3 id="run-title">运行与画面</h3><p id="run-sub">当前运行、扫码、实时画面和日志</p></div>
           <div class="row"><span class="badge" id="run-badge">空闲</span><button class="btn" id="run-full">开始完整运行</button><button class="btn ghost" id="run-stop">停止任务</button></div>
         </div>
+        <div class="card" id="login-guide" style="margin-bottom:14px">
+          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">登录流程引导</h4><span class="badge" id="guide-badge">空闲</span></div>
+          <div class="grid g2">
+            <div>
+              <div class="kv"><span>当前阶段</span><span id="guide-stage">—</span></div>
+              <div class="kv"><span>下一步</span><span id="guide-hint">—</span></div>
+              <div class="kv"><span>游戏内登录</span><span id="guide-game-state">—</span></div>
+            </div>
+            <div>
+              <div class="kv"><span>已选平台</span><span id="guide-platform">—</span></div>
+              <div class="kv"><span>授权状态</span><span id="guide-auth">—</span></div>
+              <div class="kv"><span>二维码显示</span><span id="guide-qr">仅 START 码在二维码区；游戏码只在实时画面中显示</span></div>
+              <div class="row" style="margin-top:8px"><button class="btn ghost mini" id="guide-open-account">配置平台与授权</button></div>
+            </div>
+          </div>
+          <div class="msg" id="guide-debug" style="margin-top:8px">—</div>
+        </div>
         <div class="notice err" id="run-reason" hidden></div>
         <div class="notice" id="run-collect-note" hidden>锚点采集进行中（画面持续刷新）。采集期间不要另开一轮运行；人工导航点击会直接转发到游戏页。</div>
         <div class="live-layout">
@@ -293,22 +314,59 @@ a.link{text-decoration:none}
 
       <!-- ===== 账号 ===== -->
       <section class="page" id="page-account">
-        <div class="page-head"><div><h3>账号</h3><p>单账号模式。START 会话由手机扫码人工建立，不自动登录、不保存账号密码或验证码。</p></div></div>
+        <div class="page-head"><div><h3>账号</h3><p>同一测试账号的两层登录状态分别展示：START 云游戏会话与游戏账号登录。不保存账号密码、验证码、二维码内容、token 或 cookie 值。</p></div></div>
+        <div class="notice">START 与游戏账号是同一单账号的两层登录态：先有 START 云游戏会话，再启动游戏并完成账号登录。登录态由后端保留和校验；作废旧二维码不清理登录态。</div>
         <div class="grid g2">
           <div class="card">
-            <h4>START 登录状态</h4>
-            <div class="kv"><span>当前状态</span><span id="acc-state">—</span></div>
+            <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">START 云游戏账号</h4><span class="badge" id="acc-badge">未检查</span></div>
+            <div class="kv"><span>会话状态</span><span id="acc-state">—</span></div>
             <div class="kv"><span>账号标识</span><span id="acc-uid">—</span></div>
-            <div class="kv"><span>登录方式</span><span>人工扫码 · 单账号</span></div>
-            <div class="row" style="margin-top:14px"><button class="btn" id="acc-prelogin">仅登录（生成二维码）</button><button class="btn ghost" id="acc-relogin">重新扫码</button><button class="btn ghost" id="acc-clear">清除登录态</button></div>
+            <div class="kv"><span>登录方式</span><span>START 二维码人工扫码 / 有效会话复用</span></div>
+            <div class="row" style="margin-top:14px"><button class="btn" id="acc-prelogin">仅登录（生成 START 二维码）</button><button class="btn ghost" id="acc-relogin">重新扫码</button><button class="btn ghost" id="acc-clear">清除 START 登录态</button></div>
             <div class="msg" id="acc-msg" style="margin-top:9px"></div>
+            <div class="notice" style="margin:12px 0 0">START 会话有效时跳过二维码；清除操作需二次确认，由后端清理实际生效的浏览器 profile，不只处理旧目录。</div>
           </div>
           <div class="card">
-            <h4>操作边界</h4>
-            <div class="notice" style="margin-bottom:0">二维码只在运行画面短期展示；登录框、安全提示、人机验证只做识别与停手，不绕过。账号区域和启动控件在真实页面验证前，自动启动链会停在受限原因。</div>
-            <div class="kv" style="margin-top:12px"><span>游戏内登录</span><span>需在游戏画面人工勾协议并扫码</span></div>
-            <div class="kv"><span>人工导航</span><span>开启后点击运行画面转发坐标</span></div>
+            <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">游戏账号</h4><span class="badge" id="game-acc-badge">未检查</span></div>
+            <div class="kv"><span>登录状态</span><span id="game-acc-state">—</span></div>
+            <div class="kv"><span>账号标识</span><span id="game-acc-uid">—</span></div>
+            <div class="kv"><span>最近平台</span><span id="game-acc-platform">—</span></div>
+            <div class="kv"><span>授权状态</span><span id="game-acc-session">—</span></div>
+            <div class="row" style="margin-top:14px">
+              <button class="btn" id="game-acc-login">登录游戏账号</button>
+              <button class="btn ghost" id="game-acc-reselect">重新选择平台</button>
+              <button class="btn ghost" id="game-acc-relogin">重新登录</button>
+              <button class="btn ghost" id="game-acc-clear">清除游戏登录态</button>
+            </div>
+            <div class="msg" id="game-acc-msg" style="margin-top:9px"></div>
+            <div class="notice" style="margin:12px 0 0">游戏账号登录依赖有效 START 会话：首次使用或更换平台时确认一次授权，之后按服务端保存的平台与授权配置执行；程序只点击所选平台与协议框，游戏二维码只在运行画面展示，由本人手机扫码；主界面由多特征 OCR + 连续稳定帧自动确认后才标记游戏账号已登录。</div>
           </div>
+        </div>
+        <div class="card" id="account-platform-card" style="margin-top:14px">
+          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">平台与一次性授权</h4><span class="badge" id="platform-auth-badge">未检查</span></div>
+          <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">平台偏好保存在后端，下次进入自动回填；回填不等于授权。首次使用、更换平台或撤销后重新启用时，需要明确确认一次授权，之后新运行沿用该配置，随时可撤销。</p>
+          <div class="platform-grid" id="account-platform-options">
+            <label class="platform-option"><input type="radio" name="acct-platform" value="ios_wechat"><span>iOS 微信</span></label>
+            <label class="platform-option"><input type="radio" name="acct-platform" value="android_wechat"><span>安卓微信</span></label>
+            <label class="platform-option"><input type="radio" name="acct-platform" value="ios_qq"><span>iOS QQ</span></label>
+            <label class="platform-option"><input type="radio" name="acct-platform" value="android_qq"><span>安卓 QQ</span></label>
+          </div>
+          <label class="switch" style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.55"><input type="checkbox" id="acct-auth-agree"><span>我已阅读并同意协议，授权程序仅按所选平台点击对应平台按钮与协议勾选框；出现安全验证、新协议或未知遮挡立即停手。</span></label>
+          <div class="row">
+            <button class="btn ghost" id="acct-save-platform">仅保存平台</button>
+            <button class="btn" id="acct-authorize">确认授权</button>
+            <button class="btn ghost" id="acct-revoke">撤销授权</button>
+            <span class="msg" id="acct-auth-msg"></span>
+          </div>
+          <div class="kv" style="margin-top:10px"><span>当前授权平台</span><span id="acct-authorized-platform">—</span></div>
+          <div class="kv"><span>授权时间</span><span id="acct-authorized-at">—</span></div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <h4>登录与会话边界</h4>
+          <div class="kv"><span>平台记忆</span><span>后端保存最近一次合法平台并默认回填；不自动提交、不自动授权协议</span></div>
+          <div class="kv"><span>游戏内登录态</span><span>仅按实际画面与登录结果确认；游戏已在主界面时由多特征 OCR + 连续稳定帧自动确认</span></div>
+          <div class="kv"><span>安全红线</span><span>出现人机验证、实名提示、安全验证或未知遮挡立即停手，不穿透点击</span></div>
+          <div class="kv"><span>二维码</span><span>START 码走二维码接口并短期展示；游戏内码只从实时画面显示，不落盘、不走 START 二维码接口</span></div>
         </div>
       </section>
 
@@ -394,9 +452,26 @@ const TASK_META = {
   sign: ['月签到 / 一乐拉面', '签到与拉面领取']
 };
 const TASK_ORDER = ['mail','chest','sign'];
+const PLATFORM_LABELS = {
+  ios_wechat: 'iOS 微信',
+  android_wechat: '安卓微信',
+  ios_qq: 'iOS QQ',
+  android_qq: '安卓 QQ'
+};
+const PLATFORM_ORDER = ['ios_wechat','android_wechat','ios_qq','android_qq'];
+const START_STATUS_TEXT = {
+  unknown:'待核验', signed_out:'未登录', checking:'校验中', qr_waiting:'待扫码',
+  authorizing:'扫码确认中', logged_in:'已登录', blocked:'阻断'
+};
+const GAME_STATUS_TEXT = {
+  unknown:'待核验', signed_out:'未登录', login_required:'需登录', awaiting_choice:'待选平台/授权',
+  applying:'正在执行', qr_waiting:'待扫码', main_screen_detected:'主界面待稳定确认',
+  authenticated:'已登录', blocked:'阻断'
+};
 let STATUS = null, ACCOUNT = {}, RUN = null, SCHEDULE = [], PAGE = 'overview', TASKS = [];
 let runTimer = null, statusTimer = null, logMode = 'all', pageLogMode = 'all', TOAST_TIMER = null;
 let installTimer = null;
+let acctPlatformDirty = false;
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(text, err) {
@@ -414,6 +489,26 @@ async function readError(r) {
 function postJSON(path, payload) {
   return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload || {})});
 }
+function newRequestId() {
+  try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+  return 'req-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+}
+function postAction(path, payload) {
+  return postJSON(path, Object.assign({request_id:newRequestId()}, payload || {}));
+}
+function platformLabel(platform) { return platform ? (PLATFORM_LABELS[platform] || platform) : '—'; }
+function startText(status) { return START_STATUS_TEXT[status] || status || '待核验'; }
+function gameText(status) { return GAME_STATUS_TEXT[status] || status || '待核验'; }
+function accountStart() {
+  const a = ACCOUNT || {};
+  if (a.start && typeof a.start === 'object') return a.start;
+  return {status: a.logged_in ? 'logged_in' : 'unknown', account_label: a.uid || null, method:'qr'};
+}
+function accountGame() {
+  const a = ACCOUNT || {};
+  return (a.game && typeof a.game === 'object') ? a.game : {status:'unknown', authorization:{}};
+}
+function startSessionLogged() { const s = accountStart(); return s.status === 'logged_in'; }
 function taskName(id) { return (TASK_META[id] && TASK_META[id][0]) || id; }
 function statusText(st) {
   return ({running:'运行中', success:'成功', failed:'失败', stopped:'已停止', finished:'已结束', blocked:'已阻塞', idle:'空闲'}[st] || st || '空闲');
@@ -427,11 +522,14 @@ function badgeClass(st) {
 function reasonText(r) {
   if (!r) return '';
   const map = {
-    account_selector_unverified: '账号区域选择器尚未验证，已停手',
     blocked_by_overlay: '启动按钮被遮挡，未点击',
     enter_game_timeout: '进入游戏超时或启动前被拦截',
     login_timeout: '扫码超时，START 会话未建立',
     security_check: '检测到安全验证，已停止',
+    start_login_required: '需要先登录有效的 START 云游戏账号',
+    game_login_evidence_unavailable: '游戏内登录控件尚未完成真机取证，已停手',
+    game_screen_unknown: '无法识别当前游戏画面，已停手',
+    waiting_loading: '画面仍在加载，继续等待',
     anchor_unverified: '锚点尚未验证，禁止点击'
   };
   return map[r] ? r + ' — ' + map[r] : String(r);
@@ -476,6 +574,7 @@ async function refreshStatus() {
     renderTasks();
     renderCapture();
     syncNavHint();
+    if (PAGE === 'account') loadAccount();
   } catch (e) {}
 }
 async function loadTasks() {
@@ -491,7 +590,12 @@ function renderShellStatus() {
   const eng = $('top-engine');
   if (eng) { eng.textContent = s.installed ? '引擎就绪' : '引擎未安装'; eng.className = 'pill hide-sm ' + (s.installed ? 'ok' : 'warn'); }
   const acct = $('top-account');
-  if (acct) { const logged = !!(ACCOUNT && ACCOUNT.logged_in); acct.textContent = logged ? '已登录' : '未登录'; acct.className = 'pill hide-sm ' + (logged ? 'ok' : 'warn'); }
+  if (acct) {
+    const start = accountStart();
+    const logged = startSessionLogged();
+    acct.textContent = logged ? (start.reused ? 'START 会话复用' : 'START 已登录') : ('START ' + startText(start.status));
+    acct.className = 'pill hide-sm ' + (logged ? 'ok' : (start.status === 'blocked' ? 'err' : 'warn'));
+  }
   const t = s.task || {};
   const topTask = $('top-task');
   if (topTask) {
@@ -563,7 +667,8 @@ function renderTasks() {
 function renderOverview() {
   const s = STATUS || {};
   const t = s.task || {};
-  const logged = !!(ACCOUNT && ACCOUNT.logged_in);
+  const start = accountStart();
+  const logged = startSessionLogged();
   const busy = !!(t.status === 'running' || s.collecting);
   if ($('ov-title')) {
     if (!s.installed) $('ov-title').textContent = '环境还没准备好';
@@ -573,8 +678,8 @@ function renderOverview() {
     else $('ov-title').textContent = '环境就绪，开始今天的日常';
   }
   if ($('ov-sub')) $('ov-sub').textContent = !s.installed ? '先安装引擎、运行时与浏览器；安装完成后可按固定顺序运行三任务。' : (logged ? '固定顺序：邮箱 → 活跃宝箱 → 月签到 / 一乐拉面。' : '点击开始运行后，面板会在运行页展示 START 登录二维码，扫码由你人工完成。');
-  if ($('ov-account')) $('ov-account').textContent = logged ? (ACCOUNT.nickname || '已登录（START）') : '未登录';
-  if ($('ov-account-note')) $('ov-account-note').textContent = logged ? '本地已有登录态；实际会话状态仍以 START 登录闸为准' : '首次运行或预登录时生成二维码';
+  if ($('ov-account')) $('ov-account').textContent = start.status_text || ((start.reused && logged) ? '已登录（会话复用）' : startText(start.status));
+  if ($('ov-account-note')) $('ov-account-note').textContent = start.reason ? reasonText(start.reason) : (logged ? 'START 会话已核验有效' : (start.status === 'unknown' ? '等待后端核验实际会话' : '首次运行或预登录时展示 START 二维码'));
   if ($('ov-run')) $('ov-run').textContent = s.collecting ? '采集中' : statusText(t.status);
   if ($('ov-run-note')) $('ov-run-note').textContent = t.status === 'running' ? ('当前任务：' + (taskName(t.name) || t.name || '运行中')) : (t.finished_at || (t.error || '—'));
   const lr = RUN || {};
@@ -603,22 +708,168 @@ function renderNextSchedule() {
   el.textContent = (target.getDate() === now.getDate() ? '今天 ' : '明天 ') + jobs[0].time + ' · ' + taskName(jobs[0].task || 'main');
 }
 async function loadRun() {
-  try { const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return; const d = await r.json(); RUN = d.run || null; renderOverview(); renderTasks(); renderRunDetails(RUN); }
+  try { const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return; const d = await r.json(); RUN = d.run || null; renderOverview(); renderTasks(); renderRunDetails(RUN, STATUS); }
   catch (e) {}
+}
+function selectedAccountPlatform() {
+  const el = document.querySelector('input[name="acct-platform"]:checked');
+  return el ? el.value : null;
+}
+function effectiveGameAuth() {
+  const game = accountGame();
+  const auth = game.authorization || {};
+  const preferred = game.last_platform || game.platform || null;
+  const authOk = !!auth.click_authorized && !!auth.authorized_platform && (!preferred || auth.authorized_platform === preferred);
+  return {game, auth, preferred, authOk};
+}
+function updatePlatformButtons() {
+  const {game, authOk} = effectiveGameAuth();
+  const platform = selectedAccountPlatform();
+  const agree = $('acct-auth-agree') && $('acct-auth-agree').checked;
+  if ($('acct-save-platform')) $('acct-save-platform').disabled = !platform || game.can_reselect_platform === false;
+  if ($('acct-authorize')) $('acct-authorize').disabled = !(platform && agree) || game.can_authorize === false;
+  if ($('acct-revoke')) $('acct-revoke').disabled = !(authOk && game.can_revoke_authorization !== false);
+}
+function renderAccount() {
+  const start = accountStart();
+  const logged = startSessionLogged();
+  const game = accountGame();
+  const auth = game.authorization || {};
+  const sbadge = $('acc-badge');
+  if (sbadge) {
+    sbadge.textContent = logged ? (start.reused ? '会话复用' : '已登录') : startText(start.status);
+    sbadge.className = 'badge ' + (logged ? 'ok' : (start.status === 'blocked' ? 'err' : 'warn'));
+  }
+  if ($('acc-state')) $('acc-state').textContent = start.status_text || ((start.reused && logged) ? '已登录（会话复用）' : startText(start.status));
+  if ($('acc-uid')) $('acc-uid').textContent = start.account_label || '—';
+  if ($('acc-prelogin')) $('acc-prelogin').disabled = start.can_login === false;
+  if ($('acc-relogin')) $('acc-relogin').disabled = start.can_relogin === false;
+  if ($('acc-clear')) $('acc-clear').disabled = start.can_clear === false;
+
+  const gbadge = $('game-acc-badge');
+  if (gbadge) {
+    const isAuthed = game.status === 'authenticated';
+    gbadge.textContent = (isAuthed && game.reused) ? '会话复用' : gameText(game.status);
+    gbadge.className = 'badge ' + (isAuthed ? 'ok' : (game.status === 'blocked' ? 'err' : 'warn'));
+  }
+  if ($('game-acc-state')) $('game-acc-state').textContent = game.status_text || ((game.reused && game.status === 'authenticated') ? '已登录（会话复用）' : gameText(game.status));
+  if ($('game-acc-uid')) $('game-acc-uid').textContent = game.account_label || '—';
+  if ($('game-acc-platform')) $('game-acc-platform').textContent = platformLabel(game.platform || game.last_platform || auth.authorized_platform);
+  const {authOk, preferred} = effectiveGameAuth();
+  if ($('game-acc-session')) $('game-acc-session').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform)) : (auth.click_authorized ? '授权平台与偏好不一致，需重新授权' : '未授权');
+  if ($('game-acc-login')) $('game-acc-login').disabled = game.can_login === false;
+  if ($('game-acc-reselect')) $('game-acc-reselect').disabled = game.can_reselect_platform === false;
+  if ($('game-acc-relogin')) $('game-acc-relogin').disabled = game.can_relogin === false;
+  if ($('game-acc-clear')) $('game-acc-clear').disabled = game.can_clear === false;
+
+  const options = document.querySelectorAll('input[name="acct-platform"]');
+  if (!acctPlatformDirty) {
+    const chosen = preferred || auth.authorized_platform || game.platform || '';
+    options.forEach((el) => { el.checked = !!(chosen && el.value === chosen); });
+  }
+  const pbadge = $('platform-auth-badge');
+  if (pbadge) {
+    pbadge.textContent = authOk ? '已授权' : (auth.click_authorized ? '需重新授权' : '未授权');
+    pbadge.className = 'badge ' + (authOk ? 'ok' : 'warn');
+  }
+  if ($('acct-authorized-platform')) $('acct-authorized-platform').textContent = platformLabel(auth.authorized_platform);
+  if ($('acct-authorized-at')) $('acct-authorized-at').textContent = auth.authorized_at || '—';
+  updatePlatformButtons();
 }
 async function loadAccount() {
   try {
-    const r = await api('/api/account', {cache:'no-store'}); if (!r.ok) return;
-    const d = await r.json(); ACCOUNT = d || {};
-    const logged = !!ACCOUNT.logged_in;
-    if ($('acc-state')) $('acc-state').textContent = logged ? '本地已有登录态（以 START 登录闸为准）' : '还没有登录态';
-    if ($('acc-uid')) $('acc-uid').textContent = ACCOUNT.uid ? ('UID ' + ACCOUNT.uid) : '—';
-    renderShellStatus(); renderOverview();
+    const r = await api('/api/account', {cache:'no-store'}); if (!r.ok) return ACCOUNT;
+    ACCOUNT = await r.json();
+    renderAccount(); renderShellStatus(); renderOverview();
   } catch (e) {}
+  return ACCOUNT;
 }
-if ($('acc-prelogin')) $('acc-prelogin').onclick = async () => { const r = await postJSON('/api/account/prelogin', {}); if (r.ok) { toast('已开始预登录，请查看运行页'); switchPage('running'); } else toast(await readError(r), true); };
-if ($('acc-relogin')) $('acc-relogin').onclick = async () => { if (!confirm('重新扫码会停止当前任务并清除旧登录态，继续？')) return; const r = await postJSON('/api/account/relogin', {}); if (r.ok) { toast('已清除旧登录态，请重新扫码'); switchPage('running'); } else toast(await readError(r), true); };
-if ($('acc-clear')) $('acc-clear').onclick = async () => { if (!confirm('确定清除当前登录态？')) return; const r = await postJSON('/api/account/clear', {}); if (r.ok) { toast('已清除登录态'); loadAccount(); } else toast(await readError(r), true); };
+if ($('acc-prelogin')) $('acc-prelogin').onclick = async () => {
+  try {
+    const r = await postAction('/api/account/start/login', {mode:'login'});
+    if (r.ok) { toast('已发起 START 登录，请查看运行页'); switchPage('running'); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('acc-relogin')) $('acc-relogin').onclick = async () => {
+  if (!confirm('重新扫码会停止当前流程、清除实际 START 登录态并作废旧二维码，游戏本机确认也会重置；继续？')) return;
+  try {
+    const r = await postAction('/api/account/start/login', {mode:'relogin'});
+    if (r.ok) { toast('已发起重新扫码请求，请查看运行页'); switchPage('running'); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('acc-clear')) $('acc-clear').onclick = async () => {
+  if (!confirm('确定清除 START 登录态？这会停止当前流程、清理实际生效的浏览器 profile 并作废旧 START 二维码；不会删除账号密码文件。')) return;
+  try {
+    const r = await postAction('/api/account/start/clear', {});
+    if (r.ok) {
+      const a = await loadAccount();
+      const still = startSessionLogged();
+      if ($('acc-msg')) $('acc-msg').textContent = still ? '已提交清理请求，但后端仍显示 START 已登录；请检查清理结果。' : 'START 登录态已清除，已重新核验。';
+      toast(still ? '已提交清理请求，但登录态仍存在' : '已清除 START 登录态', still);
+    } else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('game-acc-login')) $('game-acc-login').onclick = async () => {
+  try {
+    const r = await postAction('/api/account/game/login', {});
+    if (r.ok) { toast('已进入游戏账号登录流程，请查看运行页'); switchPage('running'); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('game-acc-reselect')) $('game-acc-reselect').onclick = () => {
+  if (accountGame().status === 'authenticated') toast('更换平台后需要重新登录游戏账号');
+  acctPlatformDirty = false;
+  const card = $('account-platform-card'); if (card) card.scrollIntoView({behavior:'smooth', block:'center'});
+  const first = document.querySelector('input[name="acct-platform"]:checked') || document.querySelector('input[name="acct-platform"]');
+  if (first) first.focus();
+};
+if ($('game-acc-relogin')) $('game-acc-relogin').onclick = async () => {
+  if (!confirm('重新登录游戏账号会停止当前运行、清除本机游戏登录确认并保留 START 会话，然后重新检测游戏画面；继续？')) return;
+  try {
+    const r = await postAction('/api/account/game/relogin', {});
+    if (r.ok) { toast('已发起游戏账号重新登录，请查看运行页'); switchPage('running'); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('game-acc-clear')) $('game-acc-clear').onclick = async () => {
+  if (!confirm('清除游戏登录态只清除本机游戏登录确认与进度，不会删除 START profile，也不能退出腾讯云端的游戏会话；下次进入会按实时画面重新核验。继续？')) return;
+  try {
+    const r = await postAction('/api/account/game/clear', {});
+    if (r.ok) { await loadAccount(); toast('已提交清除请求并重新核验游戏账号状态'); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+document.querySelectorAll('input[name="acct-platform"]').forEach((el) => el.addEventListener('change', () => { acctPlatformDirty = true; if ($('acct-auth-agree')) $('acct-auth-agree').checked = false; updatePlatformButtons(); }));
+if ($('acct-auth-agree')) $('acct-auth-agree').addEventListener('change', updatePlatformButtons);
+if ($('acct-save-platform')) $('acct-save-platform').onclick = async () => {
+  const platform = selectedAccountPlatform(); if (!platform) { toast('请先选择平台', true); return; }
+  const {authOk, auth} = effectiveGameAuth();
+  if (authOk && auth.authorized_platform !== platform && !confirm('保存新平台会使旧平台授权失效，需要重新确认授权；继续？')) return;
+  try {
+    const r = await postAction('/api/account/game/preferred-platform', {platform});
+    if (r.ok) { acctPlatformDirty = false; if ($('acct-auth-agree')) $('acct-auth-agree').checked = false; $('acct-auth-msg').textContent = '平台已保存；更换平台后需重新确认一次性授权。'; await loadAccount(); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('acct-authorize')) $('acct-authorize').onclick = async () => {
+  const platform = selectedAccountPlatform();
+  if (!platform || !$('acct-auth-agree').checked) { toast('请选择平台并勾选本次授权确认', true); return; }
+  try {
+    const r = await postAction('/api/account/game/authorization', {platform, agree_protocol:true});
+    if (r.ok) { acctPlatformDirty = false; $('acct-auth-agree').checked = false; $('acct-auth-msg').textContent = '已保存一次性平台与协议点击授权；可随时撤销。'; await loadAccount(); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
+if ($('acct-revoke')) $('acct-revoke').onclick = async () => {
+  if (!confirm('撤销后程序不会自动点击平台和协议，需要时须重新授权；确认撤销？')) return;
+  try {
+    const r = await postAction('/api/account/game/authorization/revoke', {});
+    if (r.ok) { $('acct-auth-msg').textContent = '授权已撤销，立即生效。'; await loadAccount(); }
+    else toast(await readError(r), true);
+  } catch (e) { toast('操作失败：' + (e.message || e), true); }
+};
 
 function fmtDur(sec) { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; const p = (n) => (n < 10 ? '0' + n : '' + n); return h ? (h + ':' + p(m) + ':' + p(s)) : (p(m) + ':' + p(s)); }
 let runStartedAt = 0;
@@ -641,7 +892,86 @@ function renderRunSteps(run) {
     box.appendChild(row);
   });
 }
-function renderRunDetails(run) {
+function runStageInfo(run, s) {
+  const r = run || {};
+  const status = s || STATUS || {};
+  const sRun = status.run || {};
+  const stage = r.stage || status.stage || sRun.stage || '';
+  const substage = r.substage || status.substage || sRun.substage || '';
+  const manualHint = r.manual_hint || status.manual_hint || sRun.manual_hint || '';
+  let gameLogin = r.game_login || status.game_login || sRun.game_login || null;
+  if (!gameLogin) {
+    const g = accountGame();
+    const auth = g.authorization || {};
+    gameLogin = {
+      selected_platform: g.platform || g.last_platform || null,
+      agreement_authorized: !!auth.click_authorized,
+      qr_visible: false
+    };
+  }
+  return {stage, substage, manualHint, gameLogin};
+}
+function stageText(stage, substage) {
+  const all = [stage, substage].filter(Boolean).join('.').toLowerCase();
+  if (!all) return '—';
+  if (all.includes('start_login') && (all.includes('reused') || all.includes('session_reused'))) return 'START 会话复用';
+  if (all.includes('start_login') && all.includes('checking')) return '检查 START 会话';
+  if (all.includes('start_login') && all.includes('qr_waiting')) return '等待扫描 START 二维码';
+  if (all.includes('start_login') && all.includes('authorizing')) return '确认 START 登录';
+  if (all.includes('start_launch')) return '准备启动游戏';
+  if (all.includes('game_window')) return '等待游戏画面出流';
+  if (all.includes('waiting_choice') || all.includes('choice_required')) return '等待平台与一次性授权';
+  if (all.includes('applying_platform')) return '点击并验证所选平台';
+  if (all.includes('applying_agreement')) return '勾选并验证协议框';
+  if (all.includes('game_login') && all.includes('qr_waiting')) return '等待本人扫描游戏二维码';
+  if (all.includes('game_main_screen') || all.includes('main_screen_detected')) return '主界面稳定识别中';
+  if (all.includes('task_ready')) return '主界面已自动确认，准备进入任务';
+  if (all.includes('blocked')) return '流程已阻断';
+  return all;
+}
+function allowStartQr(stage, substage) {
+  const all = [stage, substage].filter(Boolean).join('.').toLowerCase();
+  if (!all) return true;
+  if (all.includes('game_') || all.includes('start_launch') || all.includes('launch_')) return false;
+  return all.includes('start_login');
+}
+function renderLoginGuide(run, s) {
+  const badge = $('guide-badge'); if (!badge) return;
+  const snap = runStageInfo(run, s);
+  const game = accountGame();
+  const gameLogin = snap.gameLogin || {};
+  const auth = game.authorization || {};
+  const raw = [snap.stage, snap.substage].filter(Boolean).join(' / ');
+  const blocked = /blocked/.test(raw) || /blocked/.test(String(game.status || '')) || /blocked/.test(String(gameLogin.status || ''));
+  const active = !!raw;
+  badge.textContent = blocked ? '已阻断' : (active ? stageText(snap.stage, snap.substage) : '空闲');
+  badge.className = 'badge ' + (blocked ? 'err' : (active ? 'warn' : ''));
+  if ($('guide-stage')) $('guide-stage').textContent = raw ? (stageText(snap.stage, snap.substage) + '（' + raw + '）') : '—';
+  let hint = snap.manualHint;
+  if (!hint) {
+    const all = raw.toLowerCase();
+    if (all.includes('waiting_choice') || all.includes('choice_required')) hint = '请到账号页选择平台并确认一次性授权，程序随后按授权代点平台与协议。';
+    else if (all.includes('applying_platform')) hint = '程序正在点击所选平台并验证选中状态。';
+    else if (all.includes('applying_agreement')) hint = '程序正在勾选协议框并验证已勾选。';
+    else if (all.includes('qr_waiting') && all.includes('game_login')) hint = '请查看实时画面中的游戏二维码，用本人手机扫码；程序等待并检测主界面。';
+    else if (all.includes('qr_waiting') && all.includes('start_login')) hint = '请用本人手机扫描 START 二维码。';
+    else if (all.includes('reused')) hint = '已复用有效会话，无需重复扫码。';
+    else if (all.includes('game_main_screen') || all.includes('main_screen_detected')) hint = '程序正在用多特征 OCR + 连续稳定帧自动确认主界面，无需人工点击确认按钮。';
+    else if (all.includes('task_ready')) hint = '主界面已稳定确认，进入任务阶段。';
+    else if (blocked) hint = '流程已阻断，请查看运行页的原始原因。';
+  }
+  if ($('guide-hint')) $('guide-hint').textContent = hint || '—';
+  const gstatus = gameLogin.status || game.status || 'unknown';
+  if ($('guide-game-state')) $('guide-game-state').textContent = game.status_text || gameText(gstatus);
+  const platform = gameLogin.selected_platform || gameLogin.platform || game.platform || game.last_platform || null;
+  if ($('guide-platform')) $('guide-platform').textContent = platformLabel(platform);
+  const authOk = gameLogin.agreement_authorized === true || (!!auth.click_authorized && !!auth.authorized_platform);
+  if ($('guide-auth')) $('guide-auth').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform || platform)) : '未授权';
+  const qrVisible = !!(gameLogin.qr_visible || gameLogin.qr_detected);
+  if ($('guide-qr')) $('guide-qr').textContent = qrVisible ? '游戏二维码在实时画面中，请用本人手机扫码' : (allowStartQr(snap.stage, snap.substage) && raw ? 'START 二维码显示在二维码区' : '游戏码只在实时画面中显示，不落盘、不走 /api/qrcode');
+  if ($('guide-debug')) $('guide-debug').textContent = snap.manualHint ? ('后端提示：' + snap.manualHint) : '后端只输出固定状态枚举，不输出二维码内容、OCR 原文或凭据。';
+}
+function renderRunDetails(run, s) {
   renderRunSteps(run);
   const reason = $('run-reason');
   if (reason) {
@@ -650,6 +980,7 @@ function renderRunDetails(run) {
     const text = blocked.map((x) => (taskName(x.task || x.id) || '任务') + '：' + reasonText(x.reason || x.status)).join('\n');
     reason.hidden = !text; reason.textContent = text; reason.style.whiteSpace = 'pre-wrap';
   }
+  renderLoginGuide(run, s);
   renderOverview();
 }
 function renderStatusBadge(s, t) {
@@ -719,7 +1050,10 @@ async function loadRunning() {
     syncNavHint();
     const rr = await api('/api/run', {cache:'no-store'});
     let run = null;
-    if (rr.ok) { const d = await rr.json(); run = d.run || null; RUN = run; renderRunDetails(run); }
+    if (rr.ok) { const d = await rr.json(); run = d.run || null; RUN = run; }
+    const ar = await api('/api/account', {cache:'no-store'});
+    if (ar.ok) { ACCOUNT = await ar.json(); renderAccount(); renderShellStatus(); }
+    renderRunDetails(run, s);
     const lr = await api('/api/logs?n=200', {cache:'no-store'});
     if (lr.ok) {
       const text = await lr.text();
@@ -730,7 +1064,8 @@ async function loadRunning() {
     const info = qr.ok ? await qr.json() : {exists:false};
     const tasksNow = (run && Array.isArray(run.tasks)) ? run.tasks : [];
     const blocked = tasksNow.some((x) => x && (x.status === 'blocked' || x.reason));
-    const showQR = !!info.exists && (s.task || {}).status === 'running' && !blocked;
+    const snap = runStageInfo(run, s);
+    const showQR = !!info.exists && (s.task || {}).status === 'running' && !blocked && allowStartQr(snap.stage, snap.substage);
     const qrBox = $('run-qr'), qrCard = $('qr-card'), qrImg = $('run-qr-img');
     if (qrCard) qrCard.hidden = !showQR;
     if (qrBox) qrBox.hidden = !showQR;
@@ -776,6 +1111,10 @@ if ($('run-full')) $('run-full').onclick = () => runTask('main');
 if ($('tasks-run-all')) $('tasks-run-all').onclick = () => runTask('main');
 if ($('ov-primary')) $('ov-primary').onclick = () => { if (STATUS && STATUS.installed) runTask('main'); else if ($('install-btn')) $('install-btn').click(); };
 if ($('ov-view-run')) $('ov-view-run').onclick = () => switchPage('running');
+if ($('guide-open-account')) $('guide-open-account').onclick = () => {
+  switchPage('account');
+  setTimeout(() => { const card = $('account-platform-card'); if (card) card.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
+};
 if ($('cap-open-run')) $('cap-open-run').onclick = () => switchPage('running');
 if ($('cap-open-tasks')) $('cap-open-tasks').onclick = () => switchPage('tasks');
 if ($('run-stop')) $('run-stop').onclick = async () => { if (!confirm('停止当前任务？')) return; const r = await postJSON('/api/task/stop', {}); toast(r.ok ? '已发送停止' : await readError(r), !r.ok); loadRunning(); };
