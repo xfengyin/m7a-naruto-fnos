@@ -29,7 +29,7 @@ from engine.task.executor import resolve_executor, start_failure  # noqa: E402
 from engine.task.flow import ROUND_BLOCKED, ROUND_SUCCEEDED, RoundFlow  # noqa: E402
 from engine.task.pipelines import build_pipeline  # noqa: E402
 
-ALLOWED_TASKS = ("main", "mail", "chest", "sign")
+ALLOWED_TASKS = ("main", "login", "mail", "chest", "sign")
 
 
 def _run_id() -> str:
@@ -98,6 +98,16 @@ def main() -> int:
             print(f'BLOCKED: 登录闸未放行 phase={phase} reason={failure}')
             return 3
         print("[login] START 页面登录标志复核通过，准备检查启动按钮")
+        if task == "login":
+            print("[login] 仅登录任务完成，不启动游戏/不执行任务")
+            result = {
+                "date": _date.today().isoformat(),
+                "round": ROUND_SUCCEEDED,
+                "clicks": 0,
+                "tasks": [{"task": "login", "status": "succeeded"}],
+            }
+            surface_run(data_dir, result)
+            return 0
         # 0.1.17：登录后先进游戏——真实点击「启动游戏」→ 等 /game/ 窗口（timeout）→
         # 等画面就绪（ready_timeout，排队可数十分钟）；画面就绪后再跑任务流水线
         # （锚点点击依赖游戏画面帧坐标）。失败原因可区分（last_enter：queue_timeout=排队未轮到）。

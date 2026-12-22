@@ -152,6 +152,7 @@ INDEX_MIRROR = {
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone"
 TASKS = [
     ("main", "完整运行", "按固定顺序执行邮箱→活跃宝箱→月签到/一乐拉面"),
+    ("login", "仅登录", "只完成 START 登录，不启动游戏或任务"),
     ("mail", "邮箱", "领取邮件奖励"),
     ("chest", "活跃宝箱", "领取活跃宝箱"),
     ("sign", "月签到/一乐拉面", "签到与拉面领取"),
@@ -1055,12 +1056,120 @@ def poll_task():
     save_task(state)
 
 
+GAME_PLATFORMS = ("ios_wechat", "android_wechat", "ios_qq", "android_qq")
+GAME_AUTH_CONSENT_VERSION = "game-login-v1"
+
+
+def active_start_profile_dir():
+    """runner / panel 共用的实际 START profile 路径（环境变量优先）。"""
+    value = os.environ.get("NARUTO_PROFILE_DIR")
+    return Path(value) if value else DATA / "private" / "profiles" / "s2-webpc-6"
+
+
+def _game_auth_path():
+    return DATA / "game_login_auth.json"
+
+
+def _default_game_auth():
+    return {
+        "preferred_platform": None,
+        "click_authorized": False,
+        "authorized_platform": None,
+        "consent_version": None,
+        "authorized_at": None,
+    }
+
+
+def load_game_auth():
+    data = _default_game_auth()
+    raw = read_json(_game_auth_path(), None)
+    if isinstance(raw, dict):
+        for key in data:
+            if key in raw:
+                data[key] = raw[key]
+    if data.get("preferred_platform") not in GAME_PLATFORMS:
+        data["preferred_platform"] = None
+    if data.get("authorized_platform") not in GAME_PLATFORMS:
+        data["authorized_platform"] = None
+    if (data.get("click_authorized") is not True
+            or not data.get("authorized_platform")
+            or data.get("authorized_platform") != data.get("preferred_platform")):
+        data["click_authorized"] = False
+        if data.get("authorized_platform") != data.get("preferred_platform"):
+            data["authorized_platform"] = None
+            data["consent_version"] = None
+            data["authorized_at"] = None
+    return data
+
+
+def _write_game_auth(data):
+    path = _game_auth_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+
+
+def set_preferred_platform(platform):
+    if platform not in GAME_PLATFORMS:
+        return False, "非法平台"
+    data = load_game_auth()
+    data["preferred_platform"] = platform
+    if data.get("authorized_platform") != platform or not data.get("click_authorized"):
+        data["click_authorized"] = False
+        data["authorized_platform"] = None
+        data["consent_version"] = None
+        data["authorized_at"] = None
+    _write_game_auth(data)
+    return True, None
+
+
+def authorize_game_click(platform, agree_protocol):
+    if platform not in GAME_PLATFORMS:
+        return False, "非法平台"
+    if agree_protocol is not True:
+        return False, "未明确确认协议授权"
+    data = load_game_auth()
+    data.update({
+        "preferred_platform": platform,
+        "click_authorized": True,
+        "authorized_platform": platform,
+        "consent_version": GAME_AUTH_CONSENT_VERSION,
+        "authorized_at": now_text(),
+    })
+    _write_game_auth(data)
+    return True, None
+
+
+def revoke_game_click():
+    data = load_game_auth()
+    data.update({
+        "click_authorized": False,
+        "authorized_platform": None,
+        "consent_version": None,
+        "authorized_at": None,
+    })
+    _write_game_auth(data)
+    return True, None
+
+
+def game_login_can_click(platform):
+    data = load_game_auth()
+    return (platform in GAME_PLATFORMS
+            and data.get("click_authorized") is True
+            and data.get("preferred_platform") == platform
+            and data.get("authorized_platform") == platform)
+
+
 def _profile_has_login():
-    if not BROWSER.exists():
+    profile = active_start_profile_dir()
+    if not profile.exists():
         return False
     candidates = []
     for pattern in ("Default/Cookies", "*/Default/Cookies", "Default/Network/Cookies", "*/Default/Network/Cookies"):
-        candidates.extend(BROWSER.glob(pattern))
+        candidates.extend(profile.glob(pattern))
     for target in candidates:
         try:
             if target.is_file() and target.stat().st_size > 100:
@@ -1078,82 +1187,99 @@ def clean_lines(path, count):
 
 
 def account_state():
-    profile_exists = _profile_has_login()
-    uid = None
-    nickname = None
-    for folder in ([SRC / "userdata" / "gacha", SRC / "gacha"] if SRC.is_dir() else []) + [DATA / "gacha"]:
-        if not folder.is_dir():
-            continue
-        for item in folder.glob("*.json"):
-            data = read_json(item, None)
-            if isinstance(data, dict):
-                if not uid:
-                    value = data.get("uid") or data.get("UID")
-                    if value:
-                        uid = str(value)
-                if not nickname:
-                    nickname = data.get("nickname") or data.get("nick_name") or data.get("name")
-            if not uid and item.stem.isdigit():
-                uid = item.stem
-            if uid and nickname:
-                break
-        if uid:
-            break
-    if not uid:
-        for name in ("characters.json", "userdata/characters.json"):
-            data = read_json(SRC / name, None) if SRC.is_dir() else None
-            if isinstance(data, dict):
-                value = data.get("uid") or data.get("UID")
-                if value:
-                    uid = str(value)
-                nickname = nickname or data.get("nickname") or data.get("name")
-                break
-    if not uid:
-        log_path = latest_log()
-        if log_path:
-            text = "".join(tail_lines(log_path, 300))
-            match = re.search(r"UID[：:\s]*(\d{6,})", text)
-            if match:
-                uid = match.group(1)
-    mtime = None
-    if BROWSER.exists():
-        try:
-            mtime = int(BROWSER.stat().st_mtime)
-        except Exception:
-            pass
-    return {"logged_in": bool(profile_exists or uid), "uid": uid, "nickname": nickname, "profile_mtime": mtime}
+    profile = active_start_profile_dir()
+    auth = load_game_auth()
+    task = task_snapshot()
+    active = task.get("status") == "running"
+    run = latest_run() or {}
+    return {
+        "mode": "single",
+        "start": {
+            "status": "checking" if active else "unknown",
+            "reused": False,
+            "status_text": "校验中" if active else "待核验",
+            "account_label": None,
+            "method": "qr",
+            "profile_present": profile.is_dir(),
+            "checked_at": None,
+            "reason": None,
+            "can_login": not active,
+            "can_relogin": not active,
+            "can_clear": not active,
+        },
+        "game": {
+            "status": "unknown",
+            "reused": False,
+            "status_text": "待核验",
+            "account_label": None,
+            "platform": None,
+            "last_platform": auth.get("preferred_platform"),
+            "authorization": {
+                "click_authorized": bool(auth.get("click_authorized")),
+                "authorized_platform": auth.get("authorized_platform"),
+                "consent_version": auth.get("consent_version"),
+                "authorized_at": auth.get("authorized_at"),
+            },
+            "main_screen_confirmed_by": None,
+            "checked_at": None,
+            "reason": None,
+            "can_login": not active,
+            "can_reselect_platform": not active,
+            "can_authorize": not active,
+            "can_revoke_authorization": bool(auth.get("click_authorized")),
+            "can_relogin": not active,
+            "can_clear": not active,
+            "next_entry_requires_reverify": False,
+        },
+        "run": {
+            "active": active,
+            "run_id": run.get("id"),
+            "stage": run.get("stage"),
+            "substage": run.get("substage"),
+            "manual_hint": None,
+        },
+    }
 
 
 def account_relogin():
     if not installed():
         return False, "资源还没装好"
     stop_task()
-    invalidate_qr()
-    if BROWSER.exists():
+    if not invalidate_qr():
+        return False, "旧二维码未能作废"
+    profile = active_start_profile_dir()
+    if profile.exists() or profile.is_symlink():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        BROWSER.rename(DATA / ("browser.bak." + stamp))
-    BROWSER.mkdir(parents=True, exist_ok=True)
-    profile = SRC / "3rdparty/WebBrowser/UserProfile" if SRC.is_dir() else None
+        backup = DATA / ("profile.bak." + stamp)
+        try:
+            profile.rename(backup)
+        except OSError as exc:
+            return False, "旧登录态备份失败：%s" % exc
     try:
-        if profile is not None and (profile.is_symlink() or profile.exists()):
-            if profile.is_symlink() or profile.is_file():
-                profile.unlink()
-            else:
-                shutil.rmtree(profile, ignore_errors=True)
-        if os.name == "posix":
-            os.symlink(BROWSER, profile)
-    except Exception:
-        pass
-    return start_task("main")
+        profile.mkdir(parents=True, exist_ok=True)
+        os.chmod(profile, 0o700)
+    except OSError as exc:
+        return False, "登录目录准备失败：%s" % exc
+    return start_task("login")
 
 
 def account_clear():
     stop_task()
     if not invalidate_qr():
         return False, "旧二维码未能作废"
-    if BROWSER.exists():
-        shutil.rmtree(BROWSER, ignore_errors=True)
-    BROWSER.mkdir(parents=True, exist_ok=True)
+    profile = active_start_profile_dir()
+    if profile.exists():
+        try:
+            shutil.rmtree(profile)
+        except OSError as exc:
+            return False, "清除登录态失败：%s" % exc
+    if profile.exists():
+        return False, "清除登录态失败：目录仍存在"
+    try:
+        profile.mkdir(parents=True, exist_ok=True)
+        os.chmod(profile, 0o700)
+    except OSError as exc:
+        return False, "清除后重置登录目录失败：%s" % exc
     return True, None
 
 
@@ -1237,7 +1363,7 @@ def switch_account(name):
 
 
 def prelogin():
-    return start_task("game")
+    return start_task("login")
 
 
 def backup_data():
@@ -2807,6 +2933,62 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"ok": True})
             else:
                 self.send_text(400, error)
+            return
+        if path == "/api/account/start/login":
+            try:
+                mode = str((json.loads(body or "{}") or {}).get("mode") or "login")
+            except Exception:
+                mode = "login"
+            if mode == "relogin":
+                ok, error = account_relogin()
+            elif mode == "login":
+                ok, error = prelogin()
+            else:
+                self.send_json(400, {"ok": False, "error": "invalid_mode"})
+                return
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_text(400, error)
+            return
+        if path == "/api/account/start/clear":
+            ok, error = account_clear()
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_text(400, error)
+            return
+        if path == "/api/account/game/preferred-platform":
+            try:
+                platform = str((json.loads(body or "{}") or {}).get("platform") or "")
+            except Exception:
+                platform = ""
+            ok, error = set_preferred_platform(platform)
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_json(400, {"ok": False, "error": error})
+            return
+        if path == "/api/account/game/authorization":
+            try:
+                data = json.loads(body or "{}") or {}
+            except Exception:
+                data = {}
+            ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
+            if ok:
+                self.send_json(200, {"ok": True})
+            else:
+                self.send_json(400, {"ok": False, "error": error})
+            return
+        if path == "/api/account/game/authorization/revoke":
+            revoke_game_click()
+            self.send_json(200, {"ok": True})
+            return
+        if path in ("/api/account/game/login", "/api/account/game/relogin"):
+            self.send_json(409, {"ok": False, "error": "game_login_runner_not_integrated"})
+            return
+        if path == "/api/account/game/clear":
+            self.send_json(409, {"ok": False, "error": "game_login_state_not_integrated"})
             return
         if path == "/api/account/prelogin":
             ok, error = prelogin()
