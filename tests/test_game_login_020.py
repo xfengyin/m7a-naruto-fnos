@@ -16,6 +16,7 @@ from engine.game_login import (
 
 def _evidence():
     return {
+        "verified": True,
         "platform_options": {name: {"rel": [0.2, 0.7, 0.1, 0.05]} for name in PLATFORMS},
         "agreement": {"rel": [0.18, 0.84, 0.62, 0.035]},
     }
@@ -28,6 +29,10 @@ def test_missing_or_invalid_evidence_fails_closed(tmp_path: Path) -> None:
     assert evidence_status(tmp_path) == (False, "game_login_evidence_unavailable")
     (tmp_path / "game_login_evidence.json").write_text(
         json.dumps({"platform_options": {"android_qq": {}}, "agreement": {}}), encoding="utf-8")
+    assert evidence_status(tmp_path) == (False, "game_login_evidence_unavailable")
+    candidate = _evidence()
+    candidate.pop("verified")
+    (tmp_path / "game_login_evidence.json").write_text(json.dumps(candidate), encoding="utf-8")
     assert evidence_status(tmp_path) == (False, "game_login_evidence_unavailable")
     (tmp_path / "game_login_evidence.json").write_text(json.dumps(_evidence()), encoding="utf-8")
     assert evidence_status(tmp_path) == (True, "evidence_ready")
