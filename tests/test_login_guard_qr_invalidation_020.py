@@ -70,6 +70,8 @@ class GuardDriver:
             return 'clear'
         if js == StartCloudController.LOGIN_OK_JS:
             return True  # 本人账号区域已出现（模拟已核实选择器）
+        if js == StartCloudController.LOGIN_PENDING_JS:
+            return True  # 登录身份已确认，允许关闭已知登录弹层
         if js == StartCloudController.DIALOG_ROOT_JS:
             if self.depth != 0 or not self.dialog_open or not self.root_ok:
                 return None

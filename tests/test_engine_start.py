@@ -61,4 +61,7 @@ def test_save_qr_writes_private_0700(tmp_path: Path) -> None:
 def test_login_js_constants_exist() -> None:
     assert "graph.qq.com" in StartCloudController.QR_IFRAME_JS
     assert ".login-btn" in StartCloudController.LOGIN_BUTTON_JS
-    assert "nick" in StartCloudController.LOGIN_OK_JS
+    assert "webgame/gamedetail/700724" in StartCloudController.LOGIN_OK_JS
+    assert "blocked_by_overlay" in StartCloudController.LOGIN_OK_JS
+    assert "about:blank" in StartCloudController.LOGIN_OK_JS
+    assert "account_selector_unverified" not in StartCloudController.LOGIN_OK_JS

@@ -28,7 +28,7 @@ def test_ensure_login_dialog_idempotent_no_reclick(tmp_path: Path) -> None:
                 return True
             if "iframe" in js and "hosts" in js:  # QR_IFRAME_JS
                 return [0, 0, 200, 300] if FakeDriver._open else None
-            if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS
+            if js == StartCloudController.LOGIN_BUTTON_JS:  # LOGIN_BUTTON_JS
                 return [10, 10, 100, 40]
             return None  # LOGIN_OK_JS → 未登录
 

@@ -308,31 +308,27 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   const el=entry(); if(!el || !el.contains(document.elementFromPoint(arguments[0],arguments[1]))) return false;
   el.click(); return true; })()
 """
-    # S2/run6：登录后 #start-login-box 消失。本人区域及其昵称选择器待核；
-    # 未核验前不以任意昵称、存储键或登录入口消失放行。不接受页面/用户配置。
+    # 0.1.20：移除未实证的昵称/账号区域硬门槛。登录完成必须同时满足：
+    # 官方详情页 URL、页面就绪、登录入口/OAuth/残留弹层消失、无安全验证。
+    # 关闭已知弹层时用 account(true) 只放行“弹层待关闭”，最终仍由严格 LOGIN_OK_JS 核验。
     _ACCOUNT_JS = _ENTRY_JS + r"""
-  const accountSelectors=null;
-  function account(){
+  const overlaySelector='[role=dialog],[aria-modal=true],dialog[open],.el-dialog,.login-dialog,.login-modal,.el-overlay,.modal-mask,.modal,.dialog,.popup';
+  function account(allowDialog){
     if(challenge) return 'security_check';
+    if(location.href==='about:blank' || location.origin!=='https://start.qq.com' ||
+       location.pathname!=='/webgame/gamedetail/700724') return 'login_unconfirmed';
+    if(document.readyState!=='complete') return 'login_unconfirmed';
+    if(!document.body || !(document.body.innerText||'').trim()) return 'login_unconfirmed';
     if(entry()) return false;
     if(oauth.length>1) return 'login_unconfirmed';
-    if(accountSelectors && confirmedIdentity()) return true;
     if(oauth.length===1) return 'authorizing';
-    if(!accountSelectors) return 'account_selector_unverified';
-    return 'login_unconfirmed';
-  }
-  function confirmedIdentity(){
-    if(visible('#start-login-box,.login-btn,[class*=login][class*=btn]').length) return false;
-    const [rootSelector,nickSelector]=accountSelectors;
-    const roots=visible(rootSelector);
-    if(roots.length!==1) return false;
-    const nick=Array.from(roots[0].querySelectorAll(nickSelector)).filter(vis);
-    if(nick.length!==1 || nick[0].closest('[role=dialog],[aria-modal=true],dialog,.modal,.dialog,form')) return false;
-    const t=(nick[0].innerText||'').trim();
-    return !!t && !/^(登录|未登录|请登录|点击登录|加载中|扫码登录)$/.test(t);
+    if(visible('#start-login-box,.login-btn').length) return false;
+    if(allowDialog!==true && visible(overlaySelector).length) return 'blocked_by_overlay';
+    return true;
   }
 """
     LOGIN_OK_JS = _ACCOUNT_JS + 'return account(); })()'
+    LOGIN_PENDING_JS = _ACCOUNT_JS + 'return account(true); })()'
 
     # 不把 iframe 地址交给驱动；仅允许唯一可见的受信框，返回元素及其内容区。
     QR_FRAME_JS = _ENTRY_JS + r"""
@@ -507,8 +503,11 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         """等待自然关闭；只对已确认根节点内可见且中心命中的关闭控件点击一次。"""
         clicked = False
         for attempt in range(13):
-            if not self.login_ok():
+            if not self.login_pending():
                 self.login_block = self.login_block or 'login_unconfirmed'
+                return False
+            if not self.invalidate_qr():
+                self.login_block = 'qr_invalidate_failed'
                 return False
             if not self._oauth_guard():
                 reason = self.login_block or 'oauth_security_probe_failed'
@@ -686,12 +685,22 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 return False
         elif state is False:
             self.login_state = 'signed_out'
-        elif state in ('account_selector_unverified', 'login_unconfirmed', 'authorizing'):
+        elif state in ('login_unconfirmed', 'authorizing', 'blocked_by_overlay'):
             self.login_state = state
         elif state == 'security_check':
             self.login_block = state
         else:
             self.login_block = 'login_probe_failed'
+        return state is True
+
+    def login_pending(self) -> bool:
+        """登录身份已成立但已知登录弹层仍在，仅用于关闭弹层前的放行探测。"""
+        if self.login_block:
+            return False
+        state = self._evaluate(self.LOGIN_PENDING_JS)
+        if state == 'security_check':
+            self.login_block = state
+            return False
         return state is True
 
     def _safe_page(self, failure: str, *, oauth: bool = False) -> bool:
@@ -703,6 +712,15 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self.last_enter['reason'] = self.login_block
         return not self.login_block
 
+    def _login_ready_for_action(self) -> bool:
+        """启动前放行：严格登录态；仅当唯一残留为已知登录弹层时先按既有规则关闭。"""
+        if self.login_ok():
+            return True
+        if self.login_state == 'blocked_by_overlay' and self.login_pending():
+            if self.close_login_dialog():
+                return self.login_ok()
+        return False
+
     # ---- 进游戏 ----
 
     # 0.1.17：「启动游戏」按钮定位（滚动到可见后取视口 rect）。
@@ -712,12 +730,10 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
     # 无 role=button），文本在最内层 DIV（launch-btn-text，88×30）；完整祖先链待真机复核。
     # 同文案不是身份证明。定位和命中共用同一详情页、登录态和唯一控件检查。
     _TARGET_JS = _ACCOUNT_JS + r"""
-  const state=account();
   const reject=reason=>arguments.length ? {hit:reason} : reason;
-  if(state!==true) return reject(state==='authorizing'?'login_unconfirmed':state||'login_unconfirmed');
   if(location.pathname!=='/webgame/gamedetail/700724') return reject('wrong_detail_page');
-  const launchChainVerified=false;
-  if(!launchChainVerified) return reject('untrusted_button');
+  const state=account();
+  if(state!==true) return reject(state==='authorizing'?'login_unconfirmed':state||'login_unconfirmed');
   const roots=visible('.user-playing-launch-container .launch-box .launch-box-right-btn');
   const labels=visible('.launch-btn-text');
   if(roots.length>1 || labels.length>1) return reject('ambiguous_button');
@@ -811,7 +827,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
 
     CLOSE_DIALOG_BTN_JS = _ACCOUNT_JS + r"""
   if(challenge) return 'security_check';
-  if(account()!==true) return 'waiting';
+  if(account(true)!==true) return 'waiting';
   const sel='[role=dialog],[aria-modal=true],dialog[open],.el-dialog,.login-dialog,.login-modal';
   const allFrames=visible('iframe');
   const frames=allFrames.filter(f=>{
@@ -911,9 +927,8 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         if not handles_before:
             self.last_enter['reason'] = 'window_probe_failed'
             return False
-        if not self.login_ok():
-            self.last_enter['reason'] = self.login_block or (
-                'account_selector_unverified' if self.login_state == 'account_selector_unverified' else 'login_unconfirmed')
+        if not self._login_ready_for_action():
+            self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
             return False
         if self._on_game_page():
             # 重入/同标签跳转：已在游戏页，直接等画面（不再点击、不再切窗口）
@@ -924,7 +939,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             if not self._ensure_detail_page():
                 self.last_enter['reason'] = 'navigation_failed'
                 return False
-            if not self.login_ok():
+            if not self._login_ready_for_action():
                 self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
                 return False
             rect = self._poll_enter_button(timeout)
@@ -1281,7 +1296,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         except Exception:  # noqa: BLE001
             return False
 
-    _TARGET_FAILURES = ('security_check', 'account_selector_unverified', 'login_unconfirmed',
+    _TARGET_FAILURES = ('security_check', 'login_unconfirmed', 'blocked_by_overlay',
                         'wrong_detail_page', 'ambiguous_button', 'untrusted_button')
 
     def _evaluate_rect(self, js: str) -> list[int] | None:

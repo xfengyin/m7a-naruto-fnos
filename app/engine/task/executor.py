@@ -201,7 +201,7 @@ class StartCloudExecutor(ClickExecutor):
                 return fail(ctl.login_block)
             # 0.1.13：浏览器进程退出后不再对死连接每 2 秒假报「未找到登录按钮」，
             # 先健康检查，失效则重启（限 3 次），仍失败本轮 blocked。
-            if (getattr(ctl, 'login_state', None) not in ('account_selector_unverified', 'login_unconfirmed', 'authorizing')
+            if (getattr(ctl, 'login_state', None) not in ('login_unconfirmed', 'authorizing')
                     and not ctl.driver_alive()):
                 # 浏览器将重启：当前码已不可用，先作废。
                 if not invalidate_qr_file(self.qr_file):
@@ -225,10 +225,14 @@ class StartCloudExecutor(ClickExecutor):
                 self._log('[login] 未放行：%s' % self.login_failure)
                 return False
             state = getattr(ctl, 'login_state', None)
-            if state in ('account_selector_unverified', 'login_unconfirmed'):
+            if state == 'blocked_by_overlay':
+                if getattr(ctl, 'login_pending', lambda: False)():
+                    return confirm()
+                return fail(state)
+            if state in ('login_unconfirmed',):
                 self.login_failure = state
                 if not observing:
-                    self._log('[login] 身份未核实，仅等待页面状态更新')
+                    self._log('[login] 登录状态未确认，仅等待页面状态更新')
                 observing = True
                 time.sleep(2)
                 continue

@@ -142,7 +142,7 @@ def test_page_diag_dump_after_misses(tmp_path: Path) -> None:
                 return {"title": "START云游戏", "host": "start.qq.com",
                         "path": "/webgame/gamedetail/700724",
                         "start": True, "buttons": 2, "frames": 0, "iframe_hosts": ["private-account"]}
-            if ".login-btn" in js and "nick" not in js:  # LOGIN_BUTTON_JS → 未命中
+            if js == StartCloudController.LOGIN_BUTTON_JS:  # LOGIN_BUTTON_JS → 未命中
                 return None
             return None  # LOGIN_OK_JS → 未登录
 

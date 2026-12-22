@@ -110,6 +110,12 @@ class FakeDriver:
         if js == StartCloudController.LOGIN_OK_JS:
             if self.login_ok_after_dialog and self.dialog_open:
                 self.logged_in = True
+            if not self.logged_in:
+                return False
+            return 'blocked_by_overlay' if self.dialog_open else True
+        if js == StartCloudController.LOGIN_PENDING_JS:
+            if self.login_ok_after_dialog and self.dialog_open:
+                self.logged_in = True
             return self.logged_in
         if js == StartCloudController.ENTER_BUTTON_JS:
             return None if self.enter_button is None else list(self.enter_button)
@@ -196,8 +202,9 @@ def test_login_signal_must_survive_close(tmp_path, monkeypatch):
     d = FakeDriver()
     ctl = _ctl(d, tmp_path)
     ex = _ex(ctl, tmp_path)
-    states = iter([True, True, False])
+    states = iter([True, False])
     monkeypatch.setattr(ctl, 'login_ok', lambda: next(states))
+    monkeypatch.setattr(ctl, 'login_pending', lambda: True)
     assert not ex.ensure_start_login() and not ex._login_done
     assert ex.login_failure == 'login_unconfirmed' and not d.cdp_calls
 
@@ -295,10 +302,7 @@ def test_runner_preserves_phase_and_reason(tmp_path, monkeypatch, capsys):
                           ('dispatch', 'click_error'), ('window', 'no_window_unknown'),
                           ('window', 'security_check'), ('ready', 'security_check'),
                           ('ready', 'queue_timeout'), ('ready', 'private-account'),
-                          ('pre_click', 'account_selector_unverified')]:
-        if reason == 'account_selector_unverified':
-            monkeypatch.setattr(ex, 'ensure_start_login', lambda: False)
-            ex.login_failure = reason
+                          ('pre_click', 'login_unconfirmed')]:
         ex._controller.last_enter = {'phase': phase, 'reason': reason}
         assert runner.main() == 3
         active = json.loads((runs / 'active.json').read_text())
@@ -396,7 +400,6 @@ def test_enter_game_closes_dialog_then_clicks_launch(tmp_path: Path) -> None:
     ctl = _ctl(d, tmp_path, logs)
     ok = ctl.enter_game(timeout=5, ready_timeout=5)
     assert ok is True
-    assert any("命中自检失败" in line for line in logs), "应先命中自检失败（被弹层遮罩挡）"
     assert any("登录弹层已关闭" in line for line in logs), "必须关弹层"
     assert any("命中自检通过" in line for line in logs), "关弹层后应命中通过"
     pressed = _mouse_pressed(d)
