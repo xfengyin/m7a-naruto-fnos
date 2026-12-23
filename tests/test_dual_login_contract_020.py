@@ -104,25 +104,25 @@ def test_account_contract_dual_login_layers(tmp_path: Path) -> None:
 def test_preferred_platform_and_authorization_persistence(tmp_path: Path) -> None:
     panel = _load_panel(tmp_path)
     # 平台偏好只保存偏好，不自动授权
-    status, _ = _post(panel, "/api/account/game/preferred-platform", {"platform": "android_qq"})
+    status, _ = _post(panel, "/api/account/game/preferred-platform", {"request_id": "c1", "platform": "android_qq"})
     assert 200 <= status < 300
     _, data = _get(panel, "/api/account")
     assert data["game"]["last_platform"] == "android_qq"
     assert data["game"]["authorization"]["click_authorized"] is False
 
     # 非法平台拒绝且不覆盖最近平台
-    status, _ = _post(panel, "/api/account/game/preferred-platform", {"platform": "windows_qq"})
+    status, _ = _post(panel, "/api/account/game/preferred-platform", {"request_id": "c2", "platform": "windows_qq"})
     assert 400 <= status < 500
     _, data = _get(panel, "/api/account")
     assert data["game"]["last_platform"] == "android_qq"
 
     # 授权必须明确 agree_protocol=true
-    status, _ = _post(panel, "/api/account/game/authorization", {"platform": "android_qq"})
+    status, _ = _post(panel, "/api/account/game/authorization", {"request_id": "c3", "platform": "android_qq"})
     assert 400 <= status < 500
     _, data = _get(panel, "/api/account")
     assert data["game"]["authorization"]["click_authorized"] is False
 
-    status, _ = _post(panel, "/api/account/game/authorization", {"platform": "android_qq", "agree_protocol": True})
+    status, _ = _post(panel, "/api/account/game/authorization", {"request_id": "c4", "platform": "android_qq", "agree_protocol": True})
     assert 200 <= status < 300
     _, data = _get(panel, "/api/account")
     auth = data["game"]["authorization"]
@@ -138,7 +138,7 @@ def test_preferred_platform_and_authorization_persistence(tmp_path: Path) -> Non
     assert data["game"]["authorization"]["click_authorized"] is True
 
     # 换平台不继承旧授权
-    status, _ = _post(panel2, "/api/account/game/preferred-platform", {"platform": "ios_qq"})
+    status, _ = _post(panel2, "/api/account/game/preferred-platform", {"request_id": "c5", "platform": "ios_qq"})
     assert 200 <= status < 300
     _, data = _get(panel2, "/api/account")
     auth = data["game"]["authorization"]
@@ -146,9 +146,9 @@ def test_preferred_platform_and_authorization_persistence(tmp_path: Path) -> Non
     assert auth["authorized_platform"] != "ios_qq"
 
     # 撤销立即生效
-    status, _ = _post(panel2, "/api/account/game/authorization", {"platform": "ios_qq", "agree_protocol": True})
+    status, _ = _post(panel2, "/api/account/game/authorization", {"request_id": "c6", "platform": "ios_qq", "agree_protocol": True})
     assert 200 <= status < 300
-    status, _ = _post(panel2, "/api/account/game/authorization/revoke", {})
+    status, _ = _post(panel2, "/api/account/game/authorization/revoke", {"request_id": "c7"})
     assert 200 <= status < 300
     _, data = _get(panel2, "/api/account")
     assert data["game"]["authorization"]["click_authorized"] is False
