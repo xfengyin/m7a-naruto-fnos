@@ -23,10 +23,28 @@ def _load_panel(tmp_path: Path, monkeypatch) -> object:
 
 def test_missing_request_id_rejected(tmp_path: Path, monkeypatch) -> None:
     panel = _load_panel(tmp_path, monkeypatch)
-    for bad, expected in ((None, "request_id_required"), ("   ", "request_id_required"),
-                          ("x" * 200, "request_id_invalid"), (123, "request_id_required")):
+    for bad, expected in ((None, "request_id_required"), ("", "request_id_required"),
+                          ("   ", "request_id_required"),
+                          (12345, "request_id_invalid"), (["a"], "request_id_invalid"),
+                          ({"a": 1}, "request_id_invalid"), (True, "request_id_invalid"),
+                          ("x" * 129, "request_id_invalid"), ("x" * 200, "request_id_invalid")):
         status, body = panel.run_idempotent("game_clear", bad, {}, lambda: (200, {"ok": True}))
         assert status == 400 and body["error"] == expected, (bad, status, body)
+
+
+def test_request_id_type_and_length_are_invalid_but_missing_is_required(tmp_path: Path,
+                                                                      monkeypatch) -> None:
+    panel = _load_panel(tmp_path, monkeypatch)
+    for bad in (12345, ["a"], {"a": 1}):
+        status, body = panel.run_idempotent("game_login", bad, {}, lambda: (200, {"ok": True}))
+        assert (status, body["error"]) == (400, "request_id_invalid"), (bad, status, body)
+    for bad in (None, "", "   "):
+        status, body = panel.run_idempotent("game_login", bad, {}, lambda: (200, {"ok": True}))
+        assert (status, body["error"]) == (400, "request_id_required"), (bad, status, body)
+    status, body = panel.run_idempotent("game_login", "x" * 129, {}, lambda: (200, {"ok": True}))
+    assert (status, body["error"]) == (400, "request_id_invalid")
+    status, body = panel.run_idempotent("game_login", "x" * 128, {}, lambda: (200, {"ok": True}))
+    assert status == 200, "128 字符属于合法长度边界"
 
 
 def test_same_request_replays_result_and_conflict_rejected(tmp_path: Path, monkeypatch) -> None:

@@ -1108,7 +1108,11 @@ def _json_body(body):
 
 def _validate_request_id(request_id):
     """参数类错误一律 400；返回 (status, body) 表示拒绝，None 表示通过。"""
-    if not isinstance(request_id, str) or not request_id.strip():
+    if request_id is None:
+        return _request_error(400, "request_id_required")
+    if not isinstance(request_id, str):
+        return _request_error(400, "request_id_invalid")
+    if not request_id.strip():
         return _request_error(400, "request_id_required")
     if len(request_id) > 128:
         return _request_error(400, "request_id_invalid")
