@@ -7,19 +7,33 @@ from __future__ import annotations
 
 MFA_ALLOWED_TASKS = ("mail",)
 MFA_BLOCKED_TASKS = ("chest", "sign", "main")
+MAIN_SCREEN_STATES = ("main_screen", "game_login_screen")
 
 
-def evaluate(*, start_ok: bool, game_ok: bool, main_screen_stable: bool,
-             task: str = "mail", legacy_anchor_mode: bool = False) -> tuple[bool, str]:
-    """返回 (allowed, reason)；reason 为固定枚举，可直接写入运行记录。"""
+def can_start_mfa(*, start_login_ok: bool, game_login_ok: bool, main_screen_stable: bool,
+                  security: bool, screen: str, task: str = "mail",
+                  legacy_anchor_mode: bool = False) -> tuple[bool, str]:
+    """MFA 任务层唯一门禁入口，返回 (allowed, reason)。
+
+    判定顺序按安全优先：混跑 → 安全提示 → 未知画面 → 各登录门 → 稳定主界面 → 任务范围。
+    """
     if legacy_anchor_mode:
         return False, "mfa_legacy_anchor_mixed"
-    if not start_ok:
-        return False, "mfa_blocked_start_login_gate"
-    if not game_ok:
-        return False, "mfa_blocked_game_login_gate"
+    if security is True or screen == "security_check":
+        return False, "mfa_blocked_security_check"
+    if screen not in MAIN_SCREEN_STATES:
+        return False, "mfa_blocked_screen_unknown"
+    if not start_login_ok:
+        return False, "mfa_blocked_start_login"
+    if not game_login_ok:
+        return False, "mfa_blocked_game_login"
     if not main_screen_stable:
         return False, "mfa_blocked_main_screen_unstable"
     if task not in MFA_ALLOWED_TASKS:
         return False, "mfa_task_pending_real_device"
     return True, "mfa_mail_entry_offline_only"
+
+
+def legacy_anchor_allowed(*, mfa_active: bool) -> bool:
+    """MFA 运行时禁止旧自研锚点混跑。"""
+    return not mfa_active
