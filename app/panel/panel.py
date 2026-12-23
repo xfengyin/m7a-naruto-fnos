@@ -1078,6 +1078,19 @@ def _game_state_path():
 _WRITE_LOCK = threading.Lock()
 _REQUEST_LOG_PATH = DATA / "write_requests.json"
 
+# 幂等记录锁只保护 write_requests.json；真正的长动作按 action 串行，避免并发同 id 请求被卡住。
+_ACTION_LOCKS: dict[str, threading.Lock] = {}
+_ACTION_LOCKS_GUARD = threading.Lock()
+
+
+def _action_lock(action: str) -> threading.Lock:
+    with _ACTION_LOCKS_GUARD:
+        lock = _ACTION_LOCKS.get(action)
+        if lock is None:
+            lock = threading.Lock()
+            _ACTION_LOCKS[action] = lock
+        return lock
+
 
 def _request_log():
     data = read_json(_REQUEST_LOG_PATH, None)
@@ -3115,7 +3128,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             def _do_start():
-                with _WRITE_LOCK:
+                with _action_lock("start_login"):
                     ok, error = account_relogin() if mode == "relogin" else prelogin()
                 return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
 
@@ -3127,7 +3140,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = _json_body(body)
 
             def _do_clear():
-                with _WRITE_LOCK:
+                with _action_lock("start_clear"):
                     ok, error = account_clear()
                 return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
 
@@ -3139,7 +3152,7 @@ class Handler(BaseHTTPRequestHandler):
             platform = str(payload.get("platform") or "")
 
             def _do_platform():
-                with _WRITE_LOCK:
+                with _action_lock("game_preferred_platform"):
                     ok, error = set_preferred_platform(platform)
                 return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
 
@@ -3152,7 +3165,7 @@ class Handler(BaseHTTPRequestHandler):
             agree = data.get("agree_protocol") is True
 
             def _do_authorize():
-                with _WRITE_LOCK:
+                with _action_lock("game_authorize"):
                     ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
                 return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
 
@@ -3165,7 +3178,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = _json_body(body)
 
             def _do_revoke():
-                with _WRITE_LOCK:
+                with _action_lock("game_revoke"):
                     revoke_game_click()
                 return 200, {"ok": True}
 
@@ -3176,7 +3189,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = _json_body(body)
 
             def _do_game_login():
-                with _WRITE_LOCK:
+                with _action_lock("game_login"):
                     if task_snapshot().get("status") == "running":
                         return 409, {"ok": False, "error": "task_running"}
                     if not _profile_has_login():
@@ -3192,7 +3205,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = _json_body(body)
 
             def _do_game_relogin():
-                with _WRITE_LOCK:
+                with _action_lock("game_relogin"):
                     stop_task()
                     state = load_game_state()
                     state.update({
@@ -3214,7 +3227,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = _json_body(body)
 
             def _do_game_clear():
-                with _WRITE_LOCK:
+                with _action_lock("game_clear"):
                     stop_task()
                     ok, error = clear_game_login_state()
                 if ok:
