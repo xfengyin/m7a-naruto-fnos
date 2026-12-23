@@ -198,18 +198,27 @@ class CdpTransport:
                 return False
         return True
 
-    def hit_check(self, evidence, x_rel: float, y_rel: float):
-        """像素判定：由证据中的 checks 指定采样点与期望色，缺证据返回 None（不猜）。"""
+    def hit_check_frame(self, evidence, x_rel: float, y_rel: float, frame, rect):
+        """在调用方给定的同一帧/同一矩形上做像素判定；缺证据或缺帧返回 None（不猜）。"""
         checks = (evidence or {}).get("pixel_checks") or {}
         key = "%.4f,%.4f" % (float(x_rel), float(y_rel))
         spec = checks.get(key)
-        if not isinstance(spec, dict):
-            return None
-        frame = self.screenshot()
-        rect = self.video_rect()
-        if not frame or not rect:
+        if not isinstance(spec, dict) or not frame or not rect:
             return None
         return _sample_matches(frame, rect, float(x_rel), float(y_rel), spec)
+
+    def hit_check(self, evidence, x_rel: float, y_rel: float):
+        """兼容单点调用：自行取一帧，语义与 hit_check_frame 一致。"""
+        return self.hit_check_frame(evidence, x_rel, y_rel, self.screenshot(), self.video_rect())
+
+
+def _rel_to_pixel(rect, x_rel: float, y_rel: float) -> tuple[int, int]:
+    """与 GameLoginDriver.click_rel 完全同一套映射：矩形原点 + 相对偏移 × 矩形尺寸。
+
+    旧实现用 x_rel * image.width，一旦视频区有偏移/letterbox 就会读到矩形外的像素。
+    """
+    x0, y0, w, h = rect
+    return int(round(x0 + x_rel * w)), int(round(y0 + y_rel * h))
 
 
 def _sample_matches(frame: bytes, rect, x_rel: float, y_rel: float, spec: dict) -> bool | None:
@@ -222,9 +231,7 @@ def _sample_matches(frame: bytes, rect, x_rel: float, y_rel: float, spec: dict) 
         image = Image.open(io.BytesIO(frame)).convert("RGB")
     except Exception:
         return None
-    x0, y0, w, h = rect
-    px = int(round(x_rel * image.width))
-    py = int(round(y_rel * image.height))
+    px, py = _rel_to_pixel(rect, x_rel, y_rel)
     if not (0 <= px < image.width and 0 <= py < image.height):
         return None
     actual = image.getpixel((px, py))

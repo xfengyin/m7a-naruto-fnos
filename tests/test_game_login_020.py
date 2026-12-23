@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from engine.game_login import (
     EVIDENCE_VERSION,
@@ -28,11 +32,59 @@ def _evidence():
                    "selected_check_rel": [0.2, 0.6]}
             for name in PLATFORMS
         },
-        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
+        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked",
+                      "checked_check_rel": [0.18, 0.84]},
         "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.4]},
         "main_screen": {"features": ["邮箱", "宝箱", "签到"]},
-        "pixel_checks": {"0.5000,0.4000": {"rgb": [255, 255, 255], "tolerance": 10}},
+        # 必须覆盖运行时全部采样点：四平台 selected_check_rel、协议 checked_check_rel、二维码。
+        "pixel_checks": {
+            "0.2000,0.6000": {"rgb": [255, 255, 255], "tolerance": 10},
+            "0.1800,0.8400": {"rgb": [0, 0, 0], "tolerance": 10},
+            "0.5000,0.4000": {"rgb": [255, 255, 255], "tolerance": 10},
+        },
     }
+
+
+def _load_generator():
+    path = Path(__file__).resolve().parents[1] / "tools" / "gen_game_login_evidence.py"
+    spec = importlib.util.spec_from_file_location("gen_game_login_evidence", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_generator_rejects_missing_pixel_coverage(tmp_path: Path) -> None:
+    """生成器与引擎必须用同一套覆盖要求：缺任一运行时采样点即拒绝。"""
+    gen = _load_generator()
+    for label, key in (("platform", "0.2000,0.6000"),
+                       ("agreement", "0.1800,0.8400"),
+                       ("qr", "0.5000,0.4000")):
+        payload = _evidence()
+        del payload["source"]
+        payload["pixel_checks"].pop(key)
+        with pytest.raises(gen.EvidenceRejected) as exc:
+            gen.validate_evidence(payload, frame_path=None)
+        assert exc.value.reason.startswith("pixel_check_missing"), label
+
+
+def test_generator_accepts_full_coverage_and_writes_checked_check_rel(tmp_path: Path) -> None:
+    gen = _load_generator()
+    frame = tmp_path / "frame.bin"
+    frame.write_bytes(b"frame-bytes")
+    digest = hashlib.sha256(b"frame-bytes").hexdigest()
+    payload = _evidence()
+    payload["sha256"] = digest
+    payload["source"] = {
+        "captured_at": "2026-12-23T17:00:00+08:00",
+        "frame_sha256": digest,
+        "frame_size": [1280, 577],
+        "operator": "qa",
+        "safety_confirmed": True,
+    }
+    target = gen.generate(payload, frame_path=frame, out_dir=tmp_path / "out")
+    data = json.loads(Path(target).read_text(encoding="utf-8"))
+    assert data["agreement"]["checked_check_rel"] == [0.18, 0.84]
+    assert load_evidence(tmp_path / "out") is not None
 
 
 def test_missing_or_invalid_evidence_fails_closed(tmp_path: Path) -> None:
@@ -49,6 +101,22 @@ def test_missing_or_invalid_evidence_fails_closed(tmp_path: Path) -> None:
     assert evidence_status(tmp_path) == (False, "game_login_evidence_unavailable")
     (tmp_path / "game_login_evidence.json").write_text(json.dumps(_evidence()), encoding="utf-8")
     assert evidence_status(tmp_path) == (True, "evidence_ready")
+
+
+def test_evidence_requires_pixel_checks_cover_runtime_samples(tmp_path: Path) -> None:
+    """证据必须覆盖运行时真正查表的采样点，否则会静默恒为 None（永不放行）。"""
+    cases = {
+        "platform": "0.2000,0.6000",   # 四平台 selected_check_rel
+        "agreement": "0.1800,0.8400",  # 协议 checked_check_rel
+        "qr": "0.5000,0.4000",         # 二维码 visible_check_rel
+    }
+    for label, key in cases.items():
+        bad = _evidence()
+        bad["pixel_checks"].pop(key)
+        assert key not in bad["pixel_checks"] and bad["pixel_checks"], label
+        (tmp_path / "game_login_evidence.json").write_text(json.dumps(bad), encoding="utf-8")
+        assert load_evidence(tmp_path) is None, label
+        assert evidence_status(tmp_path) == (False, "game_login_evidence_unavailable"), label
 
 
 def test_classify_screen_is_conservative() -> None:
