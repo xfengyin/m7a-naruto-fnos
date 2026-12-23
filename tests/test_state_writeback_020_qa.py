@@ -270,9 +270,16 @@ class _FakeOcr:
 
 
 def _runner_result(tmp_path: Path, monkeypatch, *, ocr, transport=None,
-                   auth: bool = True, evidence: dict | None = None) -> tuple[int, dict]:
-    """走 runner 的 game 分支（不连真机：驱动构造被替换为假传输/假 OCR）。"""
+                   auth: bool = True, evidence: dict | None = None,
+                   clock: "Clock | None" = None) -> tuple[int, dict]:
+    """走 runner 的 game 分支（不连真机：驱动构造被替换为假传输/假 OCR）。
+
+    runner 构造 GameLoginRuntime 时不传时钟，这里用子类补上可控 clock/sleep：
+    等待判据与生产完全一致（帧数/时长/超时），只是不消耗真实时间；
+    否则 scan_timeout=1800 会真的等满 1800 秒。
+    """
     from engine.game_login import GameLoginDriver
+    from engine import game_login as game_login_mod
     from engine.task import runner as runner_mod
     from engine.task.flow import ROUND_BLOCKED
 
@@ -295,7 +302,20 @@ def _runner_result(tmp_path: Path, monkeypatch, *, ocr, transport=None,
             return True
 
     tr = transport or _FakeTransport()
+    fake_clock = clock or Clock()
+    real_runtime = game_login_mod.GameLoginRuntime
+
+    class _VirtualClockRuntime(real_runtime):
+        """真实 Runtime 代码 + 虚拟时钟；不放宽任何判据。"""
+
+        def __init__(self, evidence, driver, *, platform, authorized, **kwargs):
+            kwargs.setdefault("clock", fake_clock)
+            kwargs.setdefault("sleep", fake_clock.sleep)
+            super().__init__(evidence, driver, platform=platform,
+                             authorized=authorized, **kwargs)
+
     monkeypatch.setenv("NARUTO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(game_login_mod, "GameLoginRuntime", _VirtualClockRuntime)
     monkeypatch.setattr(runner_mod, "resolve_executor", lambda *a, **k: Exec())
     monkeypatch.setattr(runner_mod, "build_pipeline",
                         lambda *a, **k: (_ for _ in ()).throw(
