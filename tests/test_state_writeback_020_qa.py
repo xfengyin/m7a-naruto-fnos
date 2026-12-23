@@ -40,10 +40,16 @@ def _evidence() -> dict:
                    "selected_check_rel": [0.2, 0.68]}
             for name in PLATFORMS
         },
-        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
+        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked",
+                      "checked_check_rel": [0.16, 0.84]},
         "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.5]},
         "main_screen": {"features": ["邮箱", "宝箱", "签到"]},
-        "pixel_checks": {"0.1600,0.8600": {"rgb": [255, 255, 255]}},
+        "pixel_checks": {
+            "0.1600,0.8600": {"rgb": [255, 255, 255]},
+            "0.2000,0.6800": {"rgb": [1, 2, 3]},
+            "0.1600,0.8400": {"rgb": [1, 2, 3]},
+            "0.5000,0.5000": {"rgb": [1, 2, 3]},
+        },
         "source": {
             "captured_at": "2026-12-23T00:00:00Z",
             "frame_sha256": "b" * 64,

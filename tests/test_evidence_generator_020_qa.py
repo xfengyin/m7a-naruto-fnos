@@ -51,12 +51,19 @@ def _draft(frame: Path) -> dict:
             }
             for i, name in enumerate(PLATFORMS)
         },
-        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
+        "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked",
+                      "checked_check_rel": [0.16, 0.84]},
         "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.5]},
         "main_screen": {"features": ["邮箱", "宝箱"]},
         "pixel_checks": {
             "0.1600,0.8600": {"rgb": [255, 255, 255]},
             "0.5000,0.5000": {"rgb": [0, 0, 0]},
+            # 新契约（后端 4db4bf5）：必须覆盖运行时全部采样键
+            "0.2000,0.6800": {"rgb": [1, 2, 3]},
+            "0.3000,0.6800": {"rgb": [1, 2, 3]},
+            "0.4000,0.6800": {"rgb": [1, 2, 3]},
+            "0.5000,0.6800": {"rgb": [1, 2, 3]},
+            "0.1600,0.8400": {"rgb": [1, 2, 3]},
         },
         "sha256": digest,
         "source": {
@@ -185,6 +192,37 @@ def test_rejects_unconfirmed_security_stance(frame: Path, tmp_path: Path) -> Non
     draft = _draft(frame)
     del draft["source"]["safety_confirmed"]
     _assert_rejected(draft, frame, tmp_path, "security_check_unconfirmed")
+
+
+def test_rejects_missing_pixel_coverage_keys(frame: Path, tmp_path: Path) -> None:
+    """后端 4db4bf5 新契约：pixel_checks 必须覆盖运行时全部采样键，缺一即拒。"""
+    out = tmp_path / "out"
+
+    def _reason(draft: dict) -> str:
+        with pytest.raises(gen.EvidenceRejected) as exc:
+            gen.generate(draft, frame_path=frame, out_dir=out)
+        assert not (out / gen.EVIDENCE_FILENAME).exists()
+        return exc.value.reason
+
+    # 缺平台选中态采样键（android_wechat 的 selected_check_rel = [0.3, 0.68]）
+    draft = _draft(frame)
+    del draft["pixel_checks"]["0.3000,0.6800"]
+    assert _reason(draft) == "pixel_check_missing:platform:android_wechat"
+
+    # 缺协议勾选态采样键
+    draft = _draft(frame)
+    del draft["pixel_checks"]["0.1600,0.8400"]
+    assert _reason(draft) == "pixel_check_missing:agreement"
+
+    # 缺二维码可见性采样键
+    draft = _draft(frame)
+    del draft["pixel_checks"]["0.5000,0.5000"]
+    assert _reason(draft) == "pixel_check_missing:qr"
+
+    # 协议采样点整段缺失（更早的 schema 校验先拦住）
+    draft = _draft(frame)
+    del draft["agreement"]["checked_check_rel"]
+    _assert_rejected(draft, frame, tmp_path, "agreement_checked_check_rel_invalid")
 
 
 def test_rejects_missing_source_or_hash_mismatch(frame: Path, tmp_path: Path) -> None:
