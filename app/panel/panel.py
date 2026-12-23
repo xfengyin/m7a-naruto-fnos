@@ -1094,16 +1094,42 @@ def _save_request_log(data):
     os.chmod(path, 0o600)
 
 
-def idempotent_write(action, request_id, payload):
-    """按 (request_id, action, payload) 去重；返回 (duplicate, previous_result)。
+def _request_error(status, error):
+    return status, {"ok": False, "error": error}
 
-    重复 request_id + 相同负载 → 复用上次结果，不再执行动作；
-    重复 request_id + 不同负载 → 抛 ValueError("request_id_conflict")。
-    """
-    if not isinstance(request_id, str) or not request_id.strip():
-        raise ValueError("request_id_required")
+
+def _json_body(body):
+    try:
+        data = json.loads(body or "{}")
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _validate_request_id(request_id):
+    """参数类错误一律 400；返回 (status, body) 表示拒绝，None 表示通过。"""
+    if request_id is None:
+        return _request_error(400, "request_id_required")
+    if not isinstance(request_id, str):
+        return _request_error(400, "request_id_invalid")
+    if not request_id.strip():
+        return _request_error(400, "request_id_required")
     if len(request_id) > 128:
-        raise ValueError("request_id_invalid")
+        return _request_error(400, "request_id_invalid")
+    return None
+
+
+def run_idempotent(action, request_id, payload, execute):
+    """统一写接口幂等入口；返回 (status, body)。
+
+    - 缺/非法 request_id → 400
+    - 同 id 不同负载 → 409 request_id_payload_mismatch
+    - 同 id 执行中 → 409 request_in_progress（不阻塞、不 sleep）
+    - 同 id 已完成 → 原 status + 原 body，顶层追加 idempotent_replay=true
+    """
+    rejected = _validate_request_id(request_id)
+    if rejected is not None:
+        return rejected
     fingerprint = json.dumps({"action": action, "payload": payload},
                              ensure_ascii=False, sort_keys=True)
     with _WRITE_LOCK:
@@ -1111,23 +1137,65 @@ def idempotent_write(action, request_id, payload):
         previous = log.get(request_id)
         if isinstance(previous, dict):
             if previous.get("fingerprint") != fingerprint:
-                raise ValueError("request_id_conflict")
-            return True, previous.get("result")
-        result = {"action": action, "fingerprint": fingerprint, "at": now_text()}
-        log[request_id] = result
+                return _request_error(409, "request_id_payload_mismatch")
+            if previous.get("state") != "done":
+                return _request_error(409, "request_in_progress")
+            body = dict(previous.get("body") or {})
+            body["idempotent_replay"] = True
+            return int(previous.get("status") or 200), body
+        log[request_id] = {"action": action, "fingerprint": fingerprint,
+                           "state": "in_flight", "at": now_text()}
         if len(log) > 500:
             for key in list(log)[: len(log) - 500]:
                 log.pop(key, None)
         _save_request_log(log)
-        return False, None
-
-
-def record_request_result(request_id, result):
+    try:
+        status, body = execute()
+    except Exception:
+        with _WRITE_LOCK:
+            log = _request_log()
+            log.pop(request_id, None)
+            _save_request_log(log)
+        raise
     with _WRITE_LOCK:
         log = _request_log()
         item = log.get(request_id)
         if isinstance(item, dict):
-            item["result"] = result
+            item.update({"state": "done", "status": status, "body": body})
+            _save_request_log(log)
+    return status, body
+
+
+def idempotent_write(action, request_id, payload):
+    """兼容旧调用的薄封装：只做去重登记，返回 (duplicate, previous_body)。"""
+    rejected = _validate_request_id(request_id)
+    if rejected is not None:
+        raise ValueError(rejected[1]["error"])
+    fingerprint = json.dumps({"action": action, "payload": payload},
+                             ensure_ascii=False, sort_keys=True)
+    with _WRITE_LOCK:
+        log = _request_log()
+        previous = log.get(request_id)
+        if isinstance(previous, dict):
+            if previous.get("fingerprint") != fingerprint:
+                raise ValueError("request_id_payload_mismatch")
+            if previous.get("state") != "done":
+                raise ValueError("request_in_progress")
+            body = dict(previous.get("body") or {})
+            body["idempotent_replay"] = True
+            return True, body
+        log[request_id] = {"action": action, "fingerprint": fingerprint,
+                           "state": "in_flight", "at": now_text()}
+        _save_request_log(log)
+        return False, None
+
+
+def record_request_result(request_id, result, status=200):
+    with _WRITE_LOCK:
+        log = _request_log()
+        item = log.get(request_id)
+        if isinstance(item, dict):
+            item.update({"state": "done", "status": status, "body": result})
             _save_request_log(log)
 
 
@@ -3040,210 +3108,122 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_text(400, error)
             return
         if path == "/api/account/start/login":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
+            payload = _json_body(body)
             mode = str(payload.get("mode") or "login")
             if mode not in ("login", "relogin"):
                 self.send_json(400, {"ok": False, "error": "invalid_mode"})
                 return
-            try:
-                duplicate, previous = idempotent_write("start_login", payload.get("request_id"),
-                                                       {"mode": mode})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                ok, error = account_relogin() if mode == "relogin" else prelogin()
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+
+            def _do_start():
+                with _WRITE_LOCK:
+                    ok, error = account_relogin() if mode == "relogin" else prelogin()
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("start_login", payload.get("request_id"),
+                                            {"mode": mode}, _do_start)
+            self.send_json(status, result)
             return
         if path == "/api/account/start/clear":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
-            try:
-                duplicate, previous = idempotent_write("start_clear", payload.get("request_id"), {})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                ok, error = account_clear()
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+            payload = _json_body(body)
+
+            def _do_clear():
+                with _WRITE_LOCK:
+                    ok, error = account_clear()
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("start_clear", payload.get("request_id"), {}, _do_clear)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/preferred-platform":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
+            payload = _json_body(body)
             platform = str(payload.get("platform") or "")
-            try:
-                duplicate, previous = idempotent_write("game_preferred_platform",
-                                                       payload.get("request_id"),
-                                                       {"platform": platform})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                ok, error = set_preferred_platform(platform)
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+
+            def _do_platform():
+                with _WRITE_LOCK:
+                    ok, error = set_preferred_platform(platform)
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("game_preferred_platform", payload.get("request_id"),
+                                            {"platform": platform}, _do_platform)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/authorization":
-            try:
-                data = json.loads(body or "{}") or {}
-            except Exception:
-                data = {}
-            try:
-                duplicate, previous = idempotent_write(
-                    "game_authorize", data.get("request_id"),
-                    {"platform": data.get("platform"),
-                     "agree_protocol": data.get("agree_protocol") is True})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(data.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+            data = _json_body(body)
+            agree = data.get("agree_protocol") is True
+
+            def _do_authorize():
+                with _WRITE_LOCK:
+                    ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("game_authorize", data.get("request_id"),
+                                            {"platform": data.get("platform"),
+                                             "agree_protocol": agree}, _do_authorize)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/authorization/revoke":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
-            try:
-                duplicate, previous = idempotent_write("game_revoke", payload.get("request_id"), {})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                revoke_game_click()
-            result = {"ok": True}
-            record_request_result(payload.get("request_id"), result)
-            self.send_json(200, result)
+            payload = _json_body(body)
+
+            def _do_revoke():
+                with _WRITE_LOCK:
+                    revoke_game_click()
+                return 200, {"ok": True}
+
+            status, result = run_idempotent("game_revoke", payload.get("request_id"), {}, _do_revoke)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/login":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
-            try:
-                duplicate, previous = idempotent_write("game_login", payload.get("request_id"), {})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            if task_snapshot().get("status") == "running":
-                result = {"ok": False, "error": "task_running"}
-                record_request_result(payload.get("request_id"), result)
-                self.send_json(409, result)
-                return
-            if not _profile_has_login():
-                result = {"ok": False, "error": "start_login_required"}
-                record_request_result(payload.get("request_id"), result)
-                self.send_json(409, result)
-                return
-            with _WRITE_LOCK:
-                ok, error = start_task("game")
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+            payload = _json_body(body)
+
+            def _do_game_login():
+                with _WRITE_LOCK:
+                    if task_snapshot().get("status") == "running":
+                        return 409, {"ok": False, "error": "task_running"}
+                    if not _profile_has_login():
+                        return 409, {"ok": False, "error": "start_login_required"}
+                    ok, error = start_task("game")
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("game_login", payload.get("request_id"), {},
+                                            _do_game_login)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/relogin":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
-            try:
-                duplicate, previous = idempotent_write("game_relogin", payload.get("request_id"), {})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                stop_task()
-                state = load_game_state()
-                state.update({
-                    "authenticated": False,
-                    "next_entry_requires_reverify": False,
-                    "checked_at": None,
-                    "main_screen_confirmed_by": None,
-                    "reason": "relogin_requested",
-                })
-                _write_game_state(state)
-                ok, error = start_task("game")
-            result = {"ok": True} if ok else {"ok": False, "error": error}
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+            payload = _json_body(body)
+
+            def _do_game_relogin():
+                with _WRITE_LOCK:
+                    stop_task()
+                    state = load_game_state()
+                    state.update({
+                        "authenticated": False,
+                        "next_entry_requires_reverify": False,
+                        "checked_at": None,
+                        "main_screen_confirmed_by": None,
+                        "reason": "relogin_requested",
+                    })
+                    _write_game_state(state)
+                    ok, error = start_task("game")
+                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+            status, result = run_idempotent("game_relogin", payload.get("request_id"), {},
+                                            _do_game_relogin)
+            self.send_json(status, result)
             return
         if path == "/api/account/game/clear":
-            try:
-                payload = json.loads(body or "{}") or {}
-            except Exception:
-                payload = {}
-            try:
-                duplicate, previous = idempotent_write("game_clear", payload.get("request_id"), {})
-            except ValueError as exc:
-                self.send_json(409, {"ok": False, "error": str(exc)})
-                return
-            if duplicate:
-                self.send_json(200, previous or {"ok": True})
-                return
-            with _WRITE_LOCK:
-                stop_task()
-                ok, error = clear_game_login_state()
-            result = ({"ok": True, "next_entry_requires_reverify": True} if ok
-                      else {"ok": False, "error": error})
-            record_request_result(payload.get("request_id"), result)
-            if ok:
-                self.send_json(200, result)
-            else:
-                self.send_json(400, result)
+            payload = _json_body(body)
+
+            def _do_game_clear():
+                with _WRITE_LOCK:
+                    stop_task()
+                    ok, error = clear_game_login_state()
+                if ok:
+                    return 200, {"ok": True, "next_entry_requires_reverify": True}
+                return 400, {"ok": False, "error": error}
+
+            status, result = run_idempotent("game_clear", payload.get("request_id"), {},
+                                            _do_game_clear)
+            self.send_json(status, result)
             return
         if path == "/api/account/prelogin":
             ok, error = prelogin()

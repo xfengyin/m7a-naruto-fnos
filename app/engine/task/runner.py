@@ -151,7 +151,7 @@ def main() -> int:
                 surface_run(data_dir, result)
                 return 3
             # MFA 任务层门禁：两道登录门 + 稳定主界面确认前不得启动任务流水线。
-            from engine.mfa_gate import evaluate as mfa_gate  # noqa: PLC0415
+            from engine.mfa_gate import can_start_mfa  # noqa: PLC0415
 
             main_state = {}
             try:
@@ -160,10 +160,12 @@ def main() -> int:
                     main_state = raw
             except (OSError, ValueError):
                 main_state = {}
-            allowed, gate_reason = mfa_gate(
-                start_ok=True,
-                game_ok=main_state.get("authenticated") is True,
+            allowed, gate_reason = can_start_mfa(
+                start_login_ok=True,
+                game_login_ok=main_state.get("authenticated") is True,
                 main_screen_stable=main_state.get("main_screen_confirmed_by") == "ocr_stable",
+                security=False,
+                screen="main_screen",
                 task=task,
             )
             if not allowed:
