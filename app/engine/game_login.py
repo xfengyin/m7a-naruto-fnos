@@ -66,6 +66,8 @@ def _validate_evidence(data) -> dict | None:
         return None
     if not isinstance(agreement.get("checked_check"), str) or not agreement["checked_check"].strip():
         return None
+    if not _valid_rel(agreement.get("checked_check_rel")):
+        return None
     if not isinstance(data.get("qr"), dict) or not str(data["qr"].get("visible_check") or "").strip():
         return None
     if not _valid_rel(data["qr"].get("visible_check_rel")):
@@ -76,11 +78,23 @@ def _validate_evidence(data) -> dict | None:
     features = main.get("features")
     if not isinstance(features, list) or len(features) < 2:
         return None
-    if not isinstance(data.get("pixel_checks"), dict) or not data["pixel_checks"]:
+    checks = data.get("pixel_checks")
+    if not isinstance(checks, dict) or not checks:
         return None
+    # 运行时按 "%.4f,%.4f" 精确查表；证据必须覆盖每个实际采样点，否则会静默恒为 None。
+    required = [options[name]["selected_check_rel"] for name in PLATFORMS]
+    required.append(agreement["checked_check_rel"])
+    required.append(data["qr"]["visible_check_rel"])
+    for rel in required:
+        if not isinstance(checks.get(_check_key(rel)), dict):
+            return None
     if not str(data.get("source") or "").strip() or not str(data.get("sha256") or "").strip():
         return None
     return data
+
+
+def _check_key(rel) -> str:
+    return "%.4f,%.4f" % (float(rel[0]), float(rel[1]))
 
 
 def evidence_status(data_dir: Path) -> tuple[bool, str]:
@@ -264,9 +278,11 @@ class GameLoginDriver:
         main_hits = sum(1 for word in MAIN_FEATURES if word in joined)
         if main_hits >= 2:
             return {"screen": "main_screen", "qr_visible": False}
-        platform_selected = self._selected_platform()
-        agreement_checked = self._agreement_checked()
-        qr_visible = self._qr_visible()
+        # 单帧采样：本轮所有像素判定都复用这一帧与同一矩形，避免拼出跨帧矛盾状态。
+        sampler = self._sampler(frame, rect)
+        platform_selected = self._selected_platform(sampler)
+        agreement_checked = self._agreement_checked(sampler)
+        qr_visible = self._qr_visible(sampler)
         if qr_visible:
             return {"screen": "qr_wait", "platform_selected": platform_selected,
                     "agreement_checked": agreement_checked, "qr_visible": True}
@@ -278,27 +294,40 @@ class GameLoginDriver:
                     "agreement_checked": agreement_checked, "qr_visible": False}
         return {"screen": "unknown"}
 
-    def _hit_rel(self, x_rel: float, y_rel: float) -> bool | None:
-        """在候选相对点上做像素判定；无法判定返回 None（不猜）。"""
-        try:
-            return self.transport.hit_check(self.evidence, x_rel, y_rel)
-        except Exception:
-            return None
+    def _sampler(self, frame, rect):
+        """返回「同一帧」采样函数：传输层支持单帧判定时优先用它，否则回退单点接口。"""
+        probe = getattr(self.transport, "hit_check_frame", None)
+        if callable(probe):
+            return lambda x_rel, y_rel: probe(self.evidence, x_rel, y_rel, frame, rect)
 
-    def _selected_platform(self) -> str | None:
+        def fallback(x_rel: float, y_rel: float):
+            try:
+                return self.transport.hit_check(self.evidence, x_rel, y_rel)
+            except Exception:
+                return None
+
+        return fallback
+
+    def _selected_platform(self, sampler) -> str | None:
         options = self.evidence.get("platform_options") or {}
-        selected = [name for name, item in options.items()
-                    if self._hit_rel(*item.get("selected_check_rel", item["click_rel"])) is True]
+        selected = []
+        for name, item in options.items():
+            rel = item.get("selected_check_rel")
+            if not rel:
+                continue
+            if sampler(*rel) is True:
+                selected.append(name)
         return selected[0] if len(selected) == 1 else None
 
-    def _agreement_checked(self) -> bool:
+    def _agreement_checked(self, sampler) -> bool:
         agreement = self.evidence.get("agreement") or {}
-        return self._hit_rel(*agreement["click_rel"]) is True
+        rel = agreement.get("checked_check_rel")
+        return bool(rel) and sampler(*rel) is True
 
-    def _qr_visible(self) -> bool:
+    def _qr_visible(self, sampler) -> bool:
         qr = self.evidence.get("qr") or {}
-        check = qr.get("visible_check_rel")
-        return bool(check) and self._hit_rel(*check) is True
+        rel = qr.get("visible_check_rel")
+        return bool(rel) and sampler(*rel) is True
 
     # ---- 动作 ----
     def click_rel(self, x_rel: float, y_rel: float) -> bool:
