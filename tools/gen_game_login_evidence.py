@@ -11,11 +11,13 @@
 1. verified 必须是 bool True（字符串 "true"/"candidate" 一律拒绝）
 2. version 必须等于 EVIDENCE_VERSION（game-login-evidence-v1）
 3. 四平台（PLATFORMS）必须齐全，每个 click_rel 必须是 0–1 归一化的两个数
-4. 每个平台必须有非空 selected_check（选中态判定特征）
+4. 每个平台必须有非空 selected_check（选中态判定特征）与 selected_check_rel（选中态像素采样点）
 5. 协议 click_rel 必须是 0–1 归一化坐标，checked_check 非空
-6. qr.visible_check 非空
+6. qr.visible_check 非空，且 visible_check_rel 是 0–1 归一化采样点
 7. main_screen.features 至少 2 个非空特征
+7b. pixel_checks 非空：每个采样点（"x,y" 四位小数）对应 {"rgb": [r,g,b], tol?}
 8. source 必须完整：captured_at / frame_sha256 / frame_size / operator / safety_confirmed
+8b. 顶层 sha256 必须是 64 位小写 hex，并且等于来源帧重算的哈希
 9. 来源帧 sha256 必须与给定的实际帧文件一致（重算比对，不信输入里的哈希）
 10. safety_confirmed 必须为 True —— 即用户已确认该画面无验证码/人机/安全验证
 
@@ -110,6 +112,8 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
             raise EvidenceRejected("platform_click_rel_invalid:" + name)
         if not _non_empty_str(item.get("selected_check")):
             raise EvidenceRejected("platform_selected_check_missing:" + name)
+        if not _is_rel(item.get("selected_check_rel")):
+            raise EvidenceRejected("platform_selected_check_rel_invalid:" + name)
 
     agreement = data.get("agreement")
     if not isinstance(agreement, dict):
@@ -122,6 +126,8 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
     qr = data.get("qr")
     if not isinstance(qr, dict) or not _non_empty_str(qr.get("visible_check")):
         raise EvidenceRejected("qr_visible_check_missing")
+    if not _is_rel(qr.get("visible_check_rel")):
+        raise EvidenceRejected("qr_visible_check_rel_invalid")
 
     main = data.get("main_screen")
     if not isinstance(main, dict):
@@ -130,7 +136,29 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
     if not isinstance(features, list) or len([f for f in features if _non_empty_str(f)]) < 2:
         raise EvidenceRejected("main_screen_features_insufficient")
 
+    pixel_checks = data.get("pixel_checks")
+    if not isinstance(pixel_checks, dict) or not pixel_checks:
+        raise EvidenceRejected("pixel_checks_missing")
+    for key, spec in pixel_checks.items():
+        if not isinstance(key, str) or "," not in key:
+            raise EvidenceRejected("pixel_check_key_invalid")
+        try:
+            px, py = (float(v) for v in key.split(",", 1))
+        except ValueError:
+            raise EvidenceRejected("pixel_check_key_invalid") from None
+        if not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0):
+            raise EvidenceRejected("pixel_check_key_invalid")
+        rgb = (spec or {}).get("rgb") if isinstance(spec, dict) else None
+        if not (isinstance(rgb, list) and len(rgb) == 3
+                and all(type(c) is int and 0 <= c <= 255 for c in rgb)):
+            raise EvidenceRejected("pixel_check_rgb_invalid")
+
     source_checked = validate_source(data.get("source"), frame_path=frame_path)
+    declared = data.get("sha256")
+    if not _non_empty_str(declared):
+        raise EvidenceRejected("evidence_sha256_missing")
+    if declared != source_checked["frame_sha256"]:
+        raise EvidenceRejected("evidence_sha256_mismatch")
     return {
         "verified": True,
         "version": EVIDENCE_VERSION,
@@ -138,6 +166,7 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
             name: {
                 "click_rel": [float(v) for v in options[name]["click_rel"]],
                 "selected_check": options[name]["selected_check"],
+                "selected_check_rel": [float(v) for v in options[name]["selected_check_rel"]],
             }
             for name in PLATFORMS
         },
@@ -145,8 +174,11 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
             "click_rel": [float(v) for v in agreement["click_rel"]],
             "checked_check": agreement["checked_check"],
         },
-        "qr": {"visible_check": qr["visible_check"]},
+        "qr": {"visible_check": qr["visible_check"],
+               "visible_check_rel": [float(v) for v in qr["visible_check_rel"]]},
         "main_screen": {"features": [f for f in features if _non_empty_str(f)]},
+        "pixel_checks": {k: dict(v) for k, v in pixel_checks.items()},
+        "sha256": source_checked["frame_sha256"],
         "source": {
             "captured_at": data["source"]["captured_at"],
             "frame_sha256": source_checked["frame_sha256"],

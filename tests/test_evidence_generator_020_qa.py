@@ -39,19 +39,29 @@ def frame(tmp_path: Path) -> Path:
 def _draft(frame: Path) -> dict:
     import hashlib
 
+    digest = hashlib.sha256(frame.read_bytes()).hexdigest()
     return {
         "verified": True,
         "version": gen.EVIDENCE_VERSION,
         "platform_options": {
-            name: {"click_rel": [0.2 + 0.1 * i, 0.7], "selected_check": "selected-" + name}
+            name: {
+                "click_rel": [0.2 + 0.1 * i, 0.7],
+                "selected_check": "selected-" + name,
+                "selected_check_rel": [0.2 + 0.1 * i, 0.68],
+            }
             for i, name in enumerate(PLATFORMS)
         },
         "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
-        "qr": {"visible_check": "qr-visible"},
+        "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.5]},
         "main_screen": {"features": ["邮箱", "宝箱"]},
+        "pixel_checks": {
+            "0.1600,0.8600": {"rgb": [255, 255, 255]},
+            "0.5000,0.5000": {"rgb": [0, 0, 0]},
+        },
+        "sha256": digest,
         "source": {
             "captured_at": "2026-12-23T00:00:00Z",
-            "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
+            "frame_sha256": digest,
             "frame_size": [1280, 577],
             "operator": "qa",
             "safety_confirmed": True,
@@ -135,6 +145,36 @@ def test_rejects_insufficient_main_screen_features(frame: Path, tmp_path: Path) 
     draft = _draft(frame)
     draft["main_screen"]["features"] = ["邮箱", "  "]
     _assert_rejected(draft, frame, tmp_path, "main_screen_features_insufficient")
+
+
+def test_rejects_missing_pixel_checks_or_check_points(frame: Path, tmp_path: Path) -> None:
+    draft = _draft(frame)
+    del draft["platform_options"]["ios_wechat"]["selected_check_rel"]
+    _assert_rejected(draft, frame, tmp_path, "platform_selected_check_rel_invalid")
+
+    draft = _draft(frame)
+    del draft["qr"]["visible_check_rel"]
+    _assert_rejected(draft, frame, tmp_path, "qr_visible_check_rel_invalid")
+
+    draft = _draft(frame)
+    draft["pixel_checks"] = {}
+    _assert_rejected(draft, frame, tmp_path, "pixel_checks_missing")
+
+    draft = _draft(frame)
+    draft["pixel_checks"]["0.1600,0.8600"] = {"rgb": [255, 255]}
+    _assert_rejected(draft, frame, tmp_path, "pixel_check_rgb_invalid")
+
+    draft = _draft(frame)
+    draft["pixel_checks"]["1.5000,0.8600"] = {"rgb": [255, 255, 255]}
+    _assert_rejected(draft, frame, tmp_path, "pixel_check_key_invalid")
+
+    draft = _draft(frame)
+    del draft["sha256"]
+    _assert_rejected(draft, frame, tmp_path, "evidence_sha256_missing")
+
+    draft = _draft(frame)
+    draft["sha256"] = "d" * 64
+    _assert_rejected(draft, frame, tmp_path, "evidence_sha256_mismatch")
 
 
 def test_rejects_unconfirmed_security_stance(frame: Path, tmp_path: Path) -> None:

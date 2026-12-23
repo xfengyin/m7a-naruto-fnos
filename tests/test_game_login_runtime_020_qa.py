@@ -24,12 +24,16 @@ def _evidence() -> dict:
         "verified": True,
         "version": EVIDENCE_VERSION,
         "platform_options": {
-            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name}
+            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name,
+                   "selected_check_rel": [0.2, 0.68]}
             for name in PLATFORMS
         },
         "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
-        "qr": {"visible_check": "qr-visible"},
+        "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.5]},
         "main_screen": {"features": ["邮箱", "宝箱", "签到"]},
+        "pixel_checks": {"0.1600,0.8600": {"rgb": [255, 255, 255]}},
+        "source": "qa-offline-fixture",
+        "sha256": "a" * 64,
     }
 
 

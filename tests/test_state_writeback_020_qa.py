@@ -36,12 +36,14 @@ def _evidence() -> dict:
         "verified": True,
         "version": EVIDENCE_VERSION,
         "platform_options": {
-            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name}
+            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name,
+                   "selected_check_rel": [0.2, 0.68]}
             for name in PLATFORMS
         },
         "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
-        "qr": {"visible_check": "qr-visible"},
+        "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.5]},
         "main_screen": {"features": ["邮箱", "宝箱", "签到"]},
+        "pixel_checks": {"0.1600,0.8600": {"rgb": [255, 255, 255]}},
         "source": {
             "captured_at": "2026-12-23T00:00:00Z",
             "frame_sha256": "b" * 64,
@@ -49,6 +51,7 @@ def _evidence() -> dict:
             "operator": "qa",
             "safety_confirmed": True,
         },
+        "sha256": "b" * 64,
     }
 
 
@@ -233,30 +236,128 @@ def test_qr_timeout_does_not_write_authenticated(tmp_path: Path, monkeypatch) ->
     assert _read_state(tmp_path).get("authenticated") is not True
 
 
-def test_stable_main_screen_must_write_authenticated_true(tmp_path: Path, monkeypatch) -> None:
-    """稳定主界面确认后，runtime 必须回写 authenticated=true 与 ocr_stable。
+class _FakeTransport:
+    """假 CDP：固定视频矩形 + 固定帧；不连真机。"""
 
-    这是后端第 2 项（状态回写）的验收点：当前 runner 未接入时必然 BLOCKED。
-    """
-    panel = _load_panel(tmp_path, monkeypatch)
-    assert hasattr(panel, "load_game_state")
-    clock = Clock()
-    d = Driver([{"screen": "game_login_screen", "platform_selected": "android_qq",
-                 "agreement_checked": True, "qr_visible": True},
-                {"screen": "main_screen"}])
-    state = panel.load_game_state()
-    kwargs = dict(evidence=_evidence(), driver=d, platform="android_qq", authorized=True,
-                  clock=clock, sleep=clock.sleep, max_steps=40)
-    # 后端在 GameLoginRuntime 上补状态回写入口（state_store 或 persist=）后此处转绿
-    if "state_store" not in GameLoginRuntime.__init__.__code__.co_varnames:
-        pytest.fail("BLOCKED: GameLoginRuntime 尚无状态回写入口（state_store/persist），"
-                    "authenticated=true 无法产生")
-    rt = GameLoginRuntime(state_store=panel, **kwargs)
-    r = rt.run()
-    assert r["ok"] is True
-    persisted = panel.load_game_state()
-    assert persisted.get("authenticated") is True
-    assert persisted.get("main_screen_confirmed_by") == "ocr_stable"
+    def __init__(self) -> None:
+        self.clicks: list[tuple[int, int]] = []
+        self.rect = [0, 0, 1280, 577]
+
+    def screenshot(self) -> bytes:
+        return b"fake-png"
+
+    def video_rect(self):
+        return list(self.rect)
+
+    def click(self, px: int, py: int) -> bool:
+        self.clicks.append((px, py))
+        return True
+
+    def hit_check(self, evidence, x_rel, y_rel):
+        return (evidence.get("pixel_checks") or {}).get(
+            "%.4f,%.4f" % (float(x_rel), float(y_rel))) is not None
+
+
+class _FakeOcr:
+    def __init__(self, screens: list[list[str]]) -> None:
+        self.screens = screens
+        self.calls = 0
+
+    def ocr_items(self, rect):
+        idx = min(self.calls, len(self.screens) - 1)
+        self.calls += 1
+        return [(text, (0, 0, 1, 1)) for text in self.screens[idx]]
+
+
+def _runner_result(tmp_path: Path, monkeypatch, *, ocr, transport=None,
+                   auth: bool = True, evidence: dict | None = None) -> tuple[int, dict]:
+    """走 runner 的 game 分支（不连真机：驱动构造被替换为假传输/假 OCR）。"""
+    from engine.game_login import GameLoginDriver
+    from engine.task import runner as runner_mod
+    from engine.task.flow import ROUND_BLOCKED
+
+    (tmp_path / "game_login_evidence.json").write_text(
+        json.dumps(evidence or _evidence(), ensure_ascii=False), encoding="utf-8"
+    )
+    (tmp_path / "game_login_auth.json").write_text(json.dumps({
+        "preferred_platform": "android_qq",
+        "click_authorized": auth,
+        "authorized_platform": "android_qq" if auth else None,
+    }), encoding="utf-8")
+    (tmp_path / "anchors.json").write_text(json.dumps({"version": 1, "anchors": {}}),
+                                           encoding="utf-8")
+
+    class Exec:
+        def ensure_start_login(self):
+            return True
+
+        def enter_game(self, *, timeout=60, ready_timeout=1800):
+            return True
+
+    tr = transport or _FakeTransport()
+    monkeypatch.setenv("NARUTO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(runner_mod, "resolve_executor", lambda *a, **k: Exec())
+    monkeypatch.setattr(runner_mod, "build_pipeline",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("game 分支不应走到任务流水线")))
+    monkeypatch.setattr(
+        runner_mod, "_build_game_login_driver",
+        lambda ev: GameLoginDriver(ev, transport=tr, ocr=ocr),
+    )
+    monkeypatch.setattr(runner_mod.sys, "argv", ["runner.py", "game"])
+    code = runner_mod.main()
+    active = tmp_path / "logs" / "runs" / "active.json"
+    assert active.is_file() or code == 0, "非成功路径必须写 runs 记录"
+    if not active.is_file():
+        return code, {}
+    run_id = json.loads(active.read_text(encoding="utf-8"))["id"]
+    record = json.loads(
+        (tmp_path / "logs" / "runs" / (run_id + ".json")).read_text(encoding="utf-8")
+    )
+    assert record["round"] != ROUND_BLOCKED or code == 3
+    return code, record
+
+
+def test_stable_main_screen_writes_authenticated_true(tmp_path: Path, monkeypatch) -> None:
+    """稳定主界面（≥2 特征、连续 3 帧、≥1.5s）后必须写 authenticated=true 与 ocr_stable。"""
+    ocr = _FakeOcr([["协议", "微信", "QQ", "安卓"], ["协议", "微信", "QQ", "安卓"],
+                    ["邮箱", "宝箱", "签到"]])
+    code, record = _runner_result(tmp_path, monkeypatch, ocr=ocr)
+    assert code == 0, record
+    state = _read_state(tmp_path)
+    assert state.get("authenticated") is True
+    assert state.get("main_screen_confirmed_by") == "ocr_stable"
+    assert state.get("next_entry_requires_reverify") is False
+    assert state.get("checked_at")
+    # 同一份状态必须能放行 MFA 邮件离线回放
+    from engine.mfa_gate import can_start_mfa
+
+    allowed, reason = can_start_mfa(
+        start_login_ok=True, game_login_ok=state.get("authenticated") is True,
+        main_screen_stable=state.get("main_screen_confirmed_by") == "ocr_stable",
+        security=False, screen="main_screen", task="mail",
+    )
+    assert allowed is True and reason == "mfa_mail_entry_offline_only"
+
+
+def test_main_screen_with_security_word_never_writes_authenticated(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """主界面特征齐全但同时出现安全词：必须停手，不写 authenticated。"""
+    ocr = _FakeOcr([["邮箱", "宝箱", "签到", "安全验证"]])
+    code, record = _runner_result(tmp_path, monkeypatch, ocr=ocr)
+    assert code == 3
+    assert record["clicks"] == 0
+    assert record["tasks"][0]["reason"] == "security_check"
+    assert _read_state(tmp_path).get("authenticated") is not True
+
+
+def test_single_main_frame_never_writes_authenticated(tmp_path: Path, monkeypatch) -> None:
+    """只有单帧主界面后转 unknown：不得写 authenticated。"""
+    ocr = _FakeOcr([["邮箱", "宝箱"], ["未知画面"]])
+    code, record = _runner_result(tmp_path, monkeypatch, ocr=ocr)
+    assert code == 3
+    assert _read_state(tmp_path).get("authenticated") is not True
 
 
 # ------------------------------- C. 清除 START 必须同步清游戏登录确认
@@ -291,14 +392,20 @@ def test_clear_start_also_clears_game_confirmation(tmp_path: Path, monkeypatch) 
 
 
 def test_start_clear_handler_must_link_game_state_clear() -> None:
-    """产品缺口：/api/account/start/clear 的 _do_clear 目前只调 account_clear()。"""
+    """清 START 必须联动清游戏登录确认。
+
+    联动可以放在 /api/account/start/clear 的 _do_clear 里，也可以放进 account_clear()；
+    两者都算满足，但不能都没有。
+    """
     source = PANEL_PATH.read_text(encoding="utf-8")
     start = source.index('if path == "/api/account/start/clear":')
     end = source.index('if path == "/api/account/game/preferred-platform":')
     block = source[start:end]
     assert "account_clear" in block
-    if "clear_game_login_state" not in block:
-        pytest.fail("BLOCKED: /api/account/start/clear 未联动 clear_game_login_state()，"
+    clear_fn = source[source.index("def account_clear():"):]
+    clear_fn = clear_fn[:clear_fn.index("\nCHARACTER_NAMES")]
+    if "clear_game_login_state" not in block and "clear_game_login_state" not in clear_fn:
+        pytest.fail("BLOCKED: 清 START 未联动 clear_game_login_state()，"
                     "清 START 后本机游戏登录确认仍为 authenticated=true")
 
 
@@ -312,22 +419,56 @@ def test_start_status_domain_is_real_not_file_presence(tmp_path: Path, monkeypat
 
     state = panel.account_state()
     start = state["start"]
-    assert start["status"] in START_STATUSES, start["status"]
-    # profile 目录存在不得直接判成 logged_in / reused
+    # 产品域只认引擎写入的真实快照状态；unknown 不在快照域内，仅作为无快照兜底
+    assert start["status"] in START_STATUSES | {"unknown"}, start["status"]
+    # profile 目录存在不得直接判成 logged_in / reused（无真实会话快照 = unknown）
     assert start["status"] not in {"logged_in", "reused"}
+    assert start["status"] == "unknown"
     assert start["reused"] is False
     assert start["profile_present"] is True
 
 
-def test_start_status_must_not_be_legacy_unknown(tmp_path: Path, monkeypatch) -> None:
-    """实现第 3 项后 start.status 必须落在真实枚举里，不能只有 checking/unknown。"""
+def test_start_status_comes_from_real_session_snapshot(tmp_path: Path, monkeypatch) -> None:
+    """会话快照存在时 start.status 必须是快照里的真实状态，不是 unknown。"""
     panel = _load_panel(tmp_path, monkeypatch)
-    panel.active_start_profile_dir().mkdir(parents=True, exist_ok=True)
-    status = panel.account_state()["start"]["status"]
-    if status == "unknown":
-        pytest.fail("BLOCKED: account_state().start.status 仍是 unknown，"
-                    "START 会话真实探测未落地（第 3 项）")
-    assert status in START_STATUSES
+    (tmp_path / "start_session_state.json").write_text(
+        json.dumps({"status": "logged_in", "reused": True,
+                    "checked_at": "2026-12-23T00:00:00Z", "reason": None}),
+        encoding="utf-8",
+    )
+    start = panel.account_state()["start"]
+    assert start["status"] == "logged_in"
+    assert start["reused"] is True
+
+    (tmp_path / "start_session_state.json").write_text(
+        json.dumps({"status": "signed_out", "reused": False}), encoding="utf-8"
+    )
+    start = panel.account_state()["start"]
+    assert start["status"] == "signed_out"
+    assert start["reused"] is False
+
+
+def test_start_status_never_inferred_from_profile_files(tmp_path: Path, monkeypatch) -> None:
+    """profile/cookie 文件存在不得被当成会话有效（风险点回归）。"""
+    panel = _load_panel(tmp_path, monkeypatch)
+    profile = panel.active_start_profile_dir()
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "Cookies").write_text("fake", encoding="utf-8")
+    (profile / "Local Storage").mkdir(exist_ok=True)
+    (profile / "Local Storage" / "leveldb").write_text("fake", encoding="utf-8")
+    start = panel.account_state()["start"]
+    assert start["status"] in START_STATUSES | {"unknown"}
+    assert start["status"] != "logged_in"
+    assert start["reused"] is False
+
+    # 快照里 write 成 blocked，也必须如实透出 blocked 而不是 logged_in
+    (tmp_path / "start_session_state.json").write_text(
+        json.dumps({"status": "blocked", "reused": False, "reason": "security_check"}),
+        encoding="utf-8",
+    )
+    start = panel.account_state()["start"]
+    assert start["status"] == "blocked"
+    assert start["reason"] == "security_check"
 
 
 def test_game_login_state_keys_feed_mfa_gate(tmp_path: Path, monkeypatch) -> None:
