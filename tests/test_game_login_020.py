@@ -21,13 +21,17 @@ def _evidence():
     return {
         "verified": True,
         "version": EVIDENCE_VERSION,
+        "source": "qa-controlled-capture",
+        "sha256": "0" * 64,
         "platform_options": {
-            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name}
+            name: {"click_rel": [0.2, 0.7], "selected_check": "selected-" + name,
+                   "selected_check_rel": [0.2, 0.6]}
             for name in PLATFORMS
         },
         "agreement": {"click_rel": [0.16, 0.86], "checked_check": "agreement-checked"},
-        "qr": {"visible_check": "qr-visible"},
+        "qr": {"visible_check": "qr-visible", "visible_check_rel": [0.5, 0.4]},
         "main_screen": {"features": ["邮箱", "宝箱", "签到"]},
+        "pixel_checks": {"0.5000,0.4000": {"rgb": [255, 255, 255], "tolerance": 10}},
     }
 
 

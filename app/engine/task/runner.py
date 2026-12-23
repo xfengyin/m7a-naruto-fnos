@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import date as _date
 from pathlib import Path
 
@@ -36,6 +37,58 @@ def _run_id() -> str:
     import time as _time
 
     return _date.today().strftime("%Y%m%d") + "-" + _time.strftime("%H%M%S")
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _write_game_state(data_dir: Path, state: dict) -> None:
+    """原子写本机游戏登录确认（0600）；只在主界面稳定确认后的成功路径调用。"""
+    path = Path(data_dir) / "game_login_state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+
+
+def _authorized_platform() -> tuple[bool, str | None]:
+    """读取面板持久化的一次性授权：仅授权平台与偏好一致且未撤销才放行。"""
+    data_dir = Path(os.environ.get("NARUTO_DATA_DIR") or ".")
+    auth = _load_json(Path(data_dir) / "game_login_auth.json")
+    platform = auth.get("preferred_platform")
+    if (auth.get("click_authorized") is not True
+            or not platform
+            or auth.get("authorized_platform") != platform):
+        return False, None
+    return True, platform
+
+
+def _build_game_login_driver(evidence: dict):
+    """生产驱动：CDP 传输 + 真机 OCR；任一依赖缺失返回 None（fail-closed）。"""
+    try:
+        from engine.game_login import GameLoginDriver  # noqa: PLC0415
+        from engine.game_login_cdp import CdpTransport  # noqa: PLC0415
+        from engine.task.detector import RapidOcrDetector  # noqa: PLC0415
+    except Exception:
+        return None
+    transport = CdpTransport()
+
+    def frame():
+        return transport.screenshot()
+
+    return GameLoginDriver(evidence, transport=transport,
+                           ocr=RapidOcrDetector(frame_provider=frame))
 
 
 def surface_run(data_dir: Path, result: dict) -> None:
@@ -126,27 +179,46 @@ def main() -> int:
             # 返回后立即进流水线（游戏长时间不操作会被踢出，真机实测）
             print('[runner] 已进入游戏画面 phase=ready reason=canvas_ready')
             if task == "game":
-                from engine.game_login import evidence_status  # noqa: PLC0415
+                from engine.game_login import (  # noqa: PLC0415
+                    GameLoginDriver, GameLoginRuntime, evidence_status, load_evidence,
+                )
 
                 ready, reason = evidence_status(data_dir)
-                if not ready:
-                    print(f'BLOCKED: 游戏内登录门 fail-closed reason={reason}')
-                    result = {
-                        "date": _date.today().isoformat(),
-                        "round": ROUND_BLOCKED,
-                        "clicks": 0,
-                        "tasks": [{"task": "game", "status": "blocked",
-                                   "phase": "game_login", "reason": reason}],
-                    }
-                    surface_run(data_dir, result)
-                    return 3
-                print('BLOCKED: 游戏内登录门证据已存在但自动点击运行器尚未接入 reason=game_login_runtime_unavailable')
+                result = None
+                if ready:
+                    evidence = load_evidence(data_dir)
+                    authorized, platform = _authorized_platform()
+                    if not authorized:
+                        reason = "game_login_not_authorized"
+                    else:
+                        driver = _build_game_login_driver(evidence)
+                        if driver is None:
+                            reason = "game_login_driver_unavailable"
+                        else:
+                            outcome = GameLoginRuntime(
+                                evidence, driver, platform=platform, authorized=True,
+                            ).run()
+                            if outcome.get("ok"):
+                                _write_game_state(data_dir, {
+                                    "authenticated": True,
+                                    "main_screen_confirmed_by": "ocr_stable",
+                                    "checked_at": _now_iso(),
+                                    "evidence_version": evidence.get("version"),
+                                    "evidence_sha256": evidence.get("sha256"),
+                                    "next_entry_requires_reverify": False,
+                                    "reason": None,
+                                })
+                                print('[game_login] 主界面连续稳定帧确认，写入 authenticated=true')
+                                return 0
+                            reason = outcome.get("reason") or "game_login_state_unknown"
+                if reason != "game_login_evidence_unavailable" or not ready:
+                    print(f'BLOCKED: 游戏内登录门未通过 reason={reason}')
                 result = {
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
                     "tasks": [{"task": "game", "status": "blocked",
-                               "phase": "game_login", "reason": "game_login_runtime_unavailable"}],
+                               "phase": "game_login", "reason": reason}],
                 }
                 surface_run(data_dir, result)
                 return 3

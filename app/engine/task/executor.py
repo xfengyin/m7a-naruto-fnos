@@ -59,9 +59,11 @@ class StartCloudExecutor(ClickExecutor):
             os.environ.get("NARUTO_PROFILE_DIR", self.data_dir / "private" / "profiles" / "s2-webpc-6"))
         self._controller: StartCloudController | None = None
         self._login_done = False
+        self.login_reused = False
         self.login_failure = 'login_timeout'
         self._qr_saved = False
         self._qr_saved_at: float | None = None
+        self.login_reused = False
         self._log = lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
@@ -192,7 +194,9 @@ class StartCloudExecutor(ClickExecutor):
 
         # 首次加载和授权回跳均可能没有入口或本人区域；只读等待，不推断成功。
         if ctl.login_ok():
+            self.login_reused = True  # 进闸即已登录：本轮复用了既有会话，无需扫码
             return confirm()
+        self.login_reused = False
         deadline = time.monotonic() + scan_timeout
         relaunch_count = 0
         observing = False
