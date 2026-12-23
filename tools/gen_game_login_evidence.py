@@ -12,10 +12,12 @@
 2. version 必须等于 EVIDENCE_VERSION（game-login-evidence-v1）
 3. 四平台（PLATFORMS）必须齐全，每个 click_rel 必须是 0–1 归一化的两个数
 4. 每个平台必须有非空 selected_check（选中态判定特征）与 selected_check_rel（选中态像素采样点）
-5. 协议 click_rel 必须是 0–1 归一化坐标，checked_check 非空
+5. 协议 click_rel / checked_check_rel 必须是 0–1 归一化坐标，checked_check 非空
 6. qr.visible_check 非空，且 visible_check_rel 是 0–1 归一化采样点
 7. main_screen.features 至少 2 个非空特征
 7b. pixel_checks 非空：每个采样点（"x,y" 四位小数）对应 {"rgb": [r,g,b], tol?}
+    且必须覆盖运行时真正会查表的全部采样点：四个平台的 selected_check_rel、
+    协议 checked_check_rel、二维码 visible_check_rel（缺任一即拒绝）
 8. source 必须完整：captured_at / frame_sha256 / frame_size / operator / safety_confirmed
 8b. 顶层 sha256 必须是 64 位小写 hex，并且等于来源帧重算的哈希
 9. 来源帧 sha256 必须与给定的实际帧文件一致（重算比对，不信输入里的哈希）
@@ -56,6 +58,11 @@ def _is_rel(value) -> bool:
 
 def _non_empty_str(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _check_key(rel) -> str:
+    """与运行时查表完全一致的键格式，避免覆盖率校验与命中判定出现偏差。"""
+    return "%.4f,%.4f" % (float(rel[0]), float(rel[1]))
 
 
 def sha256_file(path: Path) -> str:
@@ -122,6 +129,8 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
         raise EvidenceRejected("agreement_click_rel_invalid")
     if not _non_empty_str(agreement.get("checked_check")):
         raise EvidenceRejected("agreement_checked_check_missing")
+    if not _is_rel(agreement.get("checked_check_rel")):
+        raise EvidenceRejected("agreement_checked_check_rel_invalid")
 
     qr = data.get("qr")
     if not isinstance(qr, dict) or not _non_empty_str(qr.get("visible_check")):
@@ -153,6 +162,15 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
                 and all(type(c) is int and 0 <= c <= 255 for c in rgb)):
             raise EvidenceRejected("pixel_check_rgb_invalid")
 
+    # 覆盖率校验：运行时按 "%.4f,%.4f" 精确查表，缺键会静默恒为 None（永不放行）。
+    for name in PLATFORMS:
+        if _check_key(options[name]["selected_check_rel"]) not in pixel_checks:
+            raise EvidenceRejected("pixel_check_missing:platform:" + name)
+    if _check_key(agreement["checked_check_rel"]) not in pixel_checks:
+        raise EvidenceRejected("pixel_check_missing:agreement")
+    if _check_key(qr["visible_check_rel"]) not in pixel_checks:
+        raise EvidenceRejected("pixel_check_missing:qr")
+
     source_checked = validate_source(data.get("source"), frame_path=frame_path)
     declared = data.get("sha256")
     if not _non_empty_str(declared):
@@ -173,6 +191,7 @@ def validate_evidence(data, *, frame_path: Path | None = None) -> dict:
         "agreement": {
             "click_rel": [float(v) for v in agreement["click_rel"]],
             "checked_check": agreement["checked_check"],
+            "checked_check_rel": [float(v) for v in agreement["checked_check_rel"]],
         },
         "qr": {"visible_check": qr["visible_check"],
                "visible_check_rel": [float(v) for v in qr["visible_check_rel"]]},
