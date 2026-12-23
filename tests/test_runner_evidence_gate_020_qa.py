@@ -60,12 +60,22 @@ def _evidence() -> dict:
     }
 
 
-def _run_game(tmp_path: Path, monkeypatch) -> tuple[int, dict]:
+def _run_game(tmp_path: Path, monkeypatch, *, authorized: bool = False,
+              driver_none: bool = False) -> tuple[int, dict]:
     ex = _FakeExecutor()
     monkeypatch.setenv("NARUTO_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("NARUTO_EXECUTOR", raising=False)
     (tmp_path / "anchors.json").write_text(json.dumps(EMPTY_ANCHORS), encoding="utf-8")
+    if authorized:
+        (tmp_path / "game_login_auth.json").write_text(
+            json.dumps({"preferred_platform": "android_qq", "click_authorized": True,
+                        "authorized_platform": "android_qq"}),
+            encoding="utf-8",
+        )
     monkeypatch.setattr(runner_mod, "resolve_executor", lambda *a, **k: ex)
+    if driver_none:
+        # 生产适配器依赖缺失（CDP/OCR 不可用）：必须返回 driver_unavailable，不得盲点
+        monkeypatch.setattr(runner_mod, "_build_game_login_driver", lambda ev: None)
     monkeypatch.setattr(
         runner_mod,
         "build_pipeline",
@@ -120,21 +130,27 @@ def test_invalid_evidence_still_blocks_with_zero_clicks(
     assert record["tasks"][0]["reason"] == "game_login_evidence_unavailable", label
 
 
-def test_valid_evidence_never_blind_clicks_without_driver(
+def test_valid_evidence_without_authorization_is_not_authorized(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """证据齐备但生产适配器缺失时：仍必须 blocked 且零点击（不得盲点）。"""
+    """第二级门：证据合法但无有效授权 → 固定 game_login_not_authorized 且零点击。"""
     (tmp_path / "game_login_evidence.json").write_text(
         json.dumps(_evidence(), ensure_ascii=False), encoding="utf-8"
     )
     code, record = _run_game(tmp_path, monkeypatch)
     assert code == 3
     assert record["clicks"] == 0
-    reason = record["tasks"][0]["reason"]
-    assert reason in {
-        "game_login_evidence_unavailable",  # 证据通过二次校验但 driver 前置条件不足
-        "game_login_runtime_unavailable",   # 适配器未接入
-        "game_login_driver_unavailable",    # 适配器构造失败（CDP/OCR 依赖缺失）
-        "game_login_probe_failed",          # 适配器接入但探针失败
-        "game_login_not_authorized",        # 未授权
-    }, reason
+    assert record["tasks"][0]["reason"] == "game_login_not_authorized"
+
+
+def test_authorized_but_driver_missing_is_driver_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """第三级门：已授权但生产适配器不可用 → 固定 game_login_driver_unavailable 且零点击。"""
+    (tmp_path / "game_login_evidence.json").write_text(
+        json.dumps(_evidence(), ensure_ascii=False), encoding="utf-8"
+    )
+    code, record = _run_game(tmp_path, monkeypatch, authorized=True, driver_none=True)
+    assert code == 3
+    assert record["clicks"] == 0
+    assert record["tasks"][0]["reason"] == "game_login_driver_unavailable"
