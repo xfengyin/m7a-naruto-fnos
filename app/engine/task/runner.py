@@ -150,6 +150,33 @@ def main() -> int:
                 }
                 surface_run(data_dir, result)
                 return 3
+            # MFA 任务层门禁：两道登录门 + 稳定主界面确认前不得启动任务流水线。
+            from engine.mfa_gate import evaluate as mfa_gate  # noqa: PLC0415
+
+            main_state = {}
+            try:
+                raw = json.loads((data_dir / "game_login_state.json").read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    main_state = raw
+            except (OSError, ValueError):
+                main_state = {}
+            allowed, gate_reason = mfa_gate(
+                start_ok=True,
+                game_ok=main_state.get("authenticated") is True,
+                main_screen_stable=main_state.get("main_screen_confirmed_by") == "ocr_stable",
+                task=task,
+            )
+            if not allowed:
+                print(f'BLOCKED: MFA 任务层未放行 reason={gate_reason}')
+                result = {
+                    "date": _date.today().isoformat(),
+                    "round": ROUND_BLOCKED,
+                    "clicks": 0,
+                    "tasks": [{"task": task, "status": "blocked",
+                               "phase": "mfa_gate", "reason": gate_reason}],
+                }
+                surface_run(data_dir, result)
+                return 3
     detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
         os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
     ) else NullDetector()
