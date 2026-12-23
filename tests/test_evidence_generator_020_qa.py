@@ -189,6 +189,10 @@ def test_rejects_unconfirmed_security_stance(frame: Path, tmp_path: Path) -> Non
     draft["source"]["safety_confirmed"] = False
     _assert_rejected(draft, frame, tmp_path, "security_check_unconfirmed")
 
+    draft = _draft(frame)
+    del draft["source"]["safety_confirmed"]
+    _assert_rejected(draft, frame, tmp_path, "security_check_unconfirmed")
+
 
 def test_rejects_missing_pixel_coverage_keys(frame: Path, tmp_path: Path) -> None:
     """后端 4db4bf5 新契约：pixel_checks 必须覆盖运行时全部采样键，缺一即拒。"""
@@ -219,10 +223,6 @@ def test_rejects_missing_pixel_coverage_keys(frame: Path, tmp_path: Path) -> Non
     draft = _draft(frame)
     del draft["agreement"]["checked_check_rel"]
     _assert_rejected(draft, frame, tmp_path, "agreement_checked_check_rel_invalid")
-
-    draft = _draft(frame)
-    del draft["source"]["safety_confirmed"]
-    _assert_rejected(draft, frame, tmp_path, "security_check_unconfirmed")
 
 
 def test_rejects_missing_source_or_hash_mismatch(frame: Path, tmp_path: Path) -> None:
