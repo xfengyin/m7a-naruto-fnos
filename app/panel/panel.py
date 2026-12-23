@@ -1371,32 +1371,69 @@ def clean_lines(path, count):
     return [ANSI_RE.sub("", line) for line in tail_lines(path, count)]
 
 
+START_SESSION_PATH = DATA / "start_session_state.json"
+START_STATUS_TEXT = {
+    "logged_in": "已登录",
+    "signed_out": "未登录",
+    "checking": "校验中",
+    "authorizing": "待扫码",
+    "blocked": "阻断",
+    "unknown": "待核验",
+}
+GAME_STATUS_TEXT = {
+    "authenticated": "已登录",
+    "blocked": "阻断",
+    "unknown": "待核验",
+}
+
+
+def load_start_session():
+    """真实页面会话快照（由引擎探测写入）；缺失即 unknown，不按 profile 存在推断。"""
+    state = {"status": "unknown", "reused": False, "reason": None, "checked_at": None}
+    raw = read_json(START_SESSION_PATH, None)
+    if isinstance(raw, dict) and raw.get("status") in START_STATUS_TEXT:
+        for key in state:
+            if key in raw:
+                state[key] = raw[key]
+    return state
+
+
 def account_state():
     profile = active_start_profile_dir()
     auth = load_game_auth()
     game_state = load_game_state()
+    session = load_start_session()
     task = task_snapshot()
     active = task.get("status") == "running"
     run = latest_run() or {}
+    start_status = "checking" if active else session["status"]
+    reused = bool(session.get("reused")) and start_status == "logged_in"
+    if reused:
+        start_text = "已登录（会话复用）"
+    else:
+        start_text = START_STATUS_TEXT.get(start_status, "待核验")
+    game_status = "authenticated" if game_state.get("authenticated") is True else "unknown"
+    if game_state.get("reason") and game_status != "authenticated":
+        game_status = "blocked" if game_state.get("reason") == "security_check" else "unknown"
     return {
         "mode": "single",
         "start": {
-            "status": "checking" if active else "unknown",
-            "reused": False,
-            "status_text": "校验中" if active else "待核验",
+            "status": start_status,
+            "reused": reused,
+            "status_text": start_text,
             "account_label": None,
             "method": "qr",
             "profile_present": profile.is_dir(),
-            "checked_at": None,
-            "reason": None,
+            "checked_at": session.get("checked_at"),
+            "reason": session.get("reason"),
             "can_login": not active,
             "can_relogin": not active,
             "can_clear": not active,
         },
         "game": {
-            "status": "authenticated" if game_state.get("authenticated") is True else "unknown",
-            "reused": False,
-            "status_text": "已登录" if game_state.get("authenticated") is True else "待核验",
+            "status": game_status,
+            "reused": bool(game_state.get("authenticated") is True),
+            "status_text": GAME_STATUS_TEXT.get(game_status, "待核验"),
             "account_label": None,
             "platform": None,
             "last_platform": auth.get("preferred_platform"),
@@ -1453,6 +1490,12 @@ def account_clear():
     stop_task()
     if not invalidate_qr():
         return False, "旧二维码未能作废"
+    # 换了 START 账号：本机游戏登录确认必须同步作废，不能继续显示旧的游戏已登录。
+    clear_game_login_state()
+    try:
+        (DATA / "start_session_state.json").unlink(missing_ok=True)
+    except OSError:
+        pass
     profile = active_start_profile_dir()
     if profile.exists():
         try:

@@ -691,7 +691,37 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self.login_block = state
         else:
             self.login_block = 'login_probe_failed'
+        self._record_session_state(state)
         return state is True
+
+    def _record_session_state(self, state) -> None:
+        """把真实页面探测结果写入会话快照（供面板账号页复用判定；不含任何凭据）。"""
+        mapping = {
+            True: 'logged_in',
+            False: 'signed_out',
+            'authorizing': 'authorizing',
+            'security_check': 'blocked',
+            'login_unconfirmed': 'checking',
+            'blocked_by_overlay': 'blocked',
+        }
+        status = mapping.get(state if isinstance(state, str) or state is True else None,
+                             'blocked' if self.login_block else 'unknown')
+        snapshot = {
+            'status': status,
+            'reused': False,
+            'reason': self.login_block,
+            'checked_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+        }
+        try:
+            path = Path(self.data_dir) / 'start_session_state.json'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding='utf-8')
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
     def login_pending(self) -> bool:
         """登录身份已成立但已知登录弹层仍在，仅用于关闭弹层前的放行探测。"""

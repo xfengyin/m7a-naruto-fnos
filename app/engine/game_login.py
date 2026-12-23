@@ -8,6 +8,9 @@ from pathlib import Path
 
 PLATFORMS = ("ios_wechat", "android_wechat", "ios_qq", "android_qq")
 EVIDENCE_VERSION = "game-login-evidence-v1"
+SCREEN_STATES = ("platform_select", "qr_wait", "main_screen", "game_login_screen",
+                 "security_check", "unknown")
+LOGIN_SCREENS = ("platform_select", "game_login_screen")
 PLATFORM_LABELS = {
     "ios_wechat": ("ios", "微信"),
     "android_wechat": ("安卓", "微信"),
@@ -57,17 +60,25 @@ def _validate_evidence(data) -> dict | None:
             return None
         if not isinstance(item.get("selected_check"), str) or not item["selected_check"].strip():
             return None
+        if not _valid_rel(item.get("selected_check_rel")):
+            return None
     if not _valid_rel(agreement.get("click_rel")):
         return None
     if not isinstance(agreement.get("checked_check"), str) or not agreement["checked_check"].strip():
         return None
     if not isinstance(data.get("qr"), dict) or not str(data["qr"].get("visible_check") or "").strip():
         return None
+    if not _valid_rel(data["qr"].get("visible_check_rel")):
+        return None
     main = data.get("main_screen")
     if not isinstance(main, dict):
         return None
     features = main.get("features")
     if not isinstance(features, list) or len(features) < 2:
+        return None
+    if not isinstance(data.get("pixel_checks"), dict) or not data["pixel_checks"]:
+        return None
+    if not str(data.get("source") or "").strip() or not str(data.get("sha256") or "").strip():
         return None
     return data
 
@@ -122,9 +133,9 @@ class StableScreenTracker:
 class GameLoginRuntime:
     """在已校验证据与驱动观测上执行第二道门；任何不确定立即停手。
 
-    driver.observe() 返回固定字段：screen（game_login_screen/main_screen/unknown/
-    security_check）、platform_selected、agreement_checked、qr_visible。真实视觉
-    适配器由独立取证校准后注入；本类不读取/输出 OCR 原文或二维码。
+    driver.observe() 返回固定字段：screen（platform_select/qr_wait/main_screen/
+    game_login_screen/unknown/security_check）、platform_selected、agreement_checked、
+    qr_visible。真实视觉适配器由独立取证校准后注入；本类不读取/输出 OCR 原文或二维码。
     """
 
     def __init__(self, evidence: dict, driver, *, platform: str, authorized: bool,
@@ -154,7 +165,9 @@ class GameLoginRuntime:
 
     def _screen(self, obs: dict) -> str:
         screen = obs.get("screen")
-        return screen if screen in ("game_login_screen", "main_screen", "security_check") else "unknown"
+        if screen in SCREEN_STATES:
+            return screen
+        return "unknown"
 
     def run(self) -> dict:
         if not self.authorized:
@@ -185,7 +198,7 @@ class GameLoginRuntime:
                 self.sleep(self.poll_interval)
                 continue
             self.main.reset()
-            if screen != "game_login_screen":
+            if screen not in LOGIN_SCREENS:
                 self.sleep(self.poll_interval)
                 continue
             login_seen += 1
@@ -216,3 +229,83 @@ class GameLoginRuntime:
             # 二维码只在实时画面等待，不读取/保存/解码；继续等用户扫码后的主界面
             self.sleep(self.poll_interval)
         return self._failed("game_login_state_unknown")
+
+
+class GameLoginDriver:
+    """生产驱动适配器：CDP 截图 + OCR/区域判定 + CDP 真实点击。
+
+    传输层（transport）与识别层（ocr）都可注入，便于 CI 用假帧/假 CDP 验证；
+    生产使用 CdpTransport + RapidOcrDetector。只输出固定枚举，不落盘、不解码二维码。
+    """
+
+    def __init__(self, evidence: dict, *, transport, ocr, clock=time.monotonic) -> None:
+        self.evidence = evidence
+        self.transport = transport
+        self.ocr = ocr
+        self.clock = clock
+
+    # ---- 观测 ----
+    def observe(self) -> dict:
+        frame = self.transport.screenshot()
+        if not frame:
+            return {"screen": "unknown"}
+        rect = self.transport.video_rect()
+        if not rect or rect[2] <= 0 or rect[3] <= 0:
+            return {"screen": "unknown"}
+        x, y, w, h = rect
+        try:
+            items = self.ocr.ocr_items((x, y, w, h))
+        except Exception:
+            return {"screen": "unknown"}
+        texts = [str(text) for text, _box in items]
+        joined = " ".join(texts).lower()
+        if any(word.lower() in joined for word in SECURITY_WORDS):
+            return {"screen": "security_check"}
+        main_hits = sum(1 for word in MAIN_FEATURES if word in joined)
+        if main_hits >= 2:
+            return {"screen": "main_screen", "qr_visible": False}
+        platform_selected = self._selected_platform()
+        agreement_checked = self._agreement_checked()
+        qr_visible = self._qr_visible()
+        if qr_visible:
+            return {"screen": "qr_wait", "platform_selected": platform_selected,
+                    "agreement_checked": agreement_checked, "qr_visible": True}
+        if platform_selected is not None:
+            return {"screen": "platform_select", "platform_selected": platform_selected,
+                    "agreement_checked": agreement_checked, "qr_visible": False}
+        if sum(1 for word in ("微信", "qq") if word in joined) >= 2:
+            return {"screen": "platform_select", "platform_selected": None,
+                    "agreement_checked": agreement_checked, "qr_visible": False}
+        return {"screen": "unknown"}
+
+    def _hit_rel(self, x_rel: float, y_rel: float) -> bool | None:
+        """在候选相对点上做像素判定；无法判定返回 None（不猜）。"""
+        try:
+            return self.transport.hit_check(self.evidence, x_rel, y_rel)
+        except Exception:
+            return None
+
+    def _selected_platform(self) -> str | None:
+        options = self.evidence.get("platform_options") or {}
+        selected = [name for name, item in options.items()
+                    if self._hit_rel(*item.get("selected_check_rel", item["click_rel"])) is True]
+        return selected[0] if len(selected) == 1 else None
+
+    def _agreement_checked(self) -> bool:
+        agreement = self.evidence.get("agreement") or {}
+        return self._hit_rel(*agreement["click_rel"]) is True
+
+    def _qr_visible(self) -> bool:
+        qr = self.evidence.get("qr") or {}
+        check = qr.get("visible_check_rel")
+        return bool(check) and self._hit_rel(*check) is True
+
+    # ---- 动作 ----
+    def click_rel(self, x_rel: float, y_rel: float) -> bool:
+        rect = self.transport.video_rect()
+        if not rect:
+            return False
+        x, y, w, h = rect
+        px = int(x + x_rel * w)
+        py = int(y + y_rel * h)
+        return bool(self.transport.click(px, py))
