@@ -125,6 +125,10 @@ def main() -> int:
     if task not in ALLOWED_TASKS:
         print(f"未知任务：{task}", file=sys.stderr)
         return 2
+    # 可选模式标志（默认全关，不带标志时走原有 fail-closed 自动点击路径）：
+    #   --probe-game-login  零点击取证：只截一帧落 DATA/private/，不点任何东西
+    #   --manual-login      半自动登录：平台/协议/扫码由用户本人完成，程序只做稳定帧判定
+    flags = set(sys.argv[2:])
     data_dir = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
     registry = AnchorRegistry()
     anchors_path = data_dir / "anchors.json"
@@ -180,9 +184,65 @@ def main() -> int:
             print('[runner] 已进入游戏画面 phase=ready reason=canvas_ready')
             if task == "game":
                 from engine.game_login import (  # noqa: PLC0415
-                    GameLoginDriver, GameLoginRuntime, evidence_status, load_evidence,
+                    GameLoginRuntime, ManualLoginRuntime, evidence_status, load_evidence,
+                    probe_game_login,
                 )
 
+                # 模式一：零点击取证（默认关，必须显式 --probe-game-login）。
+                # 只截一帧落 DATA/private/，clicks 恒为 0；安全词/未知画面不保存、不重试。
+                if "--probe-game-login" in flags:
+                    probe_driver = _build_game_login_driver({})
+                    outcome = (probe_game_login(data_dir, probe_driver)
+                               if probe_driver is not None
+                               else {"ok": False, "reason": "game_login_driver_unavailable",
+                                     "clicks": 0, "saved": False})
+                    probed = outcome.get("ok") is True
+                    print('[game_probe] reason=%s clicks=0 saved=%s'
+                          % (outcome.get("reason"), outcome.get("saved")))
+                    result = {
+                        "date": _date.today().isoformat(),
+                        "round": ROUND_SUCCEEDED if probed else ROUND_BLOCKED,
+                        "clicks": 0,
+                        "tasks": [{"task": "game",
+                                   "status": "succeeded" if probed else "blocked",
+                                   "phase": "game_login_probe",
+                                   "reason": outcome.get("reason")}],
+                    }
+                    surface_run(data_dir, result)
+                    return 0 if probed else 3
+                # 模式二：半自动登录（默认关，必须显式 --manual-login）。
+                # 平台/协议/扫码全部由用户本人在实时画面完成；程序零点击，
+                # 只做多特征 OCR + 连续稳定帧判定，达标才写 authenticated。
+                if "--manual-login" in flags:
+                    manual_driver = _build_game_login_driver({})
+                    outcome = ({"ok": False, "reason": "game_login_driver_unavailable",
+                                "clicks": []}
+                               if manual_driver is None else ManualLoginRuntime(manual_driver).run())
+                    if outcome.get("ok"):
+                        _write_game_state(data_dir, {
+                            "authenticated": True,
+                            "main_screen_confirmed_by": "ocr_stable",
+                            "checked_at": _now_iso(),
+                            "evidence_version": None,
+                            "evidence_sha256": None,
+                            "mode": "manual_login",
+                            "next_entry_requires_reverify": False,
+                            "reason": None,
+                        })
+                        print('[game_login] 半自动登录：主界面连续稳定帧确认，'
+                              '写入 authenticated=true（用户本人操作，程序零点击）')
+                        return 0
+                    manual_reason = outcome.get("reason") or "game_login_state_unknown"
+                    print(f'BLOCKED: 半自动登录未确认主界面 reason={manual_reason} clicks=0')
+                    result = {
+                        "date": _date.today().isoformat(),
+                        "round": ROUND_BLOCKED,
+                        "clicks": 0,
+                        "tasks": [{"task": "game", "status": "blocked",
+                                   "phase": "game_login_manual", "reason": manual_reason}],
+                    }
+                    surface_run(data_dir, result)
+                    return 3
                 ready, reason = evidence_status(data_dir)
                 result = None
                 if ready:
