@@ -357,16 +357,32 @@ class ManualLoginRuntime:
     未达标（登录页/二维码页/加载过渡/遮挡/未知画面/安全验证）一律不确认、不推进。
     """
 
-    def __init__(self, driver, *, clock=time.monotonic, sleep=time.sleep,
+    def __init__(self, driver, *, data_dir=None, clock=time.monotonic, sleep=time.sleep,
                  scan_timeout: float = 1800.0, poll_interval: float = 0.5,
                  max_steps: int = 2000) -> None:
         self.driver = driver
+        self.data_dir = data_dir
         self.clock = clock
         self.sleep = sleep
         self.scan_timeout = scan_timeout
         self.poll_interval = poll_interval
         self.max_steps = max_steps
         self.main = StableScreenTracker(required_frames=3, min_seconds=1.5)
+        self.probe_path = None
+        self._probe_saved = False
+
+    def _save_login_frame(self) -> None:
+        """顺带取证：本模式内只存一次登录页帧；失败不影响登录判定，不重试。"""
+        if self._probe_saved or not self.data_dir:
+            return
+        frame = getattr(self.driver, "last_frame", None)
+        if not frame:
+            return
+        try:
+            self.probe_path = str(save_probe_frame(Path(self.data_dir), frame))
+            self._probe_saved = True
+        except OSError:
+            self.probe_path = None
 
     def _observe(self) -> dict | None:
         try:
@@ -381,21 +397,29 @@ class ManualLoginRuntime:
             now = self.clock()
             obs = self._observe()
             if obs is None:
-                return {"ok": False, "reason": "game_login_probe_failed", "clicks": []}
+                return {"ok": False, "reason": "game_login_probe_failed", "clicks": [],
+                        "probe_path": self.probe_path}
             screen = obs.get("screen")
             if screen == "security_check":
                 self.main.reset()
-                return {"ok": False, "reason": "security_check", "clicks": []}
+                return {"ok": False, "reason": "security_check", "clicks": [],
+                        "probe_path": self.probe_path}
+            if screen in ("platform_select", "game_login_screen"):
+                # 顺带取证：只在这一屏存一次；二维码可见（qr_wait）时绝不落盘。
+                self._save_login_frame()
             if screen == "main_screen":
                 if self.main.feed("main_screen", now):
                     return {"ok": True, "stage": "task_ready",
-                            "reason": "game_main_screen_stable", "clicks": []}
+                            "reason": "game_main_screen_stable", "clicks": [],
+                            "probe_path": self.probe_path}
             else:
                 self.main.reset()
             if now > deadline:
-                return {"ok": False, "reason": "game_login_scan_timeout", "clicks": []}
+                return {"ok": False, "reason": "game_login_scan_timeout", "clicks": [],
+                        "probe_path": self.probe_path}
             self.sleep(self.poll_interval)
-        return {"ok": False, "reason": "game_login_state_unknown", "clicks": []}
+        return {"ok": False, "reason": "game_login_state_unknown", "clicks": [],
+                "probe_path": self.probe_path}
 
 
 def save_probe_frame(data_dir: Path, frame: bytes, *, stamp: str | None = None) -> Path:
@@ -422,7 +446,10 @@ def probe_game_login(data_dir: Path, driver, *, clock=time.monotonic) -> dict:
     screen = obs.get("screen")
     if screen == "security_check":
         return {"ok": False, "reason": "security_check", "clicks": 0, "saved": False}
-    if screen not in ("platform_select", "game_login_screen", "qr_wait"):
+    if screen == "qr_wait":
+        # 实时画面里可能已出现游戏登录二维码：绝不落盘（红线），也不重试。
+        return {"ok": False, "reason": "game_login_qr_visible", "clicks": 0, "saved": False}
+    if screen not in ("platform_select", "game_login_screen"):
         return {"ok": False, "reason": "game_login_screen_unknown", "clicks": 0, "saved": False}
     frame = getattr(driver, "last_frame", None)
     if not frame:

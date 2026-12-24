@@ -105,6 +105,8 @@ def surface_run(data_dir: Path, result: dict) -> None:
         "state": state,
         "round": result.get("round"),
         "clicks": result.get("clicks", 0),
+        "login_mode": result.get("login_mode"),
+        "probe_path": result.get("probe_path"),
         "tasks": result.get("tasks", []),
         "started_at": result.get("started_at"),
         "finished_at": result.get("finished_at"),
@@ -203,6 +205,8 @@ def main() -> int:
                         "date": _date.today().isoformat(),
                         "round": ROUND_SUCCEEDED if probed else ROUND_BLOCKED,
                         "clicks": 0,
+                        "login_mode": "probe",
+                        "probe_path": outcome.get("path"),
                         "tasks": [{"task": "game",
                                    "status": "succeeded" if probed else "blocked",
                                    "phase": "game_login_probe",
@@ -216,8 +220,10 @@ def main() -> int:
                 if "--manual-login" in flags:
                     manual_driver = _build_game_login_driver({})
                     outcome = ({"ok": False, "reason": "game_login_driver_unavailable",
-                                "clicks": []}
-                               if manual_driver is None else ManualLoginRuntime(manual_driver).run())
+                                "clicks": [], "probe_path": None}
+                               if manual_driver is None
+                               else ManualLoginRuntime(manual_driver,
+                                                       data_dir=data_dir).run())
                     if outcome.get("ok"):
                         _write_game_state(data_dir, {
                             "authenticated": True,
@@ -231,6 +237,14 @@ def main() -> int:
                         })
                         print('[game_login] 半自动登录：主界面连续稳定帧确认，'
                               '写入 authenticated=true（用户本人操作，程序零点击）')
+                        surface_run(data_dir, {
+                            "date": _date.today().isoformat(),
+                            "round": ROUND_SUCCEEDED,
+                            "clicks": 0,
+                            "login_mode": "manual",
+                            "probe_path": outcome.get("probe_path"),
+                            "tasks": [{"task": "game", "status": "succeeded"}],
+                        })
                         return 0
                     manual_reason = outcome.get("reason") or "game_login_state_unknown"
                     print(f'BLOCKED: 半自动登录未确认主界面 reason={manual_reason} clicks=0')
@@ -238,6 +252,8 @@ def main() -> int:
                         "date": _date.today().isoformat(),
                         "round": ROUND_BLOCKED,
                         "clicks": 0,
+                        "login_mode": "manual",
+                        "probe_path": outcome.get("probe_path"),
                         "tasks": [{"task": "game", "status": "blocked",
                                    "phase": "game_login_manual", "reason": manual_reason}],
                     }
@@ -277,6 +293,7 @@ def main() -> int:
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
+                    "login_mode": "auto",
                     "tasks": [{"task": "game", "status": "blocked",
                                "phase": "game_login", "reason": reason}],
                 }
