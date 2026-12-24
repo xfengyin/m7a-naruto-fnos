@@ -233,21 +233,11 @@ a.link{text-decoration:none}
         <div class="card" id="diag-card" style="margin-bottom:14px">
           <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">诊断 · 零点击</h4><span class="badge" id="diag-badge">未运行</span></div>
           <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">这两项各自停掉当前浏览器、重新进入一次游戏，一次只跑一项，跑完自动结束。两项程序都零点击：不点平台、不勾协议、不点协议链接。</p>
-          <div class="grid g2">
-            <div class="card" style="box-shadow:none;background:var(--surface-2);margin:0">
-              <div class="row between" style="margin-bottom:8px"><b style="font-size:13px">采集游戏登录页画面</b><button class="btn ghost mini" id="diag-probe">运行一次</button></div>
-              <div class="msg" id="diag-probe-msg">进入游戏登录页后只截一帧存到私有目录（目录 0700、文件 0600），不点击、不写证据、不自动重试；命中安全验证关键词则停手且不保存该帧。</div>
-            </div>
-            <div class="card" style="box-shadow:none;background:var(--surface-2);margin:0">
-              <div class="row between" style="margin-bottom:8px"><b style="font-size:13px">半自动游戏登录</b><button class="btn mini" id="diag-manual">运行一次</button></div>
-              <div class="msg" id="diag-manual-msg">平台、协议勾选、扫码全部由你本人在实时画面上完成，程序零点击，只判主界面是否连续稳定；达标只写登录确认，不会自动开始任务。</div>
-            </div>
+          <div class="grid g2" id="diag-list">
+            <div class="msg" id="diag-list-msg">正在读取诊断接口…</div>
           </div>
           <div class="msg" id="diag-state" style="margin-top:8px">—</div>
-          <div class="card" style="box-shadow:none;background:var(--surface-2);margin:10px 0 0">
-            <div class="row between" style="margin-bottom:8px"><b style="font-size:13px">游戏登录（只登录，不跑任务）</b><button class="btn ghost mini" id="diag-game">运行一次</button></div>
-            <div class="msg">只执行「启动游戏 + 游戏内登录检测」，不会领取任何日常。想跑日常请用上面的完整运行。</div>
-          </div>
+          <div class="notice" style="margin:10px 0 0">这两项是唯一入口；游戏登录检测（自动点击路径）在拿到真机证据前一律零点击停手，不在此处提供入口，避免点了只看到同一拦截。</div>
         </div>
         <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。<b>游戏账号未登录（看到 mfa_blocked_game_login）时，请先在上方「诊断 · 零点击」里跑一次「半自动游戏登录」，再点完整运行。</b>锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
       </section>
@@ -471,7 +461,6 @@ const TASK_META = {
   mail: ['邮箱', '领取邮件奖励'],
   chest: ['活跃宝箱', '领取活跃宝箱'],
   sign: ['月签到 / 一乐拉面', '签到与拉面领取'],
-  game: ['游戏登录', '只启动游戏并检测游戏内登录，不跑任务'],
   game_probe: ['采集游戏登录页画面', '零点击：只截一帧存 private/'],
   game_manual: ['半自动游戏登录', '平台/协议/扫码由本人完成，程序零点击']
 };
@@ -479,7 +468,6 @@ const TASK_ORDER = ['mail','chest','sign'];
 const DIAG_CONFIRM = {
   game_probe: '将运行「采集游戏登录页画面」：程序会停掉当前浏览器、重新进入一次游戏，到登录页只截一帧存到私有目录，全程零点击。继续？',
   game_manual: '将运行「半自动游戏登录」：程序会重新进入一次游戏，之后平台、协议勾选、扫码全部由你本人在画面上完成，程序零点击，只判主界面是否连续稳定。登录成功也不会自动开始任务。继续？',
-  game: '将运行「游戏登录」：只启动游戏并检测游戏内登录，不跑任何日常任务。继续？'
 };
 const PLATFORM_LABELS = {
   ios_wechat: 'iOS 微信',
@@ -578,6 +566,7 @@ function switchPage(name) {
 }
 function loadPageData(name) {
   if (name === 'overview' || name === 'tasks' || name === 'running' || name === 'capture') { refreshStatus(); loadRun(); }
+  if (name === 'tasks') loadDiagnostics();
   if (name === 'account') loadAccount();
   if (name === 'schedule') loadSchedule();
   if (name === 'logs') loadLogPage();
@@ -691,17 +680,60 @@ function renderTasks() {
   const busy = !STATUS || !STATUS.installed || !!(STATUS && STATUS.task && STATUS.task.status === 'running') || !!(STATUS && STATUS.collecting);
   if ($('tasks-run-all')) $('tasks-run-all').disabled = busy;
   if ($('run-full')) $('run-full').disabled = busy;
-  if ($('diag-probe')) $('diag-probe').disabled = busy;
-  if ($('diag-manual')) $('diag-manual').disabled = busy;
-  if ($('diag-game')) $('diag-game').disabled = busy;
+  document.querySelectorAll('[data-diag-id]').forEach((b) => { b.disabled = busy; });
   renderDiagnosticState();
   if ($('ov-primary')) { $('ov-primary').disabled = busy; $('ov-primary').textContent = !STATUS || !STATUS.installed ? '安装引擎' : (busy ? (STATUS && STATUS.collecting ? '采集中…' : '运行中…') : '开始完整运行'); }
 }
-const DIAG_IDS = ['game_probe','game_manual','game'];
+/* 诊断任务 id 一律取自 GET /api/tasks/diagnostics，不在前端硬编码，避免与后端契约漂移。 */
+let DIAGNOSTICS = null;
+const DIAG_HINT = {
+  game_probe: '进入游戏登录页后只截一帧存到私有目录（目录 0700、文件 0600），不点击、不写证据、不自动重试；命中安全验证关键词或二维码页则停手且不保存该帧。',
+  game_manual: '平台、协议勾选、扫码全部由你本人在实时画面上完成，程序零点击，只判主界面是否连续稳定；达标只写登录确认，不会自动开始任务。'
+};
+function diagIds() { return (DIAGNOSTICS || []).map((d) => String(d && d.id || '')).filter(Boolean); }
 function currentDiagnostic() {
   const t = (STATUS && STATUS.task) || {};
   if (t.status !== 'running') return null;
-  return DIAG_IDS.indexOf(String(t.name || '')) >= 0 ? t.name : null;
+  return diagIds().indexOf(String(t.name || '')) >= 0 ? t.name : null;
+}
+async function loadDiagnostics() {
+  try {
+    const r = await api('/api/tasks/diagnostics', {cache:'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const list = await r.json();
+    DIAGNOSTICS = Array.isArray(list) ? list.filter((d) => d && d.id) : [];
+  } catch (e) {
+    DIAGNOSTICS = null;
+  }
+  renderDiagnosticList();
+}
+function renderDiagnosticList() {
+  const box = $('diag-list'); if (!box) return;
+  if (!Array.isArray(DIAGNOSTICS)) {
+    box.innerHTML = '<div class="msg">诊断接口不可用（GET /api/tasks/diagnostics 失败），请确认后端版本后再使用。</div>';
+    return;
+  }
+  if (!DIAGNOSTICS.length) {
+    box.innerHTML = '<div class="msg">后端未提供诊断任务。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  DIAGNOSTICS.forEach((d) => {
+    const id = String(d.id);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText = 'box-shadow:none;background:var(--surface-2);margin:0';
+    const head = document.createElement('div'); head.className = 'row between'; head.style.marginBottom = '8px';
+    const title = document.createElement('b'); title.style.fontSize = '13px'; title.textContent = String(d.name || id);
+    const btn = document.createElement('button'); btn.className = 'btn ghost mini'; btn.textContent = '运行一次';
+    btn.dataset.diagId = id;
+    btn.onclick = () => runDiagnostic(id);
+    head.append(title, btn); card.appendChild(head);
+    const hint = document.createElement('div'); hint.className = 'msg'; hint.id = 'diag-msg-' + id;
+    hint.textContent = String(d.desc || '') || DIAG_HINT[id] || '';
+    card.appendChild(hint);
+    box.appendChild(card);
+  });
 }
 function renderDiagnosticState() {
   const badge = $('diag-badge');
@@ -1191,14 +1223,12 @@ async function runTask(id) {
 async function runDiagnostic(id) {
   const name = taskName(id);
   if (!confirm(DIAG_CONFIRM[id] || ('运行「' + name + '」？'))) return;
+  const showMsg = (msg) => { const el = $('diag-msg-' + id); if (el) el.textContent = msg; };
   try {
     const r = await postJSON('/api/task/start', {task:id});
     if (!r.ok) {
       const msg = (await readError(r)) + '（' + name + '）';
-      toast(msg, true);
-      if (id === 'game_probe' && $('diag-probe-msg')) $('diag-probe-msg').textContent = msg;
-      if (id === 'game_manual' && $('diag-manual-msg')) $('diag-manual-msg').textContent = msg;
-      return;
+      toast(msg, true); showMsg(msg); return;
     }
     const d = await r.json().catch(() => ({}));
     toast('已启动：' + (d.name || name));
@@ -1206,14 +1236,10 @@ async function runDiagnostic(id) {
     switchPage('running');
   } catch (e) {
     const msg = '启动失败：' + (e.message || e);
-    toast(msg, true);
-    if (id === 'game_probe' && $('diag-probe-msg')) $('diag-probe-msg').textContent = msg;
-    if (id === 'game_manual' && $('diag-manual-msg')) $('diag-manual-msg').textContent = msg;
+    toast(msg, true); showMsg(msg);
   }
 }
-if ($('diag-probe')) $('diag-probe').onclick = () => runDiagnostic('game_probe');
-if ($('diag-manual')) $('diag-manual').onclick = () => runDiagnostic('game_manual');
-if ($('diag-game')) $('diag-game').onclick = () => runDiagnostic('game');
+
 if ($('run-next-manual')) $('run-next-manual').onclick = () => runDiagnostic('game_manual');
 if ($('run-full')) $('run-full').onclick = () => runTask('main');
 if ($('tasks-run-all')) $('tasks-run-all').onclick = () => runTask('main');
@@ -1284,6 +1310,7 @@ if ($('download-update')) $('download-update').onclick = async () => { $('downlo
     const rr = await api('/api/run', {cache:'no-store'}); if (rr.ok) { const d = await rr.json(); RUN = d.run || null; }
   } catch (e) {}
   renderShellStatus(); renderOverview(); renderTasks(); renderRunDetails(RUN); renderNextSchedule();
+  loadDiagnostics();
   const hash = (location.hash || '').replace('#',''); switchPage(PAGE_TITLES[hash] ? hash : 'overview');
   statusTimer = setInterval(refreshStatus, 5000);
   if (!STATUS || !STATUS.installed) refreshInstallLog();
