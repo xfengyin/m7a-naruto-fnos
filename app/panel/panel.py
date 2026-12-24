@@ -205,6 +205,68 @@ TEAM_KEYS = [
 
 # ---------------------------------------------------------------- util
 
+# 门禁原因 → 可执行的下一步：前端据此渲染可点引导，不再只甩枚举字符串。
+# 原因名保持固定枚举，不新造；未知原因一律返回 None（不猜）。
+NEXT_ACTION = {
+    "mfa_blocked_game_login": {
+        "task": "game_manual",
+        "label": "先运行半自动游戏登录",
+        "hint": "游戏账号还没确认登录：先跑一次半自动游戏登录（你本人在画面上选平台、"
+                "勾协议、手机扫码），判定主界面稳定后再点「完整运行」。",
+    },
+    "mfa_blocked_start_login": {
+        "task": "login",
+        "label": "先完成 START 登录",
+        "hint": "START 还没登录：先跑「仅登录」完成扫码，再继续。",
+    },
+    "mfa_blocked_main_screen_unstable": {
+        "task": "game_manual",
+        "label": "重新确认游戏主界面",
+        "hint": "主界面没能连续稳定确认：再跑一次半自动游戏登录，期间不要切换画面。",
+    },
+    "mfa_task_pending_real_device": {
+        "task": None,
+        "label": "该任务待真机验证",
+        "hint": "这个任务还没有真机验证通过，暂不放行；当前只有邮箱任务可离线回放。",
+    },
+    "mfa_blocked_security_check": {
+        "task": None,
+        "label": "检测到安全验证，请本人处理",
+        "hint": "画面出现验证码/人机/安全验证提示，程序已停手；请在页面上自行完成后继续，"
+                "程序不会重试或绕过。",
+    },
+    "mfa_blocked_screen_unknown": {
+        "task": "game_manual",
+        "label": "先确认游戏画面",
+        "hint": "当前画面无法判定（不是主界面也不是登录页）：先跑一次半自动游戏登录，"
+                "把画面带到游戏主界面后再试。",
+    },
+    "mfa_legacy_anchor_mixed": {
+        "task": None,
+        "label": "旧锚点未清理",
+        "hint": "还存在旧自研锚点与当前流程混用，已停手；请先在采集辅助里清理旧锚点再运行。",
+    },
+    "security_check": {
+        "task": None,
+        "label": "检测到安全验证，请本人处理",
+        "hint": "画面出现验证码/人机/安全验证提示，程序已停手；请在页面上自行完成后再继续。",
+    },
+}
+
+
+def next_action(reason):
+    """固定门禁枚举 → 可执行下一步；未知/空原因返回 None。"""
+    return NEXT_ACTION.get(str(reason or ""))
+
+
+def run_blocked_reason(run):
+    """取最近一轮第一个 blocked 原因；没有则 None（不推断）。"""
+    for item in (run or {}).get("tasks") or []:
+        if isinstance(item, dict) and item.get("status") == "blocked" and item.get("reason"):
+            return str(item["reason"])
+    return None
+
+
 def now_text():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -1429,6 +1491,10 @@ def account_state():
     game_status = "authenticated" if game_state.get("authenticated") is True else "unknown"
     if game_state.get("reason") and game_status != "authenticated":
         game_status = "blocked" if game_state.get("reason") == "security_check" else "unknown"
+    # 本轮被挡的真实原因优先（来自 logs/runs/<id>.json），其次才是持久化的游戏状态原因。
+    blocked_reason = run_blocked_reason(run)
+    if blocked_reason is None and next_action(game_state.get("reason")):
+        blocked_reason = game_state.get("reason")
     return {
         "mode": "single",
         "start": {
@@ -1467,13 +1533,19 @@ def account_state():
             "can_relogin": not active,
             "can_clear": not active,
             "next_entry_requires_reverify": bool(game_state.get("next_entry_requires_reverify")),
+            # 顺序契约：只有半自动登录判定主界面稳定才会 authenticated=true；
+            # 未确认时直接告诉前端下一步该跑什么，不让用户自己猜顺序。
+            "needs_manual_login": game_state.get("authenticated") is not True,
+            "next_task": None if game_state.get("authenticated") is True else "game_manual",
         },
         "run": {
             "active": active,
             "run_id": run.get("id"),
             "stage": run.get("stage"),
             "substage": run.get("substage"),
-            "manual_hint": None,
+            "blocked_reason": blocked_reason,
+            "next_action": next_action(blocked_reason),
+            "manual_hint": (next_action(blocked_reason) or {}).get("hint"),
         },
     }
 
@@ -2967,6 +3039,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/tasks":
             self.send_json(200, TASKS)
+            return
+        if path == "/api/tasks/diagnostics":
+            # 诊断任务（默认关、不进调度）：与 /api/tasks 分开，不改已有数组形状。
+            # start_task 已按 RUN_NAME 认这两个 id，前端据此渲染「诊断·零点击」区。
+            self.send_json(200, [
+                {"id": tid, "name": name, "desc": desc,
+                 "zero_click": True, "schedulable": False}
+                for tid, name, desc in DIAGNOSTIC_TASKS
+            ])
             return
         if path == "/api/logs":
             query = parse_qs(urlparse(self.path).query)
