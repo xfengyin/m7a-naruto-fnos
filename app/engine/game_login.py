@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
 PLATFORMS = ("ios_wechat", "android_wechat", "ios_qq", "android_qq")
 EVIDENCE_VERSION = "game-login-evidence-v1"
+PROBE_PREFIX = "game_login_probe_"
+PROBE_DIR_NAME = "private"
 SCREEN_STATES = ("platform_select", "qr_wait", "main_screen", "game_login_screen",
                  "security_check", "unknown")
 LOGIN_SCREENS = ("platform_select", "game_login_screen")
@@ -257,15 +260,21 @@ class GameLoginDriver:
         self.transport = transport
         self.ocr = ocr
         self.clock = clock
+        # 供零点击取证复用：observe() 只截一帧，调用方直接取这一帧，不再二次取帧。
+        self.last_frame = None
+        self.last_rect = None
 
     # ---- 观测 ----
     def observe(self) -> dict:
         frame = self.transport.screenshot()
+        self.last_frame = frame
+        self.last_rect = None
         if not frame:
             return {"screen": "unknown"}
         rect = self.transport.video_rect()
         if not rect or rect[2] <= 0 or rect[3] <= 0:
             return {"screen": "unknown"}
+        self.last_rect = rect
         x, y, w, h = rect
         try:
             items = self.ocr.ocr_items((x, y, w, h))
@@ -309,7 +318,8 @@ class GameLoginDriver:
         return fallback
 
     def _selected_platform(self, sampler) -> str | None:
-        options = self.evidence.get("platform_options") or {}
+        # 半自动登录模式没有 verified 证据（evidence=None），此时一律不判定选中态。
+        options = (self.evidence or {}).get("platform_options") or {}
         selected = []
         for name, item in options.items():
             rel = item.get("selected_check_rel")
@@ -320,12 +330,12 @@ class GameLoginDriver:
         return selected[0] if len(selected) == 1 else None
 
     def _agreement_checked(self, sampler) -> bool:
-        agreement = self.evidence.get("agreement") or {}
+        agreement = (self.evidence or {}).get("agreement") or {}
         rel = agreement.get("checked_check_rel")
         return bool(rel) and sampler(*rel) is True
 
     def _qr_visible(self, sampler) -> bool:
-        qr = self.evidence.get("qr") or {}
+        qr = (self.evidence or {}).get("qr") or {}
         rel = qr.get("visible_check_rel")
         return bool(rel) and sampler(*rel) is True
 
@@ -338,3 +348,85 @@ class GameLoginDriver:
         px = int(x + x_rel * w)
         py = int(y + y_rel * h)
         return bool(self.transport.click(px, py))
+
+
+class ManualLoginRuntime:
+    """半自动登录：平台选择/协议勾选/扫码全部由用户本人在实时画面上完成。
+
+    程序零点击（clicks 恒为空），只做多特征 OCR 主界面判定 + 连续稳定帧；
+    未达标（登录页/二维码页/加载过渡/遮挡/未知画面/安全验证）一律不确认、不推进。
+    """
+
+    def __init__(self, driver, *, clock=time.monotonic, sleep=time.sleep,
+                 scan_timeout: float = 1800.0, poll_interval: float = 0.5,
+                 max_steps: int = 2000) -> None:
+        self.driver = driver
+        self.clock = clock
+        self.sleep = sleep
+        self.scan_timeout = scan_timeout
+        self.poll_interval = poll_interval
+        self.max_steps = max_steps
+        self.main = StableScreenTracker(required_frames=3, min_seconds=1.5)
+
+    def _observe(self) -> dict | None:
+        try:
+            obs = self.driver.observe()
+        except Exception:
+            return None
+        return obs if isinstance(obs, dict) else None
+
+    def run(self) -> dict:
+        deadline = self.clock() + self.scan_timeout
+        for _ in range(self.max_steps):
+            now = self.clock()
+            obs = self._observe()
+            if obs is None:
+                return {"ok": False, "reason": "game_login_probe_failed", "clicks": []}
+            screen = obs.get("screen")
+            if screen == "security_check":
+                self.main.reset()
+                return {"ok": False, "reason": "security_check", "clicks": []}
+            if screen == "main_screen":
+                if self.main.feed("main_screen", now):
+                    return {"ok": True, "stage": "task_ready",
+                            "reason": "game_main_screen_stable", "clicks": []}
+            else:
+                self.main.reset()
+            if now > deadline:
+                return {"ok": False, "reason": "game_login_scan_timeout", "clicks": []}
+            self.sleep(self.poll_interval)
+        return {"ok": False, "reason": "game_login_state_unknown", "clicks": []}
+
+
+def save_probe_frame(data_dir: Path, frame: bytes, *, stamp: str | None = None) -> Path:
+    """零点击取证的唯一落盘点：DATA/private/ 下 0600 单帧 PNG，不进证据目录。"""
+    directory = Path(data_dir) / PROBE_DIR_NAME
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    name = PROBE_PREFIX + (stamp or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())) + ".png"
+    target = directory / name
+    tmp = target.with_name(target.name + ".tmp")
+    handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "wb") as stream:
+        stream.write(frame)
+    os.replace(tmp, target)
+    os.chmod(target, 0o600)
+    return target
+
+
+def probe_game_login(data_dir: Path, driver, *, clock=time.monotonic) -> dict:
+    """零点击取证：只截一帧并落 private/；安全词命中或未知画面不保存、不重试。"""
+    obs = driver.observe() if driver is not None else None
+    if not isinstance(obs, dict):
+        return {"ok": False, "reason": "game_login_probe_failed", "clicks": 0, "saved": False}
+    screen = obs.get("screen")
+    if screen == "security_check":
+        return {"ok": False, "reason": "security_check", "clicks": 0, "saved": False}
+    if screen not in ("platform_select", "game_login_screen", "qr_wait"):
+        return {"ok": False, "reason": "game_login_screen_unknown", "clicks": 0, "saved": False}
+    frame = getattr(driver, "last_frame", None)
+    if not frame:
+        return {"ok": False, "reason": "game_login_probe_failed", "clicks": 0, "saved": False}
+    target = save_probe_frame(data_dir, frame)
+    return {"ok": True, "reason": "probe_frame_saved", "clicks": 0, "saved": True,
+            "screen": screen, "path": str(target)}

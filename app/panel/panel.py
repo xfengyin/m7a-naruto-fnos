@@ -159,6 +159,18 @@ TASKS = [
     ("sign", "月签到/一乐拉面", "签到与拉面领取"),
 ]
 TASK_NAME = {tid: name for tid, name, _ in TASKS}
+# 诊断任务（默认关、不进调度）：必须人工显式触发一次；不带标志时仍走原 fail-closed 路径。
+DIAGNOSTIC_TASKS = [
+    ("game_probe", "采集游戏登录页画面", "零点击：只截一帧存 private/，不点任何东西"),
+    ("game_manual", "半自动游戏登录", "平台/协议/扫码由你本人在画面上完成，程序零点击"),
+]
+DIAGNOSTIC_NAME = {tid: name for tid, name, _ in DIAGNOSTIC_TASKS}
+# 诊断任务在 runner 上走 game 分支 + 显式标志；普通任务一律不带标志。
+TASK_RUNNER_FLAGS = {
+    "game_probe": ("game", ("--probe-game-login",)),
+    "game_manual": ("game", ("--manual-login",)),
+}
+RUN_NAME = {**TASK_NAME, **DIAGNOSTIC_NAME}
 
 INSTALL_STEPS = [
     ("engine", "检查引擎（仓内 START 协议层）"),
@@ -942,7 +954,7 @@ def ensure_chromedriver(browser: str, driver: str | None, *, timeout: int = 180)
 
 def start_task(task_id):
     global _task_proc
-    if task_id not in TASK_NAME:
+    if task_id not in RUN_NAME:
         return False, "未知任务"
     if not installed():
         return False, "资源还没装好"
@@ -982,11 +994,13 @@ def start_task(task_id):
             env["NARUTO_DRIVER"] = driver_path
     log_path = DATA / "task.log"
     handle = log_path.open("a", encoding="utf-8")
-    handle.write("\n===== %s %s =====\n" % (now_text(), TASK_NAME[task_id]))
+    handle.write("\n===== %s %s =====\n" % (now_text(), RUN_NAME[task_id]))
     handle.flush()
     try:
+        # 诊断任务映射到 runner 的 game 分支 + 显式标志；普通任务一律不带标志。
+        runner_task, runner_flags = TASK_RUNNER_FLAGS.get(task_id, (task_id, ()))
         proc = subprocess.Popen(
-            [str(py_exe()), "-u", "engine/task/runner.py", task_id],
+            [str(py_exe()), "-u", "engine/task/runner.py", runner_task, *runner_flags],
             cwd=str(APP_DEST), env=env, stdout=handle, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
@@ -996,7 +1010,7 @@ def start_task(task_id):
     _task_proc = proc
     save_task({
         "task": task_id,
-        "name": TASK_NAME[task_id],
+        "name": RUN_NAME[task_id],
         "pid": proc.pid,
         "status": "running",
         "started_at": now_text(),
