@@ -199,6 +199,7 @@ def _run_tasks_impl(
     frame_source: Any,
     click_sink: Any,
     log_dir: Path,
+    swipe_sink: Any = None,
     geometry: FrameGeometry | None = None,
     per_task_ms: int = 600_000,
     round_ms: int = 1_800_000,
@@ -237,7 +238,9 @@ def _run_tasks_impl(
 
     controller = StartCloudCustomController(
         geometry=geometry, frame_source=frame_source,
-        click_sink=click_sink, swipe_sink=DisabledSwipeSink(),
+        click_sink=click_sink,
+        # 滑动 sink 必须由调用方注入真机/离线实现；缺省仍是 DisabledSwipeSink（安全）。
+        swipe_sink=swipe_sink if swipe_sink is not None else DisabledSwipeSink(),
     )
     if not controller.set_screenshot_use_raw_size(True):
         return {"round": "blocked", "clicks": 0,
@@ -276,6 +279,7 @@ def _run_tasks_impl(
                                     "reason": "mfa_task_security_check", "clicks": 0})
                     return {"round": "blocked", "clicks": total_clicks, "tasks": results}
             before = controller.click_count
+            event_mark = len(controller.events)
             job = tasker.post_task(TASK_ENTRIES[name])
             deadline = min(time.monotonic() + max(0, int(per_task_ms)) / 1000.0, round_deadline)
             stopped_reason = None
@@ -288,7 +292,13 @@ def _run_tasks_impl(
                     except Exception:  # noqa: BLE001 - fail-closed
                         stopped_reason = "mfa_task_security_probe_failed"
                         break
+                if "swipe_blocked" in controller.events[event_mark:]:
+                    stopped_reason = "mfa_swipe_sink_unavailable"
+                    break
                 time.sleep(0.05)
+            if stopped_reason is None and "swipe_blocked" in controller.events[event_mark:]:
+                # pipeline 需要 Swipe 但 sink 被禁用：明确阻断，不静默失败/等超时。
+                stopped_reason = "mfa_swipe_sink_unavailable"
             if stopped_reason is not None:
                 tasker.post_stop().wait()
                 spent = controller.click_count - before
@@ -298,6 +308,8 @@ def _run_tasks_impl(
                 return {"round": "blocked", "clicks": total_clicks, "tasks": results}
             timed_out = not job.done
             if timed_out:
+                # 必须先 post_stop().wait() 再 job.get()：对未完成任务直接 get() 会让
+                # maafw 5.15 在收尾时段错误（实测 rc=139）；正常结束则不需 stop。
                 tasker.post_stop().wait()
             detail = job.get()
             nodes = _node_names(tasker, detail)
@@ -328,6 +340,7 @@ def run_tasks(
     frame_source: Any,
     click_sink: Any,
     log_dir: Path,
+    swipe_sink: Any = None,
     geometry: FrameGeometry | None = None,
     per_task_ms: int = 600_000,
     round_ms: int = 1_800_000,
@@ -337,8 +350,8 @@ def run_tasks(
     started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     result = _run_tasks_impl(
         task, frame_source=frame_source, click_sink=click_sink, log_dir=log_dir,
-        geometry=geometry, per_task_ms=per_task_ms, round_ms=round_ms,
-        security_probe=security_probe,
+        swipe_sink=swipe_sink, geometry=geometry, per_task_ms=per_task_ms,
+        round_ms=round_ms, security_probe=security_probe,
     )
     result.setdefault("started_at", started_at)
     result.setdefault("finished_at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))

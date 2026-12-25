@@ -246,8 +246,8 @@ def test_next_action_covers_new_mfa_runner_reasons(tmp_path, monkeypatch) -> Non
     panel = _load_panel(tmp_path, monkeypatch)
     for reason in ("mfa_runtime_unavailable", "mfa_assets_missing",
                    "mfa_geometry_unverified", "mfa_task_security_check",
-                   "mfa_task_security_probe_failed", "mfa_task_timeout",
-                   "mfa_task_pipeline_failed"):
+                   "mfa_task_security_probe_failed", "mfa_swipe_sink_unavailable",
+                   "mfa_task_timeout", "mfa_task_pipeline_failed"):
         action = panel.next_action(reason)
         assert action is not None, reason
         assert action["label"] and action["hint"], reason

@@ -198,6 +198,37 @@ class CdpTransport:
                 return False
         return True
 
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 200) -> bool:
+        """拖动手势（视口 CSS 坐标）：mousePressed → 分步 mouseMoved → mouseReleased。
+
+        坐标必须落在 video 元素矩形内；任何一步派发失败返回 False（不重试、不猜）。
+        """
+        rect = self.video_rect()
+        if not rect:
+            return False
+        x0, y0, w, h = rect
+        for px, py in ((x1, y1), (x2, y2)):
+            if not (x0 <= px <= x0 + w and y0 <= py <= y0 + h):
+                return False
+        duration = max(0, int(duration_ms))
+        steps = max(2, min(10, duration // 50 or 2))
+        if self._call("Input.dispatchMouseEvent", {
+                "type": "mousePressed", "x": int(x1), "y": int(y1),
+                "button": "left", "clickCount": 1, "buttons": 1}) is None:
+            return False
+        for i in range(1, steps + 1):
+            mx = int(round(x1 + (x2 - x1) * i / steps))
+            my = int(round(y1 + (y2 - y1) * i / steps))
+            if self._call("Input.dispatchMouseEvent", {
+                    "type": "mouseMoved", "x": mx, "y": my,
+                    "button": "left", "buttons": 1}) is None:
+                return False
+        if self._call("Input.dispatchMouseEvent", {
+                "type": "mouseReleased", "x": int(x2), "y": int(y2),
+                "button": "left", "clickCount": 1}) is None:
+            return False
+        return True
+
     def hit_check_frame(self, evidence, x_rel: float, y_rel: float, frame, rect):
         """在调用方给定的同一帧/同一矩形上做像素判定；缺证据或缺帧返回 None（不猜）。"""
         checks = (evidence or {}).get("pixel_checks") or {}

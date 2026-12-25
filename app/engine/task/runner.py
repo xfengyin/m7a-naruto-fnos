@@ -149,6 +149,7 @@ def _run_mfa_task_layer(data_dir: Path, task: str) -> dict:
             geometry=geometry,
             frame_source=live.CdpFrameSource(transport),
             click_sink=live.CdpClickSink(transport, dpr=dpr),
+            swipe_sink=live.CdpSwipeSink(transport, dpr=dpr),
             log_dir=log_dir,
             security_probe=live.SecurityProbe(transport),
         )
