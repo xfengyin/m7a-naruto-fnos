@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "note": "FPK 构建期注入的第三方资产清单；verify-fpk.py 逐文件校验 sha256，构建脚本 build-fpk.sh 按 MFA_OCR_MODEL_DIR 注入。",
+  "assets": {
+    "mfa_ocr_model": {
+      "name": "ppocr_v6-small",
+      "purpose": "MaaFramework MFA 任务层 OCR 模型（det/rec + keys）",
+      "source_url": "https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v6/ppocr_v6-small.zip",
+      "upstream": "PaddleOCR PP-OCRv6 small (https://www.paddleocr.ai/main/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html)",
+      "license": "Apache-2.0",
+      "license_source": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      "zip_sha256": "96e0f3b1c2fa2f83b903d0250b813439f68d29a430cdb8c9e87c9d74c4f67319",
+      "zip_size_bytes": 26597024,
+      "target_dir": "engine/mfa/resource/base/model/ocr",
+      "files": {
+        "det.onnx": {
+          "size_bytes": 9893172,
+          "sha256": "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d"
+        },
+        "rec.onnx": {
+          "size_bytes": 21146753,
+          "sha256": "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949"
+        },
+        "keys.txt": {
+          "size_bytes": 74947,
+          "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+        }
+      }
+    }
+  }
+}
