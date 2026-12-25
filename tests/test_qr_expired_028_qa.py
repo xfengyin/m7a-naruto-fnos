@@ -355,7 +355,12 @@ class _QueueStub:
 
 
 def _controller_for_queue(positions):
-    """构造只替换外部依赖的真实 Controller，驱动真实 _wait_ready（不复刻逻辑）。"""
+    """构造只替换外部依赖的真实 Controller，驱动真实 _wait_ready（不复刻逻辑）。
+
+    0.1.29：停滞判定时长由单一来源导出（STALL_INTERVAL × STALL_SAMPLES = 300s），
+    这里按该口径同步设置 STALL_INTERVAL/STALL_SAMPLES（QA 用例用假时钟驱动，
+    见 _fake_clock）。
+    """
     ctl = Controller.__new__(Controller)
     ctl.driver = object()
     ctl.login_block = None
@@ -366,7 +371,8 @@ def _controller_for_queue(positions):
     ctl.queue_requeues = 0
     ctl.queue_stalled = False
     ctl.requeue_limit = 2
-    ctl.STALL_SAMPLES = 10
+    ctl.STALL_INTERVAL = Controller.STALL_INTERVAL
+    ctl.STALL_SAMPLES = Controller.STALL_SAMPLES
     ctl.qr_file = None
     ctl.progress_callback = None
     stub = _QueueStub(positions)
@@ -385,53 +391,79 @@ def _controller_for_queue(positions):
     return ctl, stub
 
 
-def test_c1_stalled_position_is_stalled_not_dead_end() -> None:
+def _fake_clock(monkeypatch):
+    """0.1.29：假时钟——time.monotonic 与 time.sleep 同步推进。
+
+    架构师裁定：停滞判定时长 = STALL_INTERVAL(30s) × STALL_SAMPLES(10) = 300s。
+    0.1.28 的 QA 用例按真实时间跑（_wait_ready(60)），在 300s 口径下永远攒不够
+    采样次数；改用假时钟后语义不变、耗时为秒级。
+    """
+    state = {"t": 1000.0}
+
+    def monotonic():
+        return state["t"]
+
+    def sleep(seconds):
+        state["t"] += seconds
+
+    monkeypatch.setattr("time.monotonic", monotonic)
+    monkeypatch.setattr("time.sleep", sleep)
+    return state
+
+
+def test_c1_stalled_position_is_stalled_not_dead_end(monkeypatch) -> None:
     """C1：位次连续 N 次不变且仍 >1 → 判停滞（可重排），不是直接判死。"""
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([5])
-    state, _queue = ctl._wait_ready(60)
+    state, _queue = ctl._wait_ready(Controller.STALL_SECONDS + 1)
     assert state == "stalled", f"位次不动应判 stalled，实得 {state}"
     assert ctl.queue_stalled is True
     assert ctl.last_enter.get("reason") != "queue_timeout", ctl.last_enter
 
 
-def test_c2_advancing_position_keeps_waiting() -> None:
+def test_c2_advancing_position_keeps_waiting(monkeypatch) -> None:
     """C2：位次在推进 → 不判停滞，继续等（直到上限）。"""
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([7, 6, 5, 4, 3, 2, 1])
     state, _queue = ctl._wait_ready(60)
     assert state != "stalled", f"位次在推进不该判停滞，实得 {state}"
     assert ctl.queue_stalled is False
 
 
-def test_c3_position_one_does_not_trigger_stall() -> None:
+def test_c3_position_one_does_not_trigger_stall(monkeypatch) -> None:
     """C3：位次已是 1（快轮到）→ 继续等，不判停滞（判据要求 pos > 1）。"""
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([1])
     state, _queue = ctl._wait_ready(60)
     assert state != "stalled", f"位次为 1 时不该判停滞，实得 {state}"
     assert ctl.queue_stalled is False
 
 
-def test_c4_lost_position_after_saw_one_is_stall() -> None:
+def test_c4_lost_position_after_saw_one_is_stall(monkeypatch) -> None:
     """C4：曾取到过位次、随后连续取不到 → 判停滞可重排（架构师延伸裁定）。
 
     真机形态：仍有排队文案但位次读不出 → {'position': None}。
-    消失判据需连续 STALL_SAMPLES 次采样取不到位次（每轮 sleep 1s）→ 给足超时。
+    0.1.29：消失判据与「位次不变」同一套 30s 节流 → 需满 STALL_SECONDS。
     """
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([3, None])
-    state, _queue = ctl._wait_ready(60)
+    state, _queue = ctl._wait_ready(Controller.STALL_SECONDS + 40)
     assert state == "stalled", f"曾取到后消失应判停滞，实得 {state}"
     assert ctl.queue_stalled is True
 
 
-def test_c4b_queue_info_disappears_entirely_is_not_stall() -> None:
+def test_c4b_queue_info_disappears_entirely_is_not_stall(monkeypatch) -> None:
     """C4b：页面已无排队信息（_queue_state 返回 None）→ 走上限超时，不是停滞重排。"""
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([3, "noqueue"])
     state, _queue = ctl._wait_ready(3)
     assert state == "timeout", f"无排队信息应等上限，实得 {state}"
     assert ctl.queue_stalled is False
 
 
-def test_c5_never_saw_position_is_not_stall() -> None:
+def test_c5_never_saw_position_is_not_stall(monkeypatch) -> None:
     """C5：全程从未取到过位次 → 不判停滞（架构师原裁定：禁止盲点启动）。"""
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue([None])  # {'position': None}：有排队文案但读不出位次
     state, _queue = ctl._wait_ready(60)
     assert state != "stalled", f"从未取到位次不应判停滞，实得 {state}"
@@ -443,12 +475,13 @@ def test_c6_stall_samples_constant_is_ten() -> None:
     assert Controller.STALL_SAMPLES == 10, Controller.STALL_SAMPLES
 
 
-def test_c7_timeout_without_queue_info_is_ready_timeout() -> None:
+def test_c7_timeout_without_queue_info_is_ready_timeout(monkeypatch) -> None:
     """C7：无排队信息且画面不就绪 → 不判 queue_timeout（外部限制），只等上限收口。
 
     _wait_ready 只返回 ('ready'|'stalled'|'blocked'|'timeout', queue)；
     queue_timeout / ready_timeout 的区分由调用方 enter_game 依据「有无排队信息」翻译。
     """
+    _fake_clock(monkeypatch)
     ctl, _stub = _controller_for_queue(["noqueue"])
     state, queue = ctl._wait_ready(2)
     assert state == "timeout", state

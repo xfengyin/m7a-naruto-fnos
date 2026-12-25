@@ -269,7 +269,8 @@ def test_enter_game_requeue_limit_two(tmp_path: Path) -> None:
     ctl._dispatch_click = lambda x, y: None
     ctl._switch_to_game_window = lambda h: True
     ctl._dump_window_failure = lambda h: False
-    ctl._back_to_detail_page = lambda h: True
+    # 0.1.29：_back_to_detail_page 返回 (成功, 失败原因枚举)
+    ctl._back_to_detail_page = lambda h: (True, None)
     ctl._wait_ready = lambda rt: ('stalled', {'position': 3})
     ctl._log = lambda m: None
     ctl._enter_polls = 1

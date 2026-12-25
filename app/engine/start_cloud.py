@@ -162,8 +162,14 @@ class StartCloudController:
         self.queue_waited_s = 0
         self.queue_requeues = 0
         self.queue_stalled = False
-        # 0.1.28：整轮重排上限（位次停滞才重排）与进度回调（属性传递，不改既有方法签名）。
+        # 0.1.29：计数口径（架构师裁定）——
+        #   「点启动游戏的总次数 ≤2」= queue_requeues（停滞重排）+ 就地重排次数，合计 ≤2；
+        #   queue_requeue_failures（回页失败）**独立计数、上限 2**，不消耗点启动配额
+        #   （回页不点启动、无云端压力；两者不是共享预算）。
+        self.queue_requeue_failures = 0
         self.requeue_limit = 2
+        self.requeue_failure_limit = 2
+        self._detail_handle: str | None = None
         self.progress_callback: Any = None
         # 本轮进闸时是否已登录（复用既有会话）；由 executor 在确认后置真并刷新快照。
         self.login_reused = False
@@ -281,8 +287,13 @@ class StartCloudController:
     QR_READY_TIMEOUT = 6.0
     QR_READY_POLL = 0.4
     # 0.1.28：排队位次停滞判据——连续 STALL_SAMPLES 次采样位次不变且仍 >1 才判停滞。
-    # 采样周期 30s（与排队日志同频），默认 10 次 ≈ 5 分钟。
-    STALL_SAMPLES = 10
+    # 0.1.29（真机 21:09 缺陷）：采样必须**真正按 STALL_INTERVAL 节流**——0.1.28 把计数
+    # 累加放在每秒主循环里（last_report 只管日志），导致 14 秒就攒够 10 次误判停滞。
+    # 现在只有距上次**有效采样** ≥ STALL_INTERVAL 才采样并累加计数。
+    STALL_INTERVAL = 30      # 两次有效采样之间的最小间隔（秒）
+    STALL_SAMPLES = 10       # 连续位次不变 / 取不到的采样次数
+    # 停滞判定时长**由单一来源导出**（测试工程师 A3：不得两处各写一份）。
+    STALL_SECONDS = STALL_INTERVAL * STALL_SAMPLES   # = 300s（5 分钟）
 
     QR_IFRAME_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
@@ -1197,13 +1208,17 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             detail_handle = self.driver.current_window_handle
         except Exception:  # noqa: BLE001
             detail_handle = None
+        self._detail_handle = detail_handle
         if not self._login_ready_for_action():
             self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
             return False
+        # 0.1.29：整轮共享的等待截止时间（重排失败后按**剩余预算**继续等，不立刻判死）。
+        round_deadline = time.monotonic() + ready_timeout
         while True:
             if not self._launch_once(timeout, handles_before, detail_handle):
                 return False
-            state, queue = self._wait_ready(ready_timeout)
+            remaining = max(1.0, round_deadline - time.monotonic())
+            state, queue = self._wait_ready(remaining)
             if state == 'ready':
                 return True
             if state == 'blocked':
@@ -1212,18 +1227,62 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             if state == 'stalled':
                 if self.queue_requeues >= self.requeue_limit:
                     self.last_enter["reason"] = "queue_stalled"
-                    self._log("[enter] 排队停滞且重排次数已用尽（%d/%d），本轮判 blocked"
+                    self._log("[enter] 排队停滞且点启动次数已用尽（%d/%d），本轮判 blocked"
                               % (self.queue_requeues, self.requeue_limit))
                     return False
                 self.queue_requeues += 1
                 self.queue_stalled = True
-                self._log("[enter] 排队停滞，准备重排（第 %d/%d 次）" % (
+                self._log("[enter] 排队停滞，准备重排（第 %d/%d 次点启动）" % (
                     self.queue_requeues, self.requeue_limit))
-                if not self._back_to_detail_page(detail_handle):
-                    self.last_enter["reason"] = "queue_requeue_failed"
-                    self._log("[enter] 重排失败：无法回到 START 详情页")
+                # 0.1.29：重排前幂等关掉**我们自己的** START 登录弹层（仅 _dialog_open 为真时）。
+                self._close_own_login_dialog()
+                ok, back_reason = self._back_to_detail_page(detail_handle)
+                if ok:
+                    detail_handle = self._detail_handle or detail_handle
+                    continue
+                # 回页失败：只增 queue_requeue_failures，**不消耗点启动配额**（架构师裁定）。
+                self.queue_requeue_failures += 1
+                self.last_enter["requeue_back_reason"] = back_reason
+                self._log("[enter] 回页失败（%s），回页失败计数 %d/%d（不消耗点启动配额）" % (
+                    back_reason or 'unknown', self.queue_requeue_failures,
+                    self.requeue_failure_limit))
+                if self.queue_requeue_failures >= self.requeue_failure_limit:
+                    # 两次回页失败后不再回页 → 级 3：当前窗口就地找「启动游戏」按钮。
+                    # 该动作**计入** queue_requeues（点启动总次数 ≤ requeue_limit）。
+                    if self.queue_requeues >= self.requeue_limit:
+                        self.last_enter["reason"] = "queue_requeue_failed"
+                        self._log("[enter] 回页连续失败且点启动配额已用尽，本轮判 blocked")
+                        return False
+                    self.queue_requeues += 1
+                    self._log("[enter] 改为当前窗口就地重排（第 %d/%d 次点启动）" % (
+                        self.queue_requeues, self.requeue_limit))
+                    self._close_own_login_dialog()
+                    if not self._relaunch_in_place(timeout):
+                        # 就地重排也失败：按剩余预算继续等，到上限仍无画面才收场。
+                        self._log("[enter] 就地重排未找到启动控件，按剩余预算继续等待")
+                        state2, queue2 = self._wait_ready(
+                            max(1.0, round_deadline - time.monotonic()))
+                        if state2 == 'ready':
+                            return True
+                        if state2 == 'blocked':
+                            return False
+                        if queue2:
+                            self.last_enter["reason"] = "queue_requeue_failed"
+                        else:
+                            self.last_enter["reason"] = "ready_timeout"
+                        return False
+                    continue
+                # 回页失败但未到上限：不判死，按剩余预算继续等。
+                state2, queue2 = self._wait_ready(max(1.0, round_deadline - time.monotonic()))
+                if state2 == 'ready':
+                    return True
+                if state2 == 'blocked':
                     return False
-                continue
+                if queue2:
+                    self.last_enter["reason"] = "queue_requeue_failed"
+                else:
+                    self.last_enter["reason"] = "ready_timeout"
+                return False
             # 走到这里是上限超时
             if queue:
                 self.last_enter["reason"] = "queue_timeout"
@@ -1233,6 +1292,40 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 self.last_enter["reason"] = "ready_timeout"
                 self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % self.queue_waited_s)
             return False
+
+    def _close_own_login_dialog(self) -> None:
+        """0.1.29：重排前幂等关掉**我们自己的** START 登录弹层。
+
+        仅当 _dialog_open() 为真（弹层确实还在）时才执行；不因 login_state 是
+        authorizing/signed_out 就去点关闭控件（那是猜着关东西）。
+        close_login_dialog() 内部只对已确认根节点内可见且中心命中的关闭控件点一次，
+        不碰游戏内任何控件。
+        """
+        try:
+            if not self._dialog_open():
+                return
+            if self.close_login_dialog():
+                self._log("[enter] 重排前已关闭 START 登录弹层")
+        except Exception:  # noqa: BLE001 - 关弹层失败不得影响重排主流程
+            return
+
+    def _relaunch_in_place(self, timeout: int) -> bool:
+        """0.1.29 级 3：不回页，在当前窗口就地找「启动游戏」按钮并点（命中自检须通过）。"""
+        try:
+            rect = self._poll_enter_button(min(timeout, 60))
+        except Exception:  # noqa: BLE001
+            return False
+        if self.login_block or not rect:
+            return False
+        point = self._launch_point(rect)
+        if point is None:
+            return False
+        try:
+            self._dispatch_click(*point)
+        except Exception:  # noqa: BLE001
+            return False
+        self._log("[enter] 就地重排：已点启动控件")
+        return True
 
     def _launch_once(self, timeout: int, handles_before: set[str],
                      detail_handle: str | None) -> bool:
@@ -1300,27 +1393,71 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         # 页内排队 → 继续等窗口（_dump_window_failure 内部处理，窗口出现返回 True）。
         return self._dump_window_failure(handles_before)
 
-    def _back_to_detail_page(self, detail_handle: str | None) -> bool:
-        """0.1.28 重排前回到 START 详情页（切回原窗口 + 确认在详情页）。"""
+    def _back_to_detail_page(self, detail_handle: str | None) -> tuple[bool, str | None]:
+        """0.1.29 重排前回到 START 详情页（三级兜底）。
+
+        0.1.28 缺陷（真机 21:10）：以 `_on_game_page()` 为导航前提，而云游戏排队页
+        不是 /game/ 页 → 条件恒不成立 → 根本不导航；URL 又要求严格相等 →
+        30 秒后必然失败并整轮判死（queue_requeue_failed）。
+
+        0.1.29 三级：
+        - 级 1：切回原窗口 → **无条件** driver.get(START_URL) → 等 readyState=complete
+          且 **pathname 含 gamedetail/700724**（允许 query/hash 差异，不放宽到任意域）；
+        - 级 2：原窗口不可用/导航失败 → switch_to.new_window('tab') 新开标签页打开
+          START_URL，新句柄记为本轮详情句柄（selenium>=4.20 自带，不引入新依赖）；
+        - 级 3：**不强制回页**，在当前窗口直接找「启动游戏」按钮（命中自检须通过）。
+
+        返回 (成功, 失败原因枚举)；失败原因记固定枚举，不静默吞异常。
+        """
+        reason: str | None = None
         if detail_handle:
             try:
                 self.driver.switch_to.window(detail_handle)
             except Exception:  # noqa: BLE001
-                pass
-        try:
-            if self._on_game_page():
-                self.driver.get(START_URL)
-        except Exception:  # noqa: BLE001
-            return False
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
+                reason = 'requeue_back_switch_failed'
+        if reason is None:
             try:
-                if self.driver.execute_script("return document.readyState;") == "complete":
-                    return self.driver.current_url.split('?')[0].split('#')[0] == START_URL
+                self.driver.get(START_URL)
             except Exception:  # noqa: BLE001
-                return False
-            time.sleep(0.5)
-        return False
+                reason = 'requeue_back_nav_failed'
+        if reason is None:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    if self.driver.execute_script("return document.readyState;") == "complete":
+                        url = self.driver.current_url or ""
+                        if 'gamedetail/700724' in url.split('?')[0].split('#')[0]:
+                            return True, None
+                        reason = 'requeue_back_not_detail'
+                        break
+                except Exception:  # noqa: BLE001
+                    reason = 'requeue_back_probe_failed'
+                    break
+                time.sleep(0.5)
+        # 级 2：新开标签页直接打开详情页。
+        try:
+            self.driver.switch_to.new_window('tab')
+            self.driver.get(START_URL)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    if self.driver.execute_script("return document.readyState;") == "complete":
+                        url = self.driver.current_url or ""
+                        if 'gamedetail/700724' in url.split('?')[0].split('#')[0]:
+                            try:
+                                self._detail_handle = self.driver.current_window_handle
+                            except Exception:  # noqa: BLE001
+                                pass
+                            return True, None
+                except Exception:  # noqa: BLE001
+                    reason = 'requeue_back_newtab_probe_failed'
+                    break
+                time.sleep(0.5)
+            else:
+                reason = reason or 'requeue_back_newtab_not_detail'
+        except Exception:  # noqa: BLE001
+            reason = 'requeue_back_newtab_failed'
+        return False, reason
 
     def _wait_ready(self, ready_timeout: int) -> tuple[str, dict[str, Any] | None]:
         """0.1.28：等画面就绪；返回 ('ready'|'stalled'|'blocked'|'timeout', queue)。
@@ -1342,6 +1479,9 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         seen_valid_position = False
         stall_count = 0
         lost_count = 0
+        # 0.1.29：采样节流——只有距上次有效采样 ≥ STALL_INTERVAL 才采样并累加计数；
+        # 首次采样立即发生（不白等一轮）。
+        last_sample: float | None = None
         while time.monotonic() < deadline:
             if not self._safe_page('ready_probe_failed'):
                 # 被安全验证/异常阻断：原因已由 _safe_page 写入 last_enter，不得被超时覆盖。
@@ -1353,44 +1493,52 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             if self.login_block:
                 self.last_enter['reason'] = self.login_block
                 return 'blocked', queue
-            q = self._queue_state()
-            if self.login_block:
-                self.last_enter['reason'] = self.login_block
-                return 'blocked', queue
             now = time.monotonic()
             self.queue_waited_s = int(now - started)
-            if q is not None:
-                queue = q
-                self.last_enter["queue"] = q
-                pos = q.get('position')
-                self.queue_position = pos
-                if pos is not None:
-                    seen_valid_position = True
-                    lost_count = 0
-                    if pos == last_position:
-                        stall_count += 1
-                    else:
-                        stall_count = 0
-                    last_position = pos
-                    if (seen_valid_position and pos > 1
-                            and stall_count >= self.STALL_SAMPLES):
-                        self.queue_stalled = True
-                        self._log("[enter] 排队位次停滞：第 %d 位，连续 %d 次采样未变" % (
-                            pos, stall_count))
-                        self._notify_progress()
-                        return 'stalled', queue
-                else:
-                    # 位次消失：曾取到过 → 连续 N 次取不到算停滞；从未取到过 → 不算。
-                    if seen_valid_position:
-                        lost_count += 1
-                        if lost_count >= self.STALL_SAMPLES:
+            # 0.1.29：安全快检与画面就绪仍每轮都做；只有**位次采样**受 30s 节流。
+            if last_sample is None or now - last_sample >= self.STALL_INTERVAL:
+                last_sample = now
+                q = self._queue_state()
+                if self.login_block:
+                    self.last_enter['reason'] = self.login_block
+                    return 'blocked', queue
+                if q is not None:
+                    queue = q
+                    self.last_enter["queue"] = q
+                    pos = q.get('position')
+                    self.queue_position = pos
+                    if pos is not None:
+                        seen_valid_position = True
+                        lost_count = 0
+                        if pos == last_position:
+                            stall_count += 1
+                        else:
+                            stall_count = 0
+                        last_position = pos
+                        if (seen_valid_position and pos > 1
+                                and stall_count >= self.STALL_SAMPLES):
                             self.queue_stalled = True
-                            self._log("[enter] 排队位次消失：曾取到过有效位次，连续 %d 次取不到，视为停滞"
-                                      % lost_count)
+                            self._log(
+                                "[enter] 排队位次停滞：第 %d 位，连续 %d 次采样未变（间隔 %ds，累计 %ds）"
+                                % (pos, stall_count, self.STALL_INTERVAL,
+                                   stall_count * self.STALL_INTERVAL))
                             self._notify_progress()
                             return 'stalled', queue
                     else:
-                        lost_count = 0
+                        # 位次消失：曾取到过 → 连续 N 次取不到算停滞；从未取到过 → 不算。
+                        if seen_valid_position:
+                            lost_count += 1
+                            if lost_count >= self.STALL_SAMPLES:
+                                self.queue_stalled = True
+                                self._log(
+                                    "[enter] 排队位次消失：曾取到过有效位次，连续 %d 次取不到，"
+                                    "视为停滞（间隔 %ds，累计 %ds）"
+                                    % (lost_count, self.STALL_INTERVAL,
+                                       lost_count * self.STALL_INTERVAL))
+                                self._notify_progress()
+                                return 'stalled', queue
+                        else:
+                            lost_count = 0
             if now - last_report >= 30:
                 waited = int(now - started)
                 pos = (queue or {}).get("position")
