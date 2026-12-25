@@ -251,6 +251,44 @@ NEXT_ACTION = {
         "label": "检测到安全验证，请本人处理",
         "hint": "画面出现验证码/人机/安全验证提示，程序已停手；请在页面上自行完成后再继续。",
     },
+    "mfa_runtime_unavailable": {
+        "task": None,
+        "label": "MFA 运行时不可用",
+        "hint": "缺少 MaaFramework 运行依赖或无法初始化：请重新安装应用后再试。",
+    },
+    "mfa_assets_missing": {
+        "task": None,
+        "label": "MFA 任务资源缺失",
+        "hint": "任务资源闭包缺少文件或包含不允许的动作：请重新安装应用后再试。",
+    },
+    "mfa_geometry_unverified": {
+        "task": None,
+        "label": "画面几何无法确认",
+        "hint": "游戏画面不是 16:9 居中显示（object-fit 非 contain 或元素异常），已停手不点击；"
+                "请保持窗口为标准大小后再试。",
+    },
+    "mfa_task_security_check": {
+        "task": None,
+        "label": "检测到安全验证，请本人处理",
+        "hint": "游戏画面出现验证码/人机/安全验证提示，程序已停手；请本人在页面上处理后再试，"
+                "程序不会重试或绕过。",
+    },
+    "mfa_task_security_probe_failed": {
+        "task": "main",
+        "label": "安全词检测失败，已停手",
+        "hint": "安全提示检测未能完成（取帧或 OCR 异常），程序已停手不点击；"
+                "请稍后重试，必要时重新安装应用。",
+    },
+    "mfa_task_timeout": {
+        "task": "main",
+        "label": "任务超时，可重试",
+        "hint": "上一轮任务超时停手；确认游戏仍停在主界面后，可点「完整运行」重试。",
+    },
+    "mfa_task_pipeline_failed": {
+        "task": "main",
+        "label": "任务异常停手，可重试",
+        "hint": "任务流程未能到达完成节点，已停手；确认游戏在主界面后，可点「完整运行」重试。",
+    },
 }
 
 

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import tarfile
@@ -62,6 +63,29 @@ def main() -> int:
                 report["app_entries"] = len(names)
                 if "NOTICE" not in names:
                     problems.append("app.tgz 缺 NOTICE（三方来源署名）")
+                # 构建资产：构建期注入的 MFA OCR 模型（build-assets.json 逐文件 sha256）
+                assets_rel = "engine/mfa/build-assets.json"
+                if assets_rel not in names:
+                    problems.append("app.tgz 缺 engine/mfa/build-assets.json（构建资产清单）")
+                else:
+                    try:
+                        meta = json.loads(at.extractfile(assets_rel).read().decode("utf-8"))
+                        ocr = (meta.get("assets") or {}).get("mfa_ocr_model") or {}
+                        ocr_files = ocr.get("files") or {}
+                        if not ocr_files:
+                            problems.append("build-assets.json 缺 mfa_ocr_model.files")
+                        for fname, info in sorted(ocr_files.items()):
+                            p = f"engine/mfa/resource/base/model/ocr/{fname}"
+                            if p not in names:
+                                problems.append(
+                                    f"app.tgz 缺 MFA OCR 模型 {fname}（构建期未注入 MFA_OCR_MODEL_DIR）")
+                                continue
+                            h = hashlib.sha256(at.extractfile(p).read()).hexdigest()
+                            if h != info.get("sha256"):
+                                problems.append(f"MFA OCR 模型 {fname} sha256 不符：{h}")
+                        report["build_assets"] = {"mfa_ocr_model_files": len(ocr_files)}
+                    except Exception as exc:
+                        problems.append(f"build-assets.json 解析失败：{exc}")
                 if any("__pycache__" in n or n.endswith(".pyc") for n in names):
                     problems.append("app.tgz 含 __pycache__/.pyc")
                 # VERSION（fnpack 把 app/* 解到 app.tgz 根部，不带 app/ 前缀）

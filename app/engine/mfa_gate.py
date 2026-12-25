@@ -1,12 +1,12 @@
 """MFA 任务层入口门禁：两道登录门 + 稳定主界面全部通过才允许启动。
 
-当前只验证到邮箱离线回放范围；其余任务如实标 BLOCKED，不混跑旧自研锚点。
+三任务（mail / chest / sign）与 main 均按 MFA 执行层放行；未知任务仍如实标 BLOCKED，不混跑旧自研锚点。
 """
 
 from __future__ import annotations
 
-MFA_ALLOWED_TASKS = ("mail",)
-MFA_BLOCKED_TASKS = ("chest", "sign", "main")
+MFA_ALLOWED_TASKS = ("mail", "chest", "sign", "main")
+MFA_BLOCKED_TASKS: tuple[str, ...] = ()
 MAIN_SCREEN_STATES = ("main_screen", "game_login_screen")
 
 
@@ -31,7 +31,9 @@ def can_start_mfa(*, start_login_ok: bool, game_login_ok: bool, main_screen_stab
         return False, "mfa_blocked_main_screen_unstable"
     if task not in MFA_ALLOWED_TASKS:
         return False, "mfa_task_pending_real_device"
-    return True, "mfa_mail_entry_offline_only"
+    if task == "mail":
+        return True, "mfa_mail_entry_offline_only"
+    return True, "mfa_tasks_offline_replay"
 
 
 def legacy_anchor_allowed(*, mfa_active: bool) -> bool:

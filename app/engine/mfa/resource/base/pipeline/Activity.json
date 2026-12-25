@@ -1,0 +1,281 @@
+{
+  "activity": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">进入活动任务</font>"
+    },
+    "next": [
+      "activity_entry",
+      "[JumpBack]back_main_screen"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "activity_check_in_activity": {
+    "expected": [
+      "一乐",
+      "外卖"
+    ],
+    "next": [
+      "activity_check_in_ramen",
+      "activity_to_ramen"
+    ],
+    "post_delay": 200,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      0,
+      0,
+      261,
+      288
+    ]
+  },
+  "activity_check_in_ramen": {
+    "next": [
+      "check_no_energy",
+      "[JumpBack]get_ramen"
+    ],
+    "post_delay": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      368,
+      41,
+      180,
+      153
+    ],
+    "template": "Activity/ramen_interface.png"
+  },
+  "activity_entry": {
+    "$doc": "活动的图标会变，所以识别用的是招募的图标",
+    "action": "Click",
+    "method": 10001,
+    "next": [
+      "activity_check_in_activity",
+      "activity_entry"
+    ],
+    "post_delay": 100,
+    "post_wait_freezes": 300,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1194,
+      132,
+      50,
+      42
+    ],
+    "target": [
+      1196,
+      32,
+      53,
+      45
+    ],
+    "template": "Activity/headhunt.png",
+    "threshold": 0.9
+  },
+  "activity_to_ramen": {
+    "action": "Click",
+    "expected": [
+      "一乐",
+      "外卖"
+    ],
+    "next": [
+      "activity_check_in_ramen",
+      "activity_to_ramen"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 300,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      0,
+      0,
+      261,
+      288
+    ]
+  },
+  "check_mouthly_signature_title": {
+    "$doc": "点一下也没啥坏处",
+    "action": "Click",
+    "next": [
+      "back_main_screen_and_stop"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      346,
+      360,
+      414,
+      340
+    ],
+    "template": "Activity/title.png"
+  },
+  "check_no_energy": {
+    "inverse": true,
+    "next": "swipes_for_monthly_sign",
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      190,
+      108,
+      1077,
+      395
+    ],
+    "template": "Activity/ramen.png"
+  },
+  "get_ramen": {
+    "action": "Click",
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      190,
+      108,
+      1077,
+      395
+    ],
+    "template": "Activity/ramen.png"
+  },
+  "has_ramen": {
+    "action": "Click",
+    "next": [
+      "check_no_energy",
+      "[JumpBack]get_ramen"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      190,
+      108,
+      1077,
+      395
+    ],
+    "template": "Activity/ramen.png"
+  },
+  "mouthly_retroactive_signature": {
+    "action": "Click",
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1101,
+      530,
+      172,
+      91
+    ],
+    "template": "Activity/retroactive_sign.png"
+  },
+  "mouthly_sign_tab": {
+    "action": "Click",
+    "expected": "每月签到",
+    "next": [
+      "[JumpBack]mouthly_signature",
+      "[JumpBack]mouthly_retroactive_signature",
+      "mouthly_signature_done",
+      "mouthly_sign_tab"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      19,
+      130,
+      143,
+      572
+    ]
+  },
+  "mouthly_signature": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">进行月度签到</font>"
+    },
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1107,
+      547,
+      164,
+      61
+    ],
+    "template": "Activity/sign.png"
+  },
+  "mouthly_signature_done": {
+    "expected": [
+      "已签到",
+      "活跃度"
+    ],
+    "next": [
+      "check_mouthly_signature_title",
+      "mouthly_signature_title_done"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      1104,
+      532,
+      158,
+      98
+    ]
+  },
+  "mouthly_signature_title_done": {
+    "expected": [
+      "已",
+      "领"
+    ],
+    "next": [
+      "back_main_screen_and_stop"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "replace": [
+      [
+        "巳",
+        "已"
+      ],
+      [
+        "己",
+        "已"
+      ]
+    ],
+    "roi": [
+      346,
+      360,
+      414,
+      340
+    ]
+  },
+  "swipes_for_monthly_sign": {
+    "action": "Swipe",
+    "begin": [
+      80,
+      600,
+      50,
+      50
+    ],
+    "duration": 200,
+    "end": [
+      80,
+      300,
+      50,
+      50
+    ],
+    "end_hold": 100,
+    "max_hit": 10,
+    "next": [
+      "has_ramen",
+      "mouthly_sign_tab",
+      "activity_entry",
+      "swipes_for_monthly_sign",
+      "retry_failed"
+    ],
+    "post_delay": 900
+  }
+}

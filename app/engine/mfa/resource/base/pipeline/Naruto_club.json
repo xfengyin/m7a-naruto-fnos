@@ -1,0 +1,18 @@
+{
+  "shut_qq": {
+    "action": "StopTask",
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0
+  },
+  "shut_social_media": {
+    "$doc": "关闭qq和微信,加个命中次数限制,防止死循环",
+    "action": "StopTask",
+    "max_hit": 3,
+    "next": [
+      "shut_qq"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  }
+}

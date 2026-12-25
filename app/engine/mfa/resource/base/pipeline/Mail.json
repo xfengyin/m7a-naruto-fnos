@@ -1,0 +1,78 @@
+{
+  "get_mail_award": {
+    "action": "Click",
+    "expected": [
+      "一键提取"
+    ],
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">领取邮箱奖励</font>"
+    },
+    "next": [
+      "back_main_screen_and_stop"
+    ],
+    "post_delay": 800,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      362,
+      594,
+      170,
+      66
+    ]
+  },
+  "mail": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">进入领取邮箱奖励任务</font>"
+    },
+    "next": [
+      "mail_entry",
+      "[JumpBack]back_main_screen"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "mail_done": {
+    "action": "StopTask",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">无邮箱奖励</font>"
+    },
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "template": "Mail/mail_done.png",
+    "threshold": 0.9
+  },
+  "mail_entry": {
+    "next": [
+      "mail_done",
+      "[JumpBack]open_mail",
+      "[JumpBack]back_main_screen"
+    ]
+  },
+  "open_mail": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">打开邮箱</font>"
+    },
+    "green_mask": true,
+    "next": [
+      "get_mail_award",
+      "open_mail"
+    ],
+    "post_delay": 700,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      5,
+      101,
+      185,
+      303
+    ],
+    "template": [
+      "Mail/mail_wait.png",
+      "Mail/lingqi.png",
+      "Mail/mail_wait_1.png"
+    ],
+    "threshold": 0.9
+  }
+}

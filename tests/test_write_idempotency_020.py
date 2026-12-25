@@ -108,9 +108,12 @@ def test_mfa_gate_requires_both_login_gates_and_stable_main() -> None:
     assert can_start_mfa(**{**base, "main_screen_stable": False})[1] == \
         "mfa_blocked_main_screen_unstable"
     assert can_start_mfa(**{**base, "legacy_anchor_mode": True})[1] == "mfa_legacy_anchor_mixed"
-    assert can_start_mfa(**{**base, "task": "chest"})[1] == "mfa_task_pending_real_device"
+    assert can_start_mfa(**{**base, "task": "unknown_task"})[1] == \
+        "mfa_task_pending_real_device"
     allowed, reason = can_start_mfa(**base, task="mail")
     assert allowed is True and reason == "mfa_mail_entry_offline_only"
+    for mfa_task in ("chest", "sign", "main"):
+        assert can_start_mfa(**base, task=mfa_task) == (True, "mfa_tasks_offline_replay")
     assert legacy_anchor_allowed(mfa_active=True) is False
     assert legacy_anchor_allowed(mfa_active=False) is True
 

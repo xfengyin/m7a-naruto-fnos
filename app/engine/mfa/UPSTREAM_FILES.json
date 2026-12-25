@@ -1,0 +1,207 @@
+{
+  "upstream": "duorua/narutomobile",
+  "upstream_commit": "4c70577f69d8f1c1aff216477a90b0a71a1f0c63",
+  "license": "AGPL-3.0",
+  "scope": [
+    "mail",
+    "liveness_award",
+    "activity"
+  ],
+  "pipeline": {
+    "pipeline/Mail.json": {
+      "source": "assets/resource/base/pipeline/Mail.json",
+      "sha256": "bbf60afbd9bb65228e176e7701b61b213bf7472536d2a17c61ea9c68d6b3467d",
+      "nodes": 5
+    },
+    "pipeline/Liveness_award.json": {
+      "source": "assets/resource/base/pipeline/Liveness_award.json",
+      "sha256": "55db30df8956033852b0645d30efba461ef77b9de4570987057cf66fdfe2ea4e",
+      "nodes": 22
+    },
+    "pipeline/Activity.json": {
+      "source": "assets/resource/base/pipeline/Activity.json",
+      "sha256": "dd0bfd889ce2c2cad6d02a9ec8375951a373c2b9a849a2012609ba24f599a0f2",
+      "nodes": 15
+    },
+    "pipeline/SharedNode.json": {
+      "source": "assets/resource/base/pipeline/SharedNode.json",
+      "sha256": "d47b385b78d7d385b8661c02746d6ddc26f556d8dd0252661eaffd51cc491d99",
+      "nodes": 25
+    },
+    "pipeline/Naruto_club.json": {
+      "source": "assets/resource/base/pipeline/Naruto_club.json",
+      "sha256": "b37cab5992f10f26088a8fefd5c2e979c94dcdaeca0e55aab6e969779543b820",
+      "nodes": 2
+    }
+  },
+  "image": {
+    "image/Activity/headhunt.png": {
+      "source": "assets/resource/base/image/Activity/headhunt.png",
+      "sha256": "9527f457f9677e17cc47fce5eb07319b409bb6dd10845f65e8a7efd7794700be"
+    },
+    "image/Activity/ramen.png": {
+      "source": "assets/resource/base/image/Activity/ramen.png",
+      "sha256": "f52bdbc4793ce5445b1cd129fc206013b4ddbcb58594abb9cb31a6a0939fcbe5"
+    },
+    "image/Activity/ramen_interface.png": {
+      "source": "assets/resource/base/image/Activity/ramen_interface.png",
+      "sha256": "a80a5d8e8e6e5f060cce74b7c5b83cfa20c3dbf57fbc3ef60efa862d00dfe53c"
+    },
+    "image/Activity/retroactive_sign.png": {
+      "source": "assets/resource/base/image/Activity/retroactive_sign.png",
+      "sha256": "5440ff1232556a6e84ed98afce89abd87161e125a0a91f713584acd94312be2d"
+    },
+    "image/Activity/sign.png": {
+      "source": "assets/resource/base/image/Activity/sign.png",
+      "sha256": "f6e1058c15c27a1e84f6e0f02efa06c43f02a3c4f91e8ec4b9e23d54953e4e11"
+    },
+    "image/Activity/title.png": {
+      "source": "assets/resource/base/image/Activity/title.png",
+      "sha256": "5e836eff85a2bb4ff76ab882b39186358d03399845b2e13b0efccefa0b4c02ba"
+    },
+    "image/Liveness_award/award_box_10.png": {
+      "source": "assets/resource/base/image/Liveness_award/award_box_10.png",
+      "sha256": "7598e01645589e51db2a9ae3a14b51d1b94f10cb9abc83a94398fab5dddc1e1c"
+    },
+    "image/Liveness_award/award_box_100.png": {
+      "source": "assets/resource/base/image/Liveness_award/award_box_100.png",
+      "sha256": "98633d31c64de39834a21374fcf729de536997e5073d488b794eb48069c34b8c"
+    },
+    "image/Liveness_award/award_box_40.png": {
+      "source": "assets/resource/base/image/Liveness_award/award_box_40.png",
+      "sha256": "6c2bf98ad423f85090df8bb0da6c592bf93b43bfd2d1065721da7d3a45c78eef"
+    },
+    "image/Liveness_award/award_box_80.png": {
+      "source": "assets/resource/base/image/Liveness_award/award_box_80.png",
+      "sha256": "5c6049657ebcba3beccf9810b2cd6d36cfcc1ab5322c3d6f00f9976e9c96aa33"
+    },
+    "image/Liveness_award/award_box_all.png": {
+      "source": "assets/resource/base/image/Liveness_award/award_box_all.png",
+      "sha256": "a4200002004d96d6f1dcb7379c8c74cd5c48f477f8fbe61b3a2da695b4ef1e70"
+    },
+    "image/Liveness_award/background.png": {
+      "source": "assets/resource/base/image/Liveness_award/background.png",
+      "sha256": "6f0da6af103507a0e4b114f66c4c2a6a9e4e0d03b529256055222113fdbb0c11"
+    },
+    "image/Liveness_award/box_1_done.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_1_done.png",
+      "sha256": "dd59be76f708a3c5e97ad1601da836a4e1f8fe8e20ed1749c4920c6915337ad8"
+    },
+    "image/Liveness_award/box_1_locked.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_1_locked.png",
+      "sha256": "162392eb8030ca23174bb26d165fa4a2b5b30ac34d0157c01d6d8773fae816e8"
+    },
+    "image/Liveness_award/box_2_done.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_2_done.png",
+      "sha256": "99621554b81693f214a1b98d004a7b47aebf1b250d0f1ffc9436ff19a3a7d38e"
+    },
+    "image/Liveness_award/box_2_locked.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_2_locked.png",
+      "sha256": "5c4083bca32acf204979a2b70b63af3cbc2c0ef83e9cf6acb88809953df965c1"
+    },
+    "image/Liveness_award/box_3_done.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_3_done.png",
+      "sha256": "cb7ecf6913b2cbcc71a467d6aa2f2ec65b9267bc6ae67e76ed27a96fb0ed7719"
+    },
+    "image/Liveness_award/box_3_locked.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_3_locked.png",
+      "sha256": "b3400900299bd3bafb757f12dde747c48da2983e87865d0ac5c048bf2bcfecef"
+    },
+    "image/Liveness_award/box_4_done.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_4_done.png",
+      "sha256": "e7f98c17d00fb0019601e92b8d1292eb76acd8656309060dc359988aa815da2a"
+    },
+    "image/Liveness_award/box_4_locked.png": {
+      "source": "assets/resource/base/image/Liveness_award/box_4_locked.png",
+      "sha256": "e06de1a68790d8ab501928a53924a95c0c9bbf4a7f139023ce224efc182d761e"
+    },
+    "image/Liveness_award/confirm_weekly_award.png": {
+      "source": "assets/resource/base/image/Liveness_award/confirm_weekly_award.png",
+      "sha256": "712e9a5aed4fa6c7737b45c4a6173f784bb1d1151cd3290a18fd9cec7d515404"
+    },
+    "image/Liveness_award/weekly_award_undone.png": {
+      "source": "assets/resource/base/image/Liveness_award/weekly_award_undone.png",
+      "sha256": "3d26f7eec082851a3b387e9fc67fa7a4f965ffdb165684d2246985113715d177"
+    },
+    "image/Mail/lingqi.png": {
+      "source": "assets/resource/base/image/Mail/lingqi.png",
+      "sha256": "364d6dc9bb651b865277c82d7193e9ca7f4202eb2630c2c616f4e99f51bfb2f8"
+    },
+    "image/Mail/mail_done.png": {
+      "source": "assets/resource/base/image/Mail/mail_done.png",
+      "sha256": "8104adf88eaa07dc04154e95d49071394806e29405e37c20014b58158420727d"
+    },
+    "image/Mail/mail_wait.png": {
+      "source": "assets/resource/base/image/Mail/mail_wait.png",
+      "sha256": "efa3e8f5b2d9a405bb4087021e7a78651e932c2c442a7758887799200ae62ca5"
+    },
+    "image/Mail/mail_wait_1.png": {
+      "source": "assets/resource/base/image/Mail/mail_wait_1.png",
+      "sha256": "5b5efb4e2475f083fa9c14ac9cbb8b39e3524b5e4282bf7e59e98b602b1f3a4b"
+    },
+    "image/Naruto_club/close_club_button.png": {
+      "source": "assets/resource/base/image/Naruto_club/close_club_button.png",
+      "sha256": "6e1454f0f90d98a23c1385bf0822f652fd71e981d7b0289b3faf0a30b68bb7b6"
+    },
+    "image/SharedNode/advanture_x.png": {
+      "source": "assets/resource/base/image/SharedNode/advanture_x.png",
+      "sha256": "f7a969a652030b2efc3feec25b46521b66641aad3661d15c3997113ca842e434"
+    },
+    "image/SharedNode/award_center_entry.png": {
+      "source": "assets/resource/base/image/SharedNode/award_center_entry.png",
+      "sha256": "b3d85a1faec1e70dd75c115b37d743787716c20c3af10b8c4aad01606caed146"
+    },
+    "image/SharedNode/big_x.png": {
+      "source": "assets/resource/base/image/SharedNode/big_x.png",
+      "sha256": "bebc7f33b53c356127974902efe42da523497c40fa9eca26752eb82584b65158"
+    },
+    "image/SharedNode/chat_close_button.png": {
+      "source": "assets/resource/base/image/SharedNode/chat_close_button.png",
+      "sha256": "f7fc499d34603dbfbec4030c8adb0b2afe5e5c73a61cfd3f769279d6832b1b0d"
+    },
+    "image/SharedNode/check_in_daily_award.png": {
+      "source": "assets/resource/base/image/SharedNode/check_in_daily_award.png",
+      "sha256": "1d23a2017d68bdfd510a63503e354907a61384b3cbc373048d4ee41f41591639"
+    },
+    "image/SharedNode/check_not_in_daily_award.png": {
+      "source": "assets/resource/base/image/SharedNode/check_not_in_daily_award.png",
+      "sha256": "518b3233876d573bebb07b5462e7be8346644896fd8fa4653ef45c777e47cc18"
+    },
+    "image/SharedNode/christmas_stocking.png": {
+      "source": "assets/resource/base/image/SharedNode/christmas_stocking.png",
+      "sha256": "c17ccb7037ba25b48548b2a335d072a82c9c5dffe0898518f3c20922ea885e56"
+    },
+    "image/SharedNode/confirm.png": {
+      "source": "assets/resource/base/image/SharedNode/confirm.png",
+      "sha256": "5654f270de39977d0aedf8a620bb0a8f774c97abebcb239a5813b6ea6fc53974"
+    },
+    "image/SharedNode/green_masked_x.png": {
+      "source": "assets/resource/base/image/SharedNode/green_masked_x.png",
+      "sha256": "f0132cae1fb4758212a0af3ae974bfe70915bd02960ab4c57fcbf726b69316ad"
+    },
+    "image/SharedNode/mask_x.png": {
+      "source": "assets/resource/base/image/SharedNode/mask_x.png",
+      "sha256": "b0b0e373054a28f2522905f91afdf00bb71c6256ec61031381991f790ee7e150"
+    },
+    "image/SharedNode/notice_x.png": {
+      "source": "assets/resource/base/image/SharedNode/notice_x.png",
+      "sha256": "d3afc35e5059d3f095efa63f9b73a14c044f96e64febc7f064270b0c25282514"
+    },
+    "image/SharedNode/weekly_sign.png": {
+      "source": "assets/resource/base/image/SharedNode/weekly_sign.png",
+      "sha256": "68459ced1b916a7916fa02993c28cf1ec21acc970aa12eef16cc7fa2a6eab96b"
+    },
+    "image/SharedNode/x_right_top.png": {
+      "source": "assets/resource/base/image/SharedNode/x_right_top.png",
+      "sha256": "37fb812b5a72385786d16efeb0b0f8b57c91fab88d1b3f93a7f8d21d618ae99a"
+    },
+    "image/Startup/friend_rank.png": {
+      "source": "assets/resource/base/image/Startup/friend_rank.png",
+      "sha256": "1ecb5cc132498467aaf794553529301820461c478d411a781685ce89ba5d08bd"
+    },
+    "image/Startup/main_green_masked.png": {
+      "source": "assets/resource/base/image/Startup/main_green_masked.png",
+      "sha256": "bdd574ad3c620a851a1eb1700c3510551efdbb6c2a36a9886096dc462588efb0"
+    }
+  }
+}
