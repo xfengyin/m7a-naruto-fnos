@@ -133,7 +133,17 @@ def test_nested_oauth_gate(tmp_path, monkeypatch, fault, reason):
     ex._controller = ctl
     assert not ex.ensure_start_login(scan_timeout=4)
     assert start_failure(ex, login=True) == ('pre_click', reason or 'login_timeout')
-    assert clock[0] == (2 if fault == 'after_save' else 0 if reason else 4)
+    if fault == 'ambiguous':
+        expected_clock = ctl.QR_READY_TIMEOUT  # 有界等待后仍 ambiguous → qr_probe_failed
+    elif fault == 'pending':
+        expected_clock = ctl.QR_READY_TIMEOUT + 2  # 有界等待 + 外层循环 2s → login_timeout
+    elif fault == 'after_save':
+        expected_clock = 2
+    elif reason:
+        expected_clock = 0
+    else:
+        expected_clock = 4
+    assert abs(clock[0] - expected_clock) < 1e-6, (fault, clock[0], expected_clock)
     assert 'full' not in events and 'unexpected' not in events
     if fault in ('ok', 'after_save', 'size_88'):
         assert events == [('Page.captureScreenshot', dict(x=469, y=290, width=87, height=87, scale=1), 0)]

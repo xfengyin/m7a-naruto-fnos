@@ -171,6 +171,9 @@ def main() -> int:
     #   --probe-game-login  零点击取证：只截一帧落 DATA/private/，不点任何东西
     #   --manual-login      半自动登录：平台/协议/扫码由用户本人完成，程序只做稳定帧判定
     flags = set(sys.argv[2:])
+    # 0.1.26：login_mode 按实际启动模式记录（probe/manual/auto），登录闸拦截等早期路径也要对。
+    login_mode = ("probe" if "--probe-game-login" in flags
+                  else "manual" if "--manual-login" in flags else "auto")
     data_dir = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
     registry = AnchorRegistry()
     anchors_path = data_dir / "anchors.json"
@@ -191,7 +194,7 @@ def main() -> int:
                 "date": _date.today().isoformat(),
                 "round": ROUND_BLOCKED,
                 "clicks": 0,
-                "login_mode": "auto",
+                "login_mode": login_mode,
                 "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
             }
             surface_run(data_dir, result)
@@ -204,7 +207,7 @@ def main() -> int:
                 "date": _date.today().isoformat(),
                 "round": ROUND_SUCCEEDED,
                 "clicks": 0,
-                "login_mode": "auto",
+                "login_mode": login_mode,
                 "tasks": [{"task": "login", "status": "succeeded"}],
             }
             surface_run(data_dir, result)
@@ -220,7 +223,7 @@ def main() -> int:
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
-                    "login_mode": "auto",
+                    "login_mode": login_mode,
                     "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
                 }
                 surface_run(data_dir, result)
