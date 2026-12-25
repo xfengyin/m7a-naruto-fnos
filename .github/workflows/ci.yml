@@ -219,7 +219,7 @@ jobs:
       - name: Run MFA offline replay tests
         env:
           PYTHONPATH: app
-        run: python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py -q --tb=short
+        run: python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py tests/test_mfa_swipe.py tests/test_mfa_swipe_025_qa.py -q --tb=short
 
   deps-smoke:
     name: Deps Smoke (requirements + maafw + mail replay)
