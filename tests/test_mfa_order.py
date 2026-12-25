@@ -102,8 +102,10 @@ def _run(task: str, tmp_path, **kwargs) -> dict:
 def test_main_runs_mail_chest_sign_in_fixed_order(fake_tasker, tmp_path) -> None:
     fake_tasker.plan = {
         "mail": {"nodes": ["mail_done"], "clicks": 0},
-        "liveness_award": {"nodes": ["check_main_screen_and_stop"], "clicks": 1},
-        "activity": {"nodes": ["check_main_screen_and_stop"], "clicks": 2},
+        "liveness_award": {"nodes": ["get_liveness_award_box_1", "check_main_screen_and_stop"],
+                           "clicks": 1},
+        "activity": {"nodes": ["mouthly_signature", "check_main_screen_and_stop"],
+                     "clicks": 2},
     }
     result = _run("main", tmp_path)
 
@@ -197,3 +199,62 @@ def test_non_terminal_nodes_with_clicks_is_failed(fake_tasker, tmp_path) -> None
     assert result["round"] == "failed"
     assert result["tasks"][0]["status"] == "failed"
     assert result["tasks"][0]["clicks"] == 3
+
+
+def test_failure_marker_beats_success_terminal(fake_tasker, tmp_path) -> None:
+    """retry_failed 与成功终局同时出现：失败优先，不得报假成功。"""
+    fake_tasker.plan = {"mail": {"nodes": ["retry_failed", "check_main_screen_and_stop"],
+                                 "clicks": 1}}
+    result = _run("mail", tmp_path)
+    assert result["round"] == "failed"
+    assert result["tasks"][0]["status"] == "failed"
+    assert result["tasks"][0]["reason"] == "mfa_task_pipeline_failed"
+
+
+def test_already_done_is_not_click_count_based(fake_tasker, tmp_path) -> None:
+    """导航点击（activity_entry）不等于领取：无领取动作节点时仍记 already_done。"""
+    fake_tasker.plan = {"activity": {"nodes": ["activity_entry", "check_main_screen_and_stop"],
+                                     "clicks": 2}}
+    result = _run("sign", tmp_path)
+    assert result["round"] == "succeeded"
+    assert result["tasks"][0]["status"] == "already_done"
+    assert result["tasks"][0]["clicks"] == 2
+
+
+def test_done_requires_claim_node(fake_tasker, tmp_path) -> None:
+    fake_tasker.plan = {"mail": {"nodes": ["get_mail_award", "mail_done"], "clicks": 0}}
+    result = _run("mail", tmp_path)
+    assert result["tasks"][0]["status"] == "done"
+
+
+def test_security_probe_exception_fails_closed(fake_tasker, tmp_path) -> None:
+    def boom() -> bool:
+        raise RuntimeError("ocr down")
+
+    fake_tasker.plan = {"mail": {"nodes": ["mail_done"]}}
+    result = _run("main", tmp_path, security_probe=boom)
+    assert result["round"] == "blocked"
+    assert result["tasks"][0]["reason"] == "mfa_task_security_probe_failed"
+    assert fake_tasker.instances[-1].posted == []
+
+
+def test_security_probe_exception_mid_task_fails_closed(fake_tasker, tmp_path) -> None:
+    calls = {"n": 0}
+
+    def probe() -> bool:
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise RuntimeError("ocr down")
+        return False
+
+    fake_tasker.plan = {"mail": {"nodes": ["mail_done"], "done": False}}
+    result = _run("mail", tmp_path, per_task_ms=500, security_probe=probe)
+    assert result["round"] == "blocked"
+    assert result["tasks"][0]["reason"] == "mfa_task_security_probe_failed"
+
+
+def test_result_has_phase_and_timestamps(fake_tasker, tmp_path) -> None:
+    fake_tasker.plan = {"mail": {"nodes": ["mail_done"]}}
+    result = _run("mail", tmp_path)
+    assert result.get("started_at") and result.get("finished_at")
+    assert result["tasks"][0]["phase"] == "mfa_task"

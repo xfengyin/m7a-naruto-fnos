@@ -20,7 +20,7 @@
     },
     "pipeline/Activity.json": {
       "source": "assets/resource/base/pipeline/Activity.json",
-      "sha256": "aaa96c85522cfc814678fc8fa2a61caf9dceb0ce79a41abff55d9ee6d44e518b",
+      "sha256": "dd0bfd889ce2c2cad6d02a9ec8375951a373c2b9a849a2012609ba24f599a0f2",
       "nodes": 15
     },
     "pipeline/SharedNode.json": {

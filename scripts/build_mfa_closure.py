@@ -7,8 +7,10 @@
 
 裁剪说明（与 UPSTREAM.md 一致）：
 - `Activity` 的月签到之后的上游「特权商店领铜币」分支（`store_enter` 起）不在本任务
-  范围（sign = 月签到 + 一乐拉面），从两处 `next` 里删除 `store_enter`，避免把
-  `Shop.json`（含未裁剪节点与额外自定义动作）带进闭包；
+  范围（sign = 月签到 + 一乐拉面）：套用上游 `assets/tasks/activity.json` 的
+  「特权商店铜币奖励: No」override，把 `mouthly_signature_title_done` 与
+  `check_mouthly_signature_title` 的 `next` 设为 `["back_main_screen_and_stop"]`
+  （既裁掉商店分支，也保证不经 `retry_failed` 就能到达成功终止节点）；
 - `Naruto_club` 的 `shut_qq` / `shut_social_media` 由上游的 `StopApp com.tencent.*`
   改为 `StopTask`，避免在 START 云游戏环境误杀本机应用。
 """
@@ -73,11 +75,13 @@ def build(upstream: Path, dest: Path) -> dict:
             all_nodes[key] = value
             all_origin[key] = name
 
-    # 裁剪 1：月签到之后不进入商店领铜币分支。
+    # 裁剪 1：月签到之后不进入商店领铜币分支，等价上游 assets/tasks/activity.json
+    # 里「特权商店铜币奖励: No」的 pipeline_override：两个结束节点直接
+    # `back_main_screen_and_stop`。若只删 store_enter，路径只剩 retry_failed（固定
+    # 失败）→ 成功终止节点不可达，sign 在真机必然超时/失败。
     for key in STORE_NEXT_NODES:
         node = dict(all_nodes[key])
-        if isinstance(node.get("next"), list):
-            node["next"] = [x for x in node["next"] if _clean_ref(x) != "store_enter"]
+        node["next"] = ["back_main_screen_and_stop"]
         all_nodes[key] = node
     # 裁剪 2：Android StopApp → StopTask（不误杀本机应用）。
     for key in STOP_APP_OVERRIDES:

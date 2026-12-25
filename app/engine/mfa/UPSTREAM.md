@@ -14,9 +14,11 @@
 - 修改说明：
   - 裁掉闭包外节点/模板；
   - `Activity` 的月签到之后的上游「特权商店领铜币」分支（`store_enter` 起）不在
-    sign 任务范围（月签到 + 一乐拉面），从 `mouthly_signature_title_done` 与
-    `check_mouthly_signature_title` 的 `next` 中删除 `store_enter`，从而不引入
-    `Shop.json` 与额外的 `ShopSwipeBack` 自定义动作；
+    sign 任务范围（月签到 + 一乐拉面）：套用上游 `assets/tasks/activity.json` 的
+    「特权商店铜币奖励: No」override，把 `mouthly_signature_title_done` 与
+    `check_mouthly_signature_title` 的 `next` 设为 `["back_main_screen_and_stop"]`；
+    既裁掉 `Shop.json`（与额外的 `ShopSwipeBack` 自定义动作），也保证不经
+    `retry_failed`（固定失败）就能到达成功终止节点；
   - 把两个 `StopApp com.tencent.mobileqq` / `com.tencent.mm` 节点（`shut_qq`、
     `shut_social_media`）改为 `StopTask`，防止在 START 环境误杀本机应用；
   - `RetryFailed` 不复制上游实现，而由本目录 `actions.py` 提供安全空实现

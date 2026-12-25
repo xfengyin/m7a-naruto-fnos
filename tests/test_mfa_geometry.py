@@ -126,3 +126,82 @@ def test_cdp_click_sink_maps_raw_pixels_by_dpr() -> None:
     assert sink.click(200, 100) is True
     assert transport.clicks == [(100, 50)]
     assert sink.points == [(200, 100)]
+
+
+# ---- 几何兜底（显式文件）与冲突阻断 ----
+
+def _write_geometry(tmp_path, **overrides):
+    import json
+    data = {"verified": True, "source_size": [1280, 577],
+            "content_rect": [127, 0, 1026, 577], "dpr": 1}
+    data.update(overrides)
+    (tmp_path / "game_login_geometry.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_resolve_geometry_uses_explicit_file_when_probe_unavailable(tmp_path) -> None:
+    _write_geometry(tmp_path)
+    bad = _ProbeTransport({"nope": 1})
+    geo, dpr, fit = live.resolve_geometry(tmp_path, bad)
+    assert fit == "explicit" and dpr == 1.0
+    assert geo.crop_box() == (127, 0, 1026, 577)
+
+
+def test_resolve_geometry_prefers_probe_and_blocks_conflict(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(live, "_png_size", lambda png: (1280, 577))
+    geo, dpr, fit = live.resolve_geometry(tmp_path, _ProbeTransport(_probe()))
+    assert fit == "contain" and geo.crop_box() == (127, 0, 1026, 577)
+    _write_geometry(tmp_path, content_rect=[0, 0, 1026, 577])  # 与探针矛盾
+    with pytest.raises(live.GeometryUnavailable):
+        live.resolve_geometry(tmp_path, _ProbeTransport(_probe()))
+
+
+def test_explicit_geometry_requires_verified_flag(tmp_path) -> None:
+    _write_geometry(tmp_path, verified=False)
+    with pytest.raises(live.GeometryUnavailable):
+        live.resolve_geometry(tmp_path, _ProbeTransport({"nope": 1}))
+    _write_geometry(tmp_path, content_rect=[0, 0, 1000, 577])  # 非 16:9
+    with pytest.raises(live.GeometryUnavailable):
+        live.resolve_geometry(tmp_path, _ProbeTransport({"nope": 1}))
+
+
+# ---- SecurityProbe fail-closed ----
+
+class _FakeOcr:
+    def __init__(self, texts):
+        self.texts = texts
+
+    def __call__(self, image):
+        return ([[None, t, 0.99] for t in self.texts], None)
+
+
+def test_security_probe_init_failure_raises() -> None:
+    def boom():
+        raise RuntimeError("no model")
+
+    probe = live.SecurityProbe(_ProbeTransport(_probe()), interval=0, ocr_factory=boom)
+    with pytest.raises(live.SecurityProbeError) as exc:
+        probe()
+    assert exc.value.reason == "security_probe_init_failed"
+
+
+def test_security_probe_screenshot_missing_raises() -> None:
+    transport = _ProbeTransport(_probe())
+    transport.screenshot = lambda: None
+    probe = live.SecurityProbe(transport, interval=0, ocr_factory=lambda: _FakeOcr([]))
+    with pytest.raises(live.SecurityProbeError) as exc:
+        probe()
+    assert exc.value.reason == "security_probe_failed"
+
+
+def test_security_probe_detects_word_from_ocr_result() -> None:
+    Image = pytest.importorskip("PIL.Image")
+    import io
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), (0, 0, 0)).save(buf, format="PNG")
+    transport = _ProbeTransport(_probe())
+    transport.screenshot = lambda: buf.getvalue()
+    probe = live.SecurityProbe(transport, interval=0,
+                               ocr_factory=lambda: _FakeOcr(["请完成安全验证"]))
+    assert probe() is True
+    probe2 = live.SecurityProbe(transport, interval=0, ocr_factory=lambda: _FakeOcr(["主界面"]))
+    assert probe2() is False

@@ -140,3 +140,48 @@ def test_surface_run_records_frame_geometry(tmp_path: Path) -> None:
     })
     record = _latest_record(tmp_path)
     assert record["frame_geometry"] == geom
+
+
+def test_mfa_layer_create_transport_failure_is_runtime_unavailable(monkeypatch, tmp_path) -> None:
+    import engine.mfa.live as live
+    import engine.task.runner as runner
+
+    def boom():
+        raise RuntimeError("no browser")
+
+    monkeypatch.setattr(live, "create_transport", boom)
+    result = runner._run_mfa_task_layer(tmp_path, "main")
+    assert result["round"] == "blocked"
+    assert result["tasks"][0]["reason"] == "mfa_runtime_unavailable"
+
+
+def test_game_auto_success_writes_run_record(monkeypatch, tmp_path: Path) -> None:
+    import engine.game_login as gl
+    import engine.task.runner as runner
+
+    _stub_executor(monkeypatch, runner)
+    monkeypatch.setattr(sys, "argv", ["runner.py", "game"])
+    monkeypatch.setenv("NARUTO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NARUTO_EXECUTOR", "1")
+    monkeypatch.setattr(gl, "evidence_status", lambda data_dir: (True, "evidence_ready"))
+    monkeypatch.setattr(gl, "load_evidence",
+                        lambda data_dir: {"version": "game-login-evidence-v1", "sha256": "0" * 64})
+    monkeypatch.setattr(runner, "_authorized_platform", lambda: (True, "android_qq"))
+    monkeypatch.setattr(runner, "_build_game_login_driver", lambda evidence: object())
+
+    class _Runtime:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def run(self) -> dict:
+            return {"ok": True, "stage": "task_ready",
+                    "reason": "game_main_screen_stable", "clicks": ["platform:android_qq"]}
+
+    monkeypatch.setattr(gl, "GameLoginRuntime", _Runtime)
+
+    assert runner.main() == 0
+    record = _latest_record(tmp_path)
+    assert record["round"] == "succeeded"
+    assert record["login_mode"] == "auto"
+    assert record["tasks"][0]["task"] == "game"
+    assert record["clicks"] == 1

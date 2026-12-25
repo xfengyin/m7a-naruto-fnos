@@ -81,3 +81,53 @@ def test_upstream_license_and_source_notice() -> None:
     for token in ("MaaAutoNaruto", "MaaFramework", "LGPL-3.0"):
         assert token in root_notice, token
     assert not list(BASE.rglob("*.ico"))
+
+
+def _all_nodes() -> dict:
+    nodes = {}
+    for path in (BASE / "pipeline").glob("*.json"):
+        nodes.update(json.loads(path.read_text(encoding="utf-8")))
+    return nodes
+
+
+def _refs(node: dict) -> list[str]:
+    out = []
+    for key in ("next", "interrupt", "on_error", "timeout_next", "exceeded_next"):
+        value = node.get(key)
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, list):
+            out.extend(x for x in value if isinstance(x, str))
+    return out
+
+
+def test_each_seed_reaches_success_terminal_without_failure_nodes() -> None:
+    """三个 seed 必须有不经过 retry_failed/back_main_screen_failed 的成功终止路径。"""
+    nodes = _all_nodes()
+    success = {"mail_done", "check_main_screen_and_stop"}
+    failure = {"retry_failed", "back_main_screen_failed"}
+    for seed in ("mail", "liveness_award", "activity"):
+        seen = {seed}
+        stack = [seed]
+        reached = False
+        while stack:
+            cur = stack.pop()
+            if cur in success:
+                reached = True
+                break
+            if cur in failure:
+                continue
+            for raw in _refs(nodes.get(cur, {})):
+                ref = raw.replace("[JumpBack]", "").replace("[Anchor]", "").strip()
+                if ref and ref not in seen and ref in nodes:
+                    seen.add(ref)
+                    stack.append(ref)
+        assert reached, f"{seed} 不经 failure 节点无法到达成功终止节点"
+
+
+def test_activity_sign_terminal_nodes_jump_back_to_stop() -> None:
+    """等价上游「特权商店铜币奖励: No」：两个 sign 结束节点直接回主界面并停止。"""
+    activity = json.loads((BASE / "pipeline" / "Activity.json").read_text(encoding="utf-8"))
+    for name in ("mouthly_signature_title_done", "check_mouthly_signature_title"):
+        assert activity[name]["next"] == ["back_main_screen_and_stop"], name
+    assert "store_enter" not in activity

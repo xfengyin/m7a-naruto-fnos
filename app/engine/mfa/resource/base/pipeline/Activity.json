@@ -97,7 +97,7 @@
     "$doc": "点一下也没啥坏处",
     "action": "Click",
     "next": [
-      "[JumpBack]back_main_screen"
+      "back_main_screen_and_stop"
     ],
     "post_delay": 0,
     "pre_delay": 0,
@@ -230,7 +230,7 @@
       "领"
     ],
     "next": [
-      "[JumpBack]back_main_screen"
+      "back_main_screen_and_stop"
     ],
     "post_delay": 0,
     "pre_delay": 0,

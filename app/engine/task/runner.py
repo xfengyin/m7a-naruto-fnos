@@ -134,7 +134,10 @@ def _run_mfa_task_layer(data_dir: Path, task: str) -> dict:
         return blocked("mfa_runtime_unavailable")
     try:
         transport = live.create_transport()
-        geometry, dpr = live.probe_view(transport)
+    except Exception:  # noqa: BLE001
+        return blocked("mfa_runtime_unavailable")
+    try:
+        geometry, dpr, fit = live.resolve_geometry(data_dir, transport)
     except live.GeometryUnavailable:
         return blocked("mfa_geometry_unverified")
     except Exception:  # noqa: BLE001
@@ -151,7 +154,7 @@ def _run_mfa_task_layer(data_dir: Path, task: str) -> dict:
         )
     except Exception:  # noqa: BLE001
         return blocked("mfa_task_pipeline_failed")
-    result["frame_geometry"] = {**geometry.to_dict(), "dpr": dpr, "fit": "contain"}
+    result["frame_geometry"] = {**geometry.to_dict(), "dpr": dpr, "fit": fit}
     return result
 
 
@@ -324,6 +327,14 @@ def main() -> int:
                                     "reason": None,
                                 })
                                 print('[game_login] 主界面连续稳定帧确认，写入 authenticated=true')
+                                clicked = outcome.get("clicks") or []
+                                surface_run(data_dir, {
+                                    "date": _date.today().isoformat(),
+                                    "round": ROUND_SUCCEEDED,
+                                    "clicks": len(clicked) if isinstance(clicked, list) else 0,
+                                    "login_mode": "auto",
+                                    "tasks": [{"task": "game", "status": "succeeded"}],
+                                })
                                 return 0
                             reason = outcome.get("reason") or "game_login_state_unknown"
                 if reason != "game_login_evidence_unavailable" or not ready:

@@ -273,6 +273,12 @@ NEXT_ACTION = {
         "hint": "游戏画面出现验证码/人机/安全验证提示，程序已停手；请本人在页面上处理后再试，"
                 "程序不会重试或绕过。",
     },
+    "mfa_task_security_probe_failed": {
+        "task": "main",
+        "label": "安全词检测失败，已停手",
+        "hint": "安全提示检测未能完成（取帧或 OCR 异常），程序已停手不点击；"
+                "请稍后重试，必要时重新安装应用。",
+    },
     "mfa_task_timeout": {
         "task": "main",
         "label": "任务超时，可重试",

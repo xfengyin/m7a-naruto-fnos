@@ -11,8 +11,11 @@
   `GeometryError`，禁止拉伸。
 - `live.py`：CDP 运行时探针（`videoWidth/videoHeight`、元素矩形、`object-fit`、dpr）；
   `contain` 用 `FrameGeometry.from_video_element`，`fill`/`cover`/未知 → 
-  `GeometryUnavailable`（`mfa_geometry_unverified`）；`CdpFrameSource`、`CdpClickSink`
-  （按 dpr 把截图坐标换回视口 CSS 坐标）、`SecurityProbe`（低频关键词探针）。
+  `GeometryUnavailable`（`mfa_geometry_unverified`）；探针不可用时才用
+  `DATA/game_login_geometry.json`（`verified: true` 的显式 `content_rect`）兜底，
+  两者矛盾直接阻断；`CdpFrameSource`、`CdpClickSink`（按 dpr 把截图坐标换回视口
+  CSS 坐标）、`SecurityProbe`（低频关键词探针，fail-closed：取帧/OCR 异常抛
+  `SecurityProbeError` → `mfa_task_security_probe_failed` 停手）。
 - `controller.py`：MaaFramework CustomController 薄适配；`start_app/stop_app`、`touch_*`、
   键盘输入全部拒绝；`click/swipe` 坐标反变换后交给 sink。
 - `sources.py`：离线帧来源（`StaticFrameSource` / `ImageSequenceSource`），只读取
@@ -26,7 +29,10 @@
     「没报错」当成功；
   - 首个 `blocked`/`failed` 立即停手；原因枚举 `mfa_runtime_unavailable`、
     `mfa_assets_missing`、`mfa_geometry_unverified`、`mfa_task_security_check`、
-    `mfa_task_timeout`、`mfa_task_pipeline_failed`；
+    `mfa_task_security_probe_failed`、`mfa_task_timeout`、`mfa_task_pipeline_failed`；
+  - 失败标记优先于成功终局（`retry_failed`/`back_main_screen_failed` → failed）；
+    `done`/`already_done` 按是否命中领取动作节点（`CLAIM_NODES`）判定，不按点击数；
+  - 每项 `tasks[]` 带 `phase="mfa_task"`；结果带 `started_at`/`finished_at`；
   - `Tasker.set_save_draw(False)` / `set_save_on_error(False)` / `set_debug_mode(False)`。
 - `resource/base`：三任务闭包（69 节点、5 个 pipeline、42 张模板图，约 480 KB 数据）。
 

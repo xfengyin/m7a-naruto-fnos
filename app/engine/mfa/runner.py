@@ -44,7 +44,18 @@ RESOURCE_DIR = Path(__file__).resolve().parent / "resource" / "base"
 TASK_ENTRIES = {"mail": "mail", "chest": "liveness_award", "sign": "activity"}
 TASK_ORDER = ("mail", "chest", "sign")
 SUCCESS_TERMINALS = frozenset({"mail_done", "check_main_screen_and_stop"})
-FAILURE_TERMINALS = frozenset({"back_main_screen_failed"})
+FAILURE_TERMINALS = frozenset({"back_main_screen_failed", "retry_failed"})
+# 「领取动作节点」：命中任一才算本轮确实领过奖励（done），否则到达成功终止节点记
+# already_done。导航类点击（chest 的 liveness_award_undone、sign 的 activity_entry、
+# mouthly_sign_tab 等）不计入，避免「奖励早领完但仍点击进门」被误报成 done。
+CLAIM_NODES = frozenset({
+    "get_mail_award",
+    "get_liveness_award", "get_liveness_award_box_1", "get_liveness_award_box_2",
+    "get_liveness_award_box_3", "get_liveness_award_box_4",
+    "weekly_liveness_award_undone", "confirm_weekly_liveness_award",
+    "mouthly_signature", "mouthly_retroactive_signature",
+    "has_ramen", "get_ramen", "activity_to_ramen",
+})
 ALLOWED_CUSTOM_ACTIONS = frozenset({"StopTaskList", "RetryFailed"})
 FORBIDDEN_NODES = frozenset({"start_up", "start_up_check_is_android"})
 
@@ -146,11 +157,13 @@ def _node_names(tasker: Any, detail: Any) -> list[str]:
     return names
 
 
-def _classify(nodes: list[str], clicks: int) -> tuple[str, str | None]:
-    if any(name in SUCCESS_TERMINALS for name in nodes):
-        return ("already_done" if clicks == 0 else "done"), None
+def _classify(nodes: list[str]) -> tuple[str, str | None]:
+    """失败标记优先；成功终止节点 + 是否命中领取动作节点判 done/already_done。"""
     if any(name in FAILURE_TERMINALS for name in nodes):
         return "failed", "mfa_task_pipeline_failed"
+    if any(name in SUCCESS_TERMINALS for name in nodes):
+        claimed = any(name in CLAIM_NODES for name in nodes)
+        return ("done" if claimed else "already_done"), None
     return "failed", "mfa_task_pipeline_failed"
 
 
@@ -180,7 +193,7 @@ def _make_node_sink():
     return _NodeSink()
 
 
-def run_tasks(
+def _run_tasks_impl(
     task: str,
     *,
     frame_source: Any,
@@ -253,31 +266,35 @@ def run_tasks(
                 sink.names.clear()
             if security_probe is not None:
                 try:
-                    if security_probe():
-                        results.append({"task": name, "status": "blocked",
-                                        "reason": "mfa_task_security_check", "clicks": 0})
-                        return {"round": "blocked", "clicks": total_clicks, "tasks": results}
-                except Exception:  # noqa: BLE001
-                    pass
+                    hit = bool(security_probe())
+                except Exception:  # noqa: BLE001 - fail-closed：探针异常即停手
+                    results.append({"task": name, "status": "blocked",
+                                    "reason": "mfa_task_security_probe_failed", "clicks": 0})
+                    return {"round": "blocked", "clicks": total_clicks, "tasks": results}
+                if hit:
+                    results.append({"task": name, "status": "blocked",
+                                    "reason": "mfa_task_security_check", "clicks": 0})
+                    return {"round": "blocked", "clicks": total_clicks, "tasks": results}
             before = controller.click_count
             job = tasker.post_task(TASK_ENTRIES[name])
             deadline = min(time.monotonic() + max(0, int(per_task_ms)) / 1000.0, round_deadline)
-            stopped_for_security = False
+            stopped_reason = None
             while not job.done and time.monotonic() < deadline:
                 if security_probe is not None:
                     try:
                         if security_probe():
-                            stopped_for_security = True
+                            stopped_reason = "mfa_task_security_check"
                             break
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception:  # noqa: BLE001 - fail-closed
+                        stopped_reason = "mfa_task_security_probe_failed"
+                        break
                 time.sleep(0.05)
-            if stopped_for_security:
+            if stopped_reason is not None:
                 tasker.post_stop().wait()
                 spent = controller.click_count - before
                 total_clicks += spent
                 results.append({"task": name, "status": "blocked",
-                                "reason": "mfa_task_security_check", "clicks": spent})
+                                "reason": stopped_reason, "clicks": spent})
                 return {"round": "blocked", "clicks": total_clicks, "tasks": results}
             timed_out = not job.done
             if timed_out:
@@ -294,7 +311,7 @@ def run_tasks(
                 results.append({"task": name, "status": "blocked",
                                 "reason": "mfa_task_timeout", "clicks": clicks})
                 return {"round": "blocked", "clicks": total_clicks, "tasks": results}
-            status, reason = _classify(nodes, clicks)
+            status, reason = _classify(nodes)
             results.append({"task": name, "status": status, "reason": reason, "clicks": clicks})
             if status in ("blocked", "failed"):
                 return {"round": "blocked" if status == "blocked" else "failed",
@@ -303,6 +320,32 @@ def run_tasks(
     finally:
         if sink_id is not None:
             tasker.remove_context_sink(sink_id)
+
+
+def run_tasks(
+    task: str,
+    *,
+    frame_source: Any,
+    click_sink: Any,
+    log_dir: Path,
+    geometry: FrameGeometry | None = None,
+    per_task_ms: int = 600_000,
+    round_ms: int = 1_800_000,
+    security_probe: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """MFA 三任务执行入口；统一补 phase 与 started_at/finished_at 审计字段。"""
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    result = _run_tasks_impl(
+        task, frame_source=frame_source, click_sink=click_sink, log_dir=log_dir,
+        geometry=geometry, per_task_ms=per_task_ms, round_ms=round_ms,
+        security_probe=security_probe,
+    )
+    result.setdefault("started_at", started_at)
+    result.setdefault("finished_at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    for item in result.get("tasks", []):
+        if isinstance(item, dict):
+            item.setdefault("phase", "mfa_task")
+    return result
 
 
 def run_mail_replay(
