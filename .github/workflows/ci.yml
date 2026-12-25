@@ -95,7 +95,30 @@ jobs:
           chmod +x /usr/local/bin/fnpack
           fnpack --help >/dev/null
           echo "fnpack 已就绪（$VERSION）"
+      - name: Download MFA OCR model (build asset, sha256 pinned)
+        run: |
+          set -euo pipefail
+          DEST=/tmp/mfa-ocr
+          mkdir -p "$DEST"
+          ZIP=/tmp/ppocr_v6.zip
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v6/ppocr_v6-small.zip" \
+            -o "$ZIP"
+          echo "96e0f3b1c2fa2f83b903d0250b813439f68d29a430cdb8c9e87c9d74c4f67319  $ZIP" | sha256sum -c -
+          rm -rf /tmp/ppocr_v6 && mkdir -p /tmp/ppocr_v6
+          unzip -q "$ZIP" -d /tmp/ppocr_v6
+          for f in det.onnx rec.onnx keys.txt; do
+            src=$(find /tmp/ppocr_v6 -type f -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "$DEST/$f"
+          done
+          echo "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d  $DEST/det.onnx" | sha256sum -c -
+          echo "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949  $DEST/rec.onnx" | sha256sum -c -
+          echo "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  $DEST/keys.txt" | sha256sum -c -
+          ls -l "$DEST"
       - name: Build FPK
+        env:
+          MFA_OCR_MODEL_DIR: /tmp/mfa-ocr
         run: bash packaging/build-fpk.sh dist
       - name: Verify FPK
         run: |
@@ -173,7 +196,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest "maafw==5.15.0" "Pillow>=10.0"
-      - name: Download OCR model (CI only, gitignored)
+      - name: Download OCR model (CI only, gitignored, sha256 pinned)
         run: |
           set -euo pipefail
           DEST=app/engine/mfa/resource/base/model/ocr
@@ -181,6 +204,7 @@ jobs:
           curl -fsSL --retry 3 --retry-delay 2 \
             "https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v6/ppocr_v6-small.zip" \
             -o /tmp/ppocr_v6.zip
+          echo "96e0f3b1c2fa2f83b903d0250b813439f68d29a430cdb8c9e87c9d74c4f67319  /tmp/ppocr_v6.zip" | sha256sum -c -
           rm -rf /tmp/ppocr_v6 && mkdir -p /tmp/ppocr_v6
           unzip -q /tmp/ppocr_v6.zip -d /tmp/ppocr_v6
           for f in det.onnx rec.onnx keys.txt; do
@@ -188,15 +212,59 @@ jobs:
             test -n "$src"
             cp "$src" "$DEST/$f"
           done
+          echo "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d  $DEST/det.onnx" | sha256sum -c -
+          echo "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949  $DEST/rec.onnx" | sha256sum -c -
+          echo "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  $DEST/keys.txt" | sha256sum -c -
           ls -l "$DEST"
       - name: Run MFA offline replay tests
         env:
           PYTHONPATH: app
         run: python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py -q --tb=short
 
+  deps-smoke:
+    name: Deps Smoke (requirements + maafw + mail replay)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install engine requirements (same as on-device deps step)
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r app/engine/requirements.txt pytest
+      - name: Verify import maa
+        run: python -c "import maa, maa.controller; print('maafw import ok:', maa.__file__)"
+      - name: Download OCR model (CI only, sha256 pinned)
+        run: |
+          set -euo pipefail
+          DEST=app/engine/mfa/resource/base/model/ocr
+          mkdir -p "$DEST"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v6/ppocr_v6-small.zip" \
+            -o /tmp/ppocr_v6.zip
+          echo "96e0f3b1c2fa2f83b903d0250b813439f68d29a430cdb8c9e87c9d74c4f67319  /tmp/ppocr_v6.zip" | sha256sum -c -
+          rm -rf /tmp/ppocr_v6 && mkdir -p /tmp/ppocr_v6
+          unzip -q /tmp/ppocr_v6.zip -d /tmp/ppocr_v6
+          for f in det.onnx rec.onnx keys.txt; do
+            src=$(find /tmp/ppocr_v6 -type f -name "$f" | head -1)
+            test -n "$src"
+            cp "$src" "$DEST/$f"
+          done
+          echo "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d  $DEST/det.onnx" | sha256sum -c -
+          echo "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949  $DEST/rec.onnx" | sha256sum -c -
+          echo "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  $DEST/keys.txt" | sha256sum -c -
+          ls -l "$DEST"
+      - name: Mail offline replay (real maafw)
+        env:
+          PYTHONPATH: app
+        run: python -m pytest tests/test_mfa_replay.py -q --tb=short
+
   summary:
     name: CI Summary
-    needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa]
+    needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa, deps-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -209,9 +277,11 @@ jobs:
           echo "| Driver Smoke (G11) | ${{ needs.driver-smoke.result }} |"
           echo "| Test (pytest) | ${{ needs.test.result }} |"
           echo "| MFA (three-task offline replay) | ${{ needs.mfa.result }} |"
+          echo "| Deps Smoke (requirements + maafw + mail replay) | ${{ needs.deps-smoke.result }} |"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.panel-static.result }}" = success
           test "${{ needs.build-fpk.result }}" = success
           test "${{ needs.driver-smoke.result }}" = success
           test "${{ needs.test.result }}" = success
           test "${{ needs.mfa.result }}" = success
+          test "${{ needs.deps-smoke.result }}" = success
