@@ -1,0 +1,92 @@
+{
+  "upstream": "duorua/narutomobile",
+  "upstream_commit": "4c70577f69d8f1c1aff216477a90b0a71a1f0c63",
+  "license": "AGPL-3.0",
+  "pipeline": {
+    "pipeline/Mail.json": {
+      "source": "assets/resource/base/pipeline/Mail.json",
+      "sha256": "33d7e60945ea1ebb1c8b9380613f2398ff1a30a65043b4751a08adfcad2f0433",
+      "nodes": 5
+    },
+    "pipeline/SharedNode.json": {
+      "source": "assets/resource/base/pipeline/SharedNode.json",
+      "sha256": "73c2d4ccdf338315becf61890bc7cc4fad2da3b811f4608f5dd1999c7c96952c",
+      "nodes": 25
+    },
+    "pipeline/Naruto_club.json": {
+      "source": "assets/resource/base/pipeline/Naruto_club.json",
+      "sha256": "6f8ce5784c55cfd75b60e3355a3250956ece821be4804a17a0f004aefebd96ca",
+      "nodes": 2
+    }
+  },
+  "image": {
+    "image/Mail/lingqi.png": {
+      "source": "assets/resource/base/image/Mail/lingqi.png",
+      "sha256": "364d6dc9bb651b865277c82d7193e9ca7f4202eb2630c2c616f4e99f51bfb2f8"
+    },
+    "image/Mail/mail_done.png": {
+      "source": "assets/resource/base/image/Mail/mail_done.png",
+      "sha256": "8104adf88eaa07dc04154e95d49071394806e29405e37c20014b58158420727d"
+    },
+    "image/Mail/mail_wait.png": {
+      "source": "assets/resource/base/image/Mail/mail_wait.png",
+      "sha256": "efa3e8f5b2d9a405bb4087021e7a78651e932c2c442a7758887799200ae62ca5"
+    },
+    "image/Mail/mail_wait_1.png": {
+      "source": "assets/resource/base/image/Mail/mail_wait_1.png",
+      "sha256": "5b5efb4e2475f083fa9c14ac9cbb8b39e3524b5e4282bf7e59e98b602b1f3a4b"
+    },
+    "image/Naruto_club/close_club_button.png": {
+      "source": "assets/resource/base/image/Naruto_club/close_club_button.png",
+      "sha256": "6e1454f0f90d98a23c1385bf0822f652fd71e981d7b0289b3faf0a30b68bb7b6"
+    },
+    "image/SharedNode/advanture_x.png": {
+      "source": "assets/resource/base/image/SharedNode/advanture_x.png",
+      "sha256": "f7a969a652030b2efc3feec25b46521b66641aad3661d15c3997113ca842e434"
+    },
+    "image/SharedNode/big_x.png": {
+      "source": "assets/resource/base/image/SharedNode/big_x.png",
+      "sha256": "bebc7f33b53c356127974902efe42da523497c40fa9eca26752eb82584b65158"
+    },
+    "image/SharedNode/chat_close_button.png": {
+      "source": "assets/resource/base/image/SharedNode/chat_close_button.png",
+      "sha256": "f7fc499d34603dbfbec4030c8adb0b2afe5e5c73a61cfd3f769279d6832b1b0d"
+    },
+    "image/SharedNode/christmas_stocking.png": {
+      "source": "assets/resource/base/image/SharedNode/christmas_stocking.png",
+      "sha256": "c17ccb7037ba25b48548b2a335d072a82c9c5dffe0898518f3c20922ea885e56"
+    },
+    "image/SharedNode/confirm.png": {
+      "source": "assets/resource/base/image/SharedNode/confirm.png",
+      "sha256": "5654f270de39977d0aedf8a620bb0a8f774c97abebcb239a5813b6ea6fc53974"
+    },
+    "image/SharedNode/green_masked_x.png": {
+      "source": "assets/resource/base/image/SharedNode/green_masked_x.png",
+      "sha256": "f0132cae1fb4758212a0af3ae974bfe70915bd02960ab4c57fcbf726b69316ad"
+    },
+    "image/SharedNode/mask_x.png": {
+      "source": "assets/resource/base/image/SharedNode/mask_x.png",
+      "sha256": "b0b0e373054a28f2522905f91afdf00bb71c6256ec61031381991f790ee7e150"
+    },
+    "image/SharedNode/notice_x.png": {
+      "source": "assets/resource/base/image/SharedNode/notice_x.png",
+      "sha256": "d3afc35e5059d3f095efa63f9b73a14c044f96e64febc7f064270b0c25282514"
+    },
+    "image/SharedNode/weekly_sign.png": {
+      "source": "assets/resource/base/image/SharedNode/weekly_sign.png",
+      "sha256": "68459ced1b916a7916fa02993c28cf1ec21acc970aa12eef16cc7fa2a6eab96b"
+    },
+    "image/SharedNode/x_right_top.png": {
+      "source": "assets/resource/base/image/SharedNode/x_right_top.png",
+      "sha256": "37fb812b5a72385786d16efeb0b0f8b57c91fab88d1b3f93a7f8d21d618ae99a"
+    },
+    "image/Startup/friend_rank.png": {
+      "source": "assets/resource/base/image/Startup/friend_rank.png",
+      "sha256": "1ecb5cc132498467aaf794553529301820461c478d411a781685ce89ba5d08bd"
+    },
+    "image/Startup/main_green_masked.png": {
+      "source": "assets/resource/base/image/Startup/main_green_masked.png",
+      "sha256": "bdd574ad3c620a851a1eb1700c3510551efdbb6c2a36a9886096dc462588efb0"
+    }
+  }
+}
