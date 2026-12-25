@@ -239,7 +239,7 @@ a.link{text-decoration:none}
           <div class="msg" id="diag-state" style="margin-top:8px">—</div>
           <div class="notice" style="margin:10px 0 0">这两项是唯一入口；游戏登录检测（自动点击路径）在拿到真机证据前一律零点击停手，不在此处提供入口，避免点了只看到同一拦截。</div>
         </div>
-        <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。<b>游戏账号未登录（看到 mfa_blocked_game_login）时，请先在上方「诊断 · 零点击」里跑一次「半自动游戏登录」，再点完整运行。</b>锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
+        <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。<b>运行被门禁拦住时，运行页会按后端返回的下一步引导给出可点按钮（例如「先运行半自动游戏登录」），点它即可继续，不必自己猜顺序。</b>锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
       </section>
 
       <!-- ===== 运行 ===== -->
@@ -462,12 +462,14 @@ const TASK_META = {
   chest: ['活跃宝箱', '领取活跃宝箱'],
   sign: ['月签到 / 一乐拉面', '签到与拉面领取'],
   game_probe: ['采集游戏登录页画面', '零点击：只截一帧存 private/'],
-  game_manual: ['半自动游戏登录', '平台/协议/扫码由本人完成，程序零点击']
+  game_manual: ['半自动游戏登录', '平台/协议/扫码由本人完成，程序零点击'],
+  login: ['仅登录', '只完成 START 登录，不启动游戏或任务']
 };
 const TASK_ORDER = ['mail','chest','sign'];
 const DIAG_CONFIRM = {
   game_probe: '将运行「采集游戏登录页画面」：程序会停掉当前浏览器、重新进入一次游戏，到登录页只截一帧存到私有目录，全程零点击。继续？',
   game_manual: '将运行「半自动游戏登录」：程序会重新进入一次游戏，之后平台、协议勾选、扫码全部由你本人在画面上完成，程序零点击，只判主界面是否连续稳定。登录成功也不会自动开始任务。继续？',
+  login: '将运行「仅登录」：只完成 START 登录，不启动游戏、不跑任务。继续？'
 };
 const PLATFORM_LABELS = {
   ios_wechat: 'iOS 微信',
@@ -750,6 +752,8 @@ function renderDiagnosticState() {
   if (t.phase) parts.push('phase=' + t.phase);
   if (t.reason) parts.push('reason=' + t.reason);
   if (t.login_mode) parts.push('login_mode=' + t.login_mode);
+  else if (RUN && RUN.login_mode) parts.push('login_mode=' + RUN.login_mode);
+  if (RUN && RUN.probe_path) parts.push('probe_path=' + RUN.probe_path);
   if (t.finished_at) parts.push('结束 ' + t.finished_at);
   parts.push('原始枚举不做美化，阻断原因以后端原文为准。');
   if ($('diag-state')) $('diag-state').textContent = parts.join(' · ');
@@ -798,7 +802,13 @@ function renderNextSchedule() {
   el.textContent = (target.getDate() === now.getDate() ? '今天 ' : '明天 ') + jobs[0].time + ' · ' + taskName(jobs[0].task || 'main');
 }
 async function loadRun() {
-  try { const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return; const d = await r.json(); RUN = d.run || null; renderOverview(); renderTasks(); renderRunDetails(RUN, STATUS); }
+  try {
+    const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return;
+    const d = await r.json(); RUN = d.run || null;
+    const ar = await api('/api/account', {cache:'no-store'});
+    if (ar.ok) ACCOUNT = await ar.json();
+    renderOverview(); renderTasks(); renderRunDetails(RUN, STATUS);
+  }
   catch (e) {}
 }
 function selectedAccountPlatform() {
@@ -1082,15 +1092,32 @@ function renderRunDetails(run, s) {
   }
   const nextStep = $('run-next-step');
   if (nextStep) {
-    const tasks = (run && Array.isArray(run.tasks)) ? run.tasks : [];
-    const codes = tasks.map((x) => String((x && x.reason) || '')).concat([String((run && run.reason) || '')]);
-    const blockedByLogin = codes.some((c) => c === 'mfa_blocked_game_login');
-    if (blockedByLogin) {
+    /* 下一步引导只读后端 next_action（/api/account 的 run.next_action），不在此处写死门禁枚举。 */
+    const accRun = (ACCOUNT && ACCOUNT.run) || {};
+    const action = (accRun.next_action && typeof accRun.next_action === 'object') ? accRun.next_action : null;
+    const blockedReason = accRun.blocked_reason || '';
+    const btn = $('run-next-manual');
+    if (action || blockedReason) {
       nextStep.hidden = false;
-      if ($('run-next-text')) $('run-next-text').textContent = '「完整运行」被游戏登录门禁拦住（mfa_blocked_game_login）：游戏账号还没有通过稳定主界面确认。请先跑一次「半自动游戏登录」，登录成功后再点完整运行。';
-      if ($('run-next-manual')) $('run-next-manual').disabled = !STATUS || !STATUS.installed || !!((STATUS.task || {}).status === 'running') || !!(STATUS && STATUS.collecting);
+      const label = (action && action.label) || '下一步';
+      const hint = (action && action.hint) || '';
+      if ($('run-next-text')) {
+        $('run-next-text').textContent = (blockedReason ? ('被门禁拦住（' + blockedReason + '）：') : '') + label + (hint ? ('。' + hint) : '');
+      }
+      const task = action && action.task ? String(action.task) : '';
+      if (btn) {
+        if (task) {
+          btn.hidden = false;
+          btn.dataset.task = task;
+          btn.textContent = label;
+          btn.disabled = !STATUS || !STATUS.installed || !!((STATUS.task || {}).status === 'running') || !!(STATUS && STATUS.collecting);
+        } else {
+          btn.hidden = true; btn.dataset.task = '';
+        }
+      }
     } else {
       nextStep.hidden = true;
+      if (btn) { btn.hidden = true; btn.dataset.task = ''; }
     }
   }
   renderLoginGuide(run, s);
@@ -1240,7 +1267,7 @@ async function runDiagnostic(id) {
   }
 }
 
-if ($('run-next-manual')) $('run-next-manual').onclick = () => runDiagnostic('game_manual');
+if ($('run-next-manual')) $('run-next-manual').onclick = () => runDiagnostic(($('run-next-manual').dataset || {}).task || 'game_manual');
 if ($('run-full')) $('run-full').onclick = () => runTask('main');
 if ($('tasks-run-all')) $('tasks-run-all').onclick = () => runTask('main');
 if ($('ov-primary')) $('ov-primary').onclick = () => { if (STATUS && STATUS.installed) runTask('main'); else if ($('install-btn')) $('install-btn').click(); };
