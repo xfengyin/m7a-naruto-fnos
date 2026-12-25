@@ -131,3 +131,103 @@ def test_plain_run_gate_block_records_login_mode_auto(monkeypatch, tmp_path: Pat
     assert rc == 3
     rec = _record(tmp_path)
     assert rec["login_mode"] == "auto"
+
+
+# ------------------------------------------------ ② OAuth iframe 刚出现：有界等待
+
+
+def _qr_race_controller(tmp_path: Path, sequence: list):
+    """返回 (controller, clock)：QR_ELEMENT_JS 依次返回 sequence，用完后停在最后一项。"""
+    from engine.start_cloud import StartCloudController
+
+    clock = [0.0]
+    state = {"i": 0, "depth": 0}
+
+    class Driver:
+        @property
+        def switch_to(self):
+            return self
+
+        def frame(self, f):
+            state["depth"] += 1
+
+        def parent_frame(self):
+            state["depth"] -= 1
+
+        def default_content(self):
+            state["depth"] = 0
+
+        def execute_script(self, js, *args):
+            if js == ctl.QR_FRAME_JS:
+                if state["depth"] == 0:
+                    return ["outer", 285, 142, 715, 400]
+                return "pending"
+            if js == ctl.QR_ELEMENT_JS:
+                i = min(state["i"], len(sequence) - 1)
+                state["i"] += 1
+                return sequence[i]
+            if js == ctl.QR_CLIP_JS:
+                return list(args[1:5])
+            if js in (ctl.SECURITY_JS, ctl.OAUTH_SECURITY_JS, ctl.OAUTH_SECURITY_JS):
+                return "clear"
+            if js == ctl.DIALOG_ROOT_JS:
+                return None
+            return None
+
+    ctl = StartCloudController(
+        data_dir=tmp_path, qr_file=tmp_path / "private" / "q.png",
+        log=lambda m: None, browser="/usr/bin/chromium",
+    )
+    ctl.driver = Driver()
+    return ctl, clock
+
+
+def test_oauth_iframe_just_appeared_waits_then_succeeds(monkeypatch, tmp_path: Path) -> None:
+    """iframe 刚出现时 QR 元素先 pending/ambiguous，等到码图就绪必须出码且不 block。"""
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("time.sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    ctl, _ = _qr_race_controller(tmp_path, ["pending", "ambiguous", [84, 98, 87, 87]])
+    clip = ctl._qr_clip()
+    assert clip == [369, 240, 87, 87], clip
+    assert ctl.login_block is None, f"竞态窗口内不得硬 block: {ctl.login_block!r}"
+    assert clock[0] >= 2 * ctl.QR_READY_POLL, f"必须发生有界等待: clock={clock[0]}"
+
+
+def test_oauth_qr_element_pending_forever_is_not_hard_block(monkeypatch, tmp_path: Path) -> None:
+    """一直 pending：有界等待后返回 None 交外层继续等，不得写 qr_probe_failed。"""
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("time.sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    ctl, _ = _qr_race_controller(tmp_path, ["pending"])
+    assert ctl._qr_clip() is None
+    assert ctl.login_block is None, f"pending 不是阻断: {ctl.login_block!r}"
+    assert clock[0] >= ctl.QR_READY_TIMEOUT - 1e-6
+
+
+def test_oauth_qr_element_ambiguous_forever_blocks_after_bounded_wait(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """一直 ambiguous：有界等待到超时后才允许 qr_probe_failed（不得 0 秒就 block）。"""
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("time.sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    ctl, _ = _qr_race_controller(tmp_path, ["ambiguous"])
+    assert ctl._qr_clip() is None
+    assert ctl.login_block == "qr_probe_failed", ctl.login_block
+    assert clock[0] >= ctl.QR_READY_TIMEOUT - 1e-6, f"未等待就阻断: clock={clock[0]}"
+
+
+def test_oauth_security_check_blocks_immediately(monkeypatch, tmp_path: Path) -> None:
+    """安全验证仍优先：立刻 security_check，不进入有界等待。"""
+    clock = [0.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("time.sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    ctl, _ = _qr_race_controller(tmp_path, ["security_check"])
+    assert ctl._qr_clip() is None
+    assert ctl.login_block == "security_check", ctl.login_block
+    assert clock[0] == 0.0, f"安全验证不得等待: clock={clock[0]}"
