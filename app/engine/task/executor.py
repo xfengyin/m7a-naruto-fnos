@@ -32,7 +32,7 @@ def start_failure(executor: Any, *, login: bool = False) -> tuple[str, str]:
         phase = 'unknown'
     if reason not in (*StartCloudController._TARGET_FAILURES, 'login_timeout', 'login_probe_failed',
                       'oauth_frame_failed', 'oauth_security_probe_failed', 'qr_probe_failed', 'qr_capture_failed',
-                      'qr_invalidate_failed',
+                      'qr_invalidate_failed', 'qr_expired', 'queue_stalled', 'queue_requeue_failed',
                       'blocked_by_overlay', 'no_driver', 'no_button', 'navigation_failed',
                       'button_probe_failed', 'hit_probe_failed', 'click_error', 'window_probe_failed',
                       'no_window_unknown', 'no_window_with_modal', 'queue_timeout', 'ready_timeout', 'ready_probe_failed'):
@@ -64,6 +64,14 @@ class StartCloudExecutor(ClickExecutor):
         self._qr_saved = False
         self._qr_saved_at: float | None = None
         self.login_reused = False
+        # 0.1.28：码过期观测（供运行记录审计：本轮是否见过过期、是否点过一次刷新）。
+        self.qr_expired = False
+        self.qr_refresh_clicked = False
+        # 0.1.28：进度回调（出码/排队阶段就地更新运行记录）。用属性而非新增关键字参数，
+        # 以免破坏既有桩（tests/test_enter_game_bridge_016.py 等）。
+        self.progress_callback: Any = None
+        # 0.1.28：整轮重排上限（位次停滞才重排）。
+        self.requeue_limit = 2
         self._log = lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
@@ -127,15 +135,16 @@ class StartCloudExecutor(ClickExecutor):
 
         return RapidOcrDetector(frame_provider=self.frame_provider())
 
-    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 3600) -> bool:
         """0.1.17：进游戏桥接——真实点击「启动游戏」→ /game/ 窗口 → 画面就绪。
 
         0.1.16 假成功（真机实证）：JS .click() 不触发跳转、详情页 canvas 假阳性，
         导致 content_rect/frame_provider 仍是详情页画面——本版由 controller 改为
         CDP 真实鼠标点击 + URL/窗口判定 + 排队识别（详见 start_cloud.enter_game）。
         timeout=进游戏页（拿到 /game/ 窗口）；ready_timeout=画面就绪（排队可数十分钟，
-        实测约 25min，默认 1800s）。失败原因可区分：见 last_enter["reason"]，
-        "queue_timeout" = 排队未轮到。
+        0.1.28 放宽到默认 3600s）。失败原因可区分：见 last_enter["reason"]，
+        "queue_timeout" = 排队未轮到（外部限制），"queue_stalled" = 位次停滞且重排用尽。
+        0.1.28：位次停滞才自动重排，整轮最多 self.requeue_limit 次。
         返回后调用方必须立刻开始动作（游戏长时间不操作会被踢出，真机实测）。
         """
         ctl = self._ensure_controller()
@@ -148,6 +157,15 @@ class StartCloudExecutor(ClickExecutor):
         if ctl is None:
             return None
         return getattr(ctl, "last_enter", None)
+
+    def _notify_progress(self) -> None:
+        """0.1.28：进度回调（出码/排队阶段就地更新运行记录）。"""
+        cb = getattr(self, 'progress_callback', None)
+        if callable(cb):
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 - 记录失败不得影响主流程
+                pass
 
     def ensure_start_login(self, *, scan_timeout: int = SCAN_TIMEOUT_SECONDS) -> bool:
         """登录闸：起浏览器 → START → 出二维码（private/0700）→ 等扫码（人工）。
@@ -165,6 +183,13 @@ class StartCloudExecutor(ClickExecutor):
         self.login_failure = 'login_timeout'
         self._qr_saved = False
         self._qr_saved_at = None
+        # 0.1.28：每轮重置过期观测（整轮只点一次刷新）。
+        self.qr_expired = False
+        self.qr_refresh_clicked = False
+        if hasattr(ctl, 'qr_expired'):
+            ctl.qr_expired = False
+        if hasattr(ctl, 'qr_refresh_clicked'):
+            ctl.qr_refresh_clicked = False
         # 新一轮开始：复用标记清零；只有本轮进闸时已登录才置真（写进会话快照）。
         if hasattr(ctl, 'login_reused'):
             ctl.login_reused = False
@@ -249,6 +274,29 @@ class StartCloudExecutor(ClickExecutor):
             observing = False
             self.login_failure = 'login_timeout'
             try:
+                # 0.1.28：码过期优先处理——过期不是阻断，先点一次刷新控件换新码
+                # （架构师签署；判据见 controller.refresh_expired_qr）。
+                # 整轮只点一次；点了没换回来就不再点，等外层超时按 qr_expired 收口。
+                if getattr(ctl, 'qr_expired', False):
+                    self.qr_expired = True
+                    if getattr(ctl, 'qr_refresh_clicked', False):
+                        # 已点过仍过期：不再点，等本轮超时收口。
+                        self._notify_progress()
+                        time.sleep(2)
+                        continue
+                    if ctl.refresh_expired_qr():
+                        self.qr_refresh_clicked = True
+                        png = ctl.extract_qr()
+                        if png:
+                            ctl.save_qr(png)
+                            self._qr_saved = True
+                            self._qr_saved_at = time.monotonic()
+                        self._notify_progress()
+                        continue
+                    self.qr_refresh_clicked = True
+                    self._notify_progress()
+                    time.sleep(2)
+                    continue
                 if not self._qr_saved:
                     # 首提：幂等开弹层（已开不重开）+ 提码存 private/0700（首存去重）
                     if ctl.ensure_login_dialog():
@@ -257,13 +305,15 @@ class StartCloudExecutor(ClickExecutor):
                             ctl.save_qr(png)
                             self._qr_saved = True
                             self._qr_saved_at = time.monotonic()
+                            self._notify_progress()
                 elif (self._qr_saved_at is not None
                       and time.monotonic() - self._qr_saved_at >= QR_REFRESH_SECONDS):
-                    # QR 过期刷新：弹层保持已开，不重开不重点，只重提码覆盖（保码可扫）
+                    # QR 定期刷新：弹层保持已开，不重开不重点，只重提码覆盖（保码可扫）
                     png = ctl.extract_qr()
                     if png:
                         ctl.save_qr(png)
                         self._qr_saved_at = time.monotonic()
+                        self._notify_progress()
                 elif state == 'authorizing':
                     # 已展示的码不重复截图；仍逐轮检查跨域授权框内安全提示。
                     ctl.check_oauth_status()

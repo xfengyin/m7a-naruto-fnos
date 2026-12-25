@@ -91,13 +91,20 @@ def _build_game_login_driver(evidence: dict):
                            ocr=RapidOcrDetector(frame_provider=frame))
 
 
-def surface_run(data_dir: Path, result: dict) -> None:
-    """RUNS surfacing：写 active.json + <run_id>.json（面板 /api/run 读真实状态）。"""
+def surface_run(data_dir: Path, result: dict, *, run_id: str | None = None) -> None:
+    """RUNS surfacing：写 active.json + <run_id>.json（面板 /api/run 读真实状态）。
+
+    0.1.28：run_id 改为**整轮共享**（传入 run_id 时就地更新同一条记录），
+    出码/排队阶段的中间态也写进同一条 <run_id>.json（不新增文件、不反复改写
+    active.json），这样「发了码→用户扫没扫→排队到第几位」在运行记录里可追溯。
+    新增字段只放整数与枚举，绝不含二维码内容/URL/token。
+    """
     runs = data_dir / "logs" / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    run_id = _run_id()
+    run_id = run_id or _run_id()
     state = {
         "succeeded": "succeeded", "blocked": "blocked", "failed": "failed",
+        "running": "running",
     }.get(result.get("round"), "failed")
     record = {
         "id": run_id,
@@ -112,6 +119,12 @@ def surface_run(data_dir: Path, result: dict) -> None:
         "started_at": result.get("started_at"),
         "finished_at": result.get("finished_at"),
     }
+    # 0.1.28：阶段与进度字段（只放枚举/整数）。
+    for key in ("phase", "stage", "substage", "qr_issued", "qr_count",
+                "qr_expired", "qr_refresh_clicked",
+                "queue_position", "queue_waited_s", "queue_requeues", "queue_stalled"):
+        if key in result:
+            record[key] = result[key]
     (runs / "active.json").write_text(
         json.dumps({"id": run_id, "state": state}, ensure_ascii=False), encoding="utf-8"
     )
@@ -185,9 +198,56 @@ def main() -> int:
             return 2
     qr_file = data_dir / "private" / "qrcode_login.png"
     executor = resolve_executor(data_dir=data_dir, qr_file=qr_file)
+    # 0.1.28：run_id 整轮共享（出码/排队阶段的中间态就地更新同一条记录）。
+    run_id = _run_id()
+    qr_count = 0
+
+    def progress_snapshot() -> dict:
+        """出码/排队阶段的中间态快照（只放枚举/整数，无码内容/URL/token）。"""
+        ctl = getattr(executor, "_controller", None)
+        snap: dict = {
+            "phase": "qr",
+            "stage": "start_login",
+            "substage": "qr_waiting_scan",
+            "qr_issued": bool(getattr(executor, "_qr_saved", False)),
+            "qr_count": qr_count,
+            "qr_expired": bool(getattr(executor, "qr_expired", False)),
+            "qr_refresh_clicked": bool(getattr(executor, "qr_refresh_clicked", False)),
+            "login_mode": login_mode,
+            "clicks": 0,
+            "date": _date.today().isoformat(),
+        }
+        if getattr(ctl, "qr_expired", False):
+            snap["substage"] = "qr_expired"
+        return snap
+
+    def on_qr_progress() -> None:
+        """出码阶段回调：就地更新同一条运行记录（不新增文件、不写 reason）。"""
+        nonlocal qr_count
+        if getattr(executor, "_qr_saved", False) and not getattr(executor, "_qr_progress_counted", False):
+            qr_count += 1
+            executor._qr_progress_counted = True
+        snap = progress_snapshot()
+        snap["qr_count"] = qr_count
+        surface_run(data_dir, {**snap, "round": "running"}, run_id=run_id)
+
+    def on_queue_progress() -> None:
+        """排队阶段回调：就地更新同一条运行记录（带位次/等待时长/重排次数）。"""
+        ctl = getattr(executor, "_controller", None)
+        snap = progress_snapshot()
+        snap["phase"] = "queue"
+        snap["stage"] = "game_window"
+        snap["substage"] = "queue_waiting"
+        snap["queue_position"] = getattr(ctl, "queue_position", None)
+        snap["queue_waited_s"] = int(getattr(ctl, "queue_waited_s", 0) or 0)
+        snap["queue_requeues"] = int(getattr(ctl, "queue_requeues", 0) or 0)
+        snap["queue_stalled"] = bool(getattr(ctl, "queue_stalled", False))
+        surface_run(data_dir, {**snap, "round": "running"}, run_id=run_id)
+
     # 真实执行器（NARUTO_EXECUTOR=1）：先过登录闸出码等扫码（人工），会话就绪再跑任务
     if getattr(executor, "ensure_start_login", None) is not None:
         print('[runner] 登录闸：检查 START 会话')
+        setattr(executor, 'progress_callback', on_qr_progress)
         if not executor.ensure_start_login():
             phase, failure = start_failure(executor, login=True)
             result = {
@@ -196,8 +256,16 @@ def main() -> int:
                 "clicks": 0,
                 "login_mode": login_mode,
                 "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
+                # 0.1.28：出码阶段字段（含过期观测），供运行记录追溯。
+                "phase": "qr",
+                "stage": "start_login",
+                "substage": "qr_blocked",
+                "qr_issued": bool(getattr(executor, "_qr_saved", False)),
+                "qr_count": qr_count,
+                "qr_expired": bool(getattr(executor, "qr_expired", False)),
+                "qr_refresh_clicked": bool(getattr(executor, "qr_refresh_clicked", False)),
             }
-            surface_run(data_dir, result)
+            surface_run(data_dir, result, run_id=run_id)
             print(f'BLOCKED: 登录闸未放行 phase={phase} reason={failure}')
             return 3
         print("[login] START 页面登录标志复核通过，准备检查启动按钮")
@@ -210,13 +278,17 @@ def main() -> int:
                 "login_mode": login_mode,
                 "tasks": [{"task": "login", "status": "succeeded"}],
             }
-            surface_run(data_dir, result)
+            surface_run(data_dir, result, run_id=run_id)
             return 0
         # 0.1.17：登录后先进游戏——真实点击「启动游戏」→ 等 /game/ 窗口（timeout）→
         # 等画面就绪（ready_timeout，排队可数十分钟）；画面就绪后再跑任务流水线
         # （锚点点击依赖游戏画面帧坐标）。失败原因可区分（last_enter：queue_timeout=排队未轮到）。
         if getattr(executor, "enter_game", None) is not None:
-            if not executor.enter_game(timeout=60, ready_timeout=1800):
+            ctl = getattr(executor, '_controller', None)
+            if ctl is not None:
+                setattr(ctl, 'progress_callback', on_queue_progress)
+                setattr(ctl, 'requeue_limit', 2)
+            if not executor.enter_game(timeout=60, ready_timeout=3600):
                 phase, failure = start_failure(executor)
                 print(f'BLOCKED: 进游戏失败 phase={phase} reason={failure}')
                 result = {
@@ -225,8 +297,16 @@ def main() -> int:
                     "clicks": 0,
                     "login_mode": login_mode,
                     "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
+                    # 0.1.28：排队进度进运行记录（只放整数/枚举）。
+                    "phase": "queue",
+                    "stage": "game_window",
+                    "substage": "queue_failed",
+                    "queue_position": getattr(ctl, "queue_position", None),
+                    "queue_waited_s": int(getattr(ctl, "queue_waited_s", 0) or 0),
+                    "queue_requeues": int(getattr(ctl, "queue_requeues", 0) or 0),
+                    "queue_stalled": bool(getattr(ctl, "queue_stalled", False)),
                 }
-                surface_run(data_dir, result)
+                surface_run(data_dir, result, run_id=run_id)
                 return 3
             # 返回后立即进流水线（游戏长时间不操作会被踢出，真机实测）
             print('[runner] 已进入游戏画面 phase=ready reason=canvas_ready')
@@ -258,7 +338,7 @@ def main() -> int:
                                    "phase": "game_login_probe",
                                    "reason": outcome.get("reason")}],
                     }
-                    surface_run(data_dir, result)
+                    surface_run(data_dir, result, run_id=run_id)
                     return 0 if probed else 3
                 # 模式二：半自动登录（默认关，必须显式 --manual-login）。
                 # 平台/协议/扫码全部由用户本人在实时画面完成；程序零点击，
@@ -290,7 +370,7 @@ def main() -> int:
                             "login_mode": "manual",
                             "probe_path": outcome.get("probe_path"),
                             "tasks": [{"task": "game", "status": "succeeded"}],
-                        })
+                        }, run_id=run_id)
                         return 0
                     manual_reason = outcome.get("reason") or "game_login_state_unknown"
                     print(f'BLOCKED: 半自动登录未确认主界面 reason={manual_reason} clicks=0')
@@ -303,7 +383,7 @@ def main() -> int:
                         "tasks": [{"task": "game", "status": "blocked",
                                    "phase": "game_login_manual", "reason": manual_reason}],
                     }
-                    surface_run(data_dir, result)
+                    surface_run(data_dir, result, run_id=run_id)
                     return 3
                 ready, reason = evidence_status(data_dir)
                 result = None
@@ -338,7 +418,7 @@ def main() -> int:
                                     "clicks": len(clicked) if isinstance(clicked, list) else 0,
                                     "login_mode": "auto",
                                     "tasks": [{"task": "game", "status": "succeeded"}],
-                                })
+                                }, run_id=run_id)
                                 return 0
                             reason = outcome.get("reason") or "game_login_state_unknown"
                 if reason != "game_login_evidence_unavailable" or not ready:
@@ -351,7 +431,7 @@ def main() -> int:
                     "tasks": [{"task": "game", "status": "blocked",
                                "phase": "game_login", "reason": reason}],
                 }
-                surface_run(data_dir, result)
+                surface_run(data_dir, result, run_id=run_id)
                 return 3
             # MFA 任务层门禁：两道登录门 + 稳定主界面确认前不得启动任务流水线。
             from engine.mfa_gate import can_start_mfa  # noqa: PLC0415
@@ -381,7 +461,7 @@ def main() -> int:
                     "tasks": [{"task": task, "status": "blocked",
                                "phase": "mfa_gate", "reason": gate_reason}],
                 }
-                surface_run(data_dir, result)
+                surface_run(data_dir, result, run_id=run_id)
                 return 3
             # 门禁放行：默认走 MFA 三任务执行层；NARUTO_TASK_ENGINE=legacy 才回退旧 RoundFlow。
             if os.environ.get("NARUTO_TASK_ENGINE", "").strip().lower() != "legacy":
@@ -390,7 +470,7 @@ def main() -> int:
                 result["login_mode"] = "auto"
                 (data_dir / "task_result.json").write_text(
                     json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-                surface_run(data_dir, result)
+                surface_run(data_dir, result, run_id=run_id)
                 for tr in result.get("tasks", []):
                     if tr.get("status") == "blocked":
                         print("BLOCKED: %s" % (tr.get("reason") or "blocked"))
@@ -423,7 +503,7 @@ def main() -> int:
     (data_dir / "task_result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
-    surface_run(data_dir, result)
+    surface_run(data_dir, result, run_id=run_id)
     # 0.1.15：blocked 原因直出 task.log（面板日志可见，不再只 `round=blocked`）
     for tr in result.get("tasks", []):
         if tr.get("status") == "blocked":

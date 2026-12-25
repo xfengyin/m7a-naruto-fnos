@@ -153,6 +153,18 @@ class StartCloudController:
         self._login_block: str | None = None
         self._dialog_root: Any = None
         self.login_state = 'unknown'
+        # 0.1.28：码过期观测（qr_expired=True 表示本轮见过过期层；
+        # qr_refresh_clicked=True 表示已点过一次刷新控件，整轮只点一次）。
+        self.qr_expired = False
+        self.qr_refresh_clicked = False
+        # 0.1.28：排队诊断（位次/累计等待/重排次数/是否停滞）。
+        self.queue_position: int | None = None
+        self.queue_waited_s = 0
+        self.queue_requeues = 0
+        self.queue_stalled = False
+        # 0.1.28：整轮重排上限（位次停滞才重排）与进度回调（属性传递，不改既有方法签名）。
+        self.requeue_limit = 2
+        self.progress_callback: Any = None
         # 本轮进闸时是否已登录（复用既有会话）；由 executor 在确认后置真并刷新快照。
         self.login_reused = False
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
@@ -172,6 +184,15 @@ class StartCloudController:
 
     def invalidate_qr(self) -> bool:
         return invalidate_qr_file(self.qr_file)
+
+    def _notify_progress(self) -> None:
+        """0.1.28：进度回调（排队阶段就地更新运行记录）。"""
+        cb = getattr(self, 'progress_callback', None)
+        if callable(cb):
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 - 记录失败不得影响主流程
+                pass
 
     # ---- 浏览器 ----
 
@@ -259,6 +280,9 @@ class StartCloudController:
     # 0.1.26：OAuth iframe 刚出现时内层框/码图可能尚未就绪，做有界等待再判失败。
     QR_READY_TIMEOUT = 6.0
     QR_READY_POLL = 0.4
+    # 0.1.28：排队位次停滞判据——连续 STALL_SAMPLES 次采样位次不变且仍 >1 才判停滞。
+    # 采样周期 30s（与排队日志同频），默认 10 次 ≈ 5 分钟。
+    STALL_SAMPLES = 10
 
     QR_IFRAME_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
@@ -370,14 +394,70 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   // 0.1.27：QQ 二维码页在同一个 QR 容器（span#qr_area）内叠了一层透明的
   // span.qrlogin_img_out（hover 提示层），会挡住 elementFromPoint；
   // 只放行这一种同父 sibling 覆盖，其它任何遮挡仍判 ambiguous。
+  // 0.1.28：码过期时页面会再叠 span.qr_mengban + span#qr_invalid_tips
+  // （文案「二维码失效 请点击刷新」；真机结构：#qr_invalid_tips 的父是
+  // SPAN#qr_invalid，#qr_invalid 的父才是 span#qr_area，所以过期层按
+  // 「祖先链包含 qr_area」判定，不要求直接同父）。
+  // 这两种已知过期层单独返回 'qr_expired'（不等于「正常可扫」，也不当未知遮挡），
+  // 未知 class 的遮挡仍判 ambiguous（不得放宽）。
+  function inQrArea(h){ if(!h) return false; const a=e.parentElement;
+    return !!a && (h===a || (a.contains && a.contains(h))); }
+  function isExpiredLayer(h){
+    if(!inQrArea(h)) return false;
+    const cls=typeof h.className==='string'?h.className:'';
+    return h.id==='qr_mengban' || h.id==='qr_invalid_tips'
+        || cls==='qr_mengban' || cls==='qr_invalid_tips';
+  }
   function qrHit(h){
     return h===e || (h!==null && h.parentElement===e.parentElement
       && h.tagName==='SPAN' && h.classList.contains('qrlogin_img_out'));
   }
+  let expired=false;
   for(const x of [r.left+1,r.left+r.width/2,r.right-1])
-    for(const y of [r.top+1,r.top+r.height/2,r.bottom-1])
-      if(!qrHit(document.elementFromPoint(x,y))) return 'ambiguous';
+    for(const y of [r.top+1,r.top+r.height/2,r.bottom-1]){
+      const h=document.elementFromPoint(x,y);
+      if(qrHit(h)) continue;
+      if(isExpiredLayer(h)){ expired=true; continue; }
+      return 'ambiguous';
+    }
+  if(expired) return 'qr_expired';
   return [r.x,r.y,r.width,r.height]; })()
+"""
+    # 0.1.28：点一次「二维码失效 请点击刷新」以换新码（架构师签署，判据收紧）。
+    # 前置五项缺一不可：① 唯一可见的过期层；② 文本严格等于 EXPIRED_TEXT；
+    # ③ 位于二维码同父容器 span#qr_area 内（祖先链）；④ 命中自检通过（elementFromPoint
+    # 落点确为该控件本身）；⑤ 整轮只点一次（调用方负责，点后未换码就停手不再点）。
+    # 实测（0.1.28 取证）：JS .click() 与 CDP 坐标点击都能换出新码；这里用 JS .click()
+    # ——控件在 L2 帧内，坐标需逐层投影，JS 点击免投影且真机实测有效。
+    QR_REFRESH_JS = _GUARD_JS + r"""
+  if(challenged(document)) return 'security_check';
+  const EXPIRED_TEXT='二维码失效 请点击刷新';
+  const area=document.querySelector('#qr_area');
+  const img=document.querySelector('img#qrlogin_img');
+  if(!area || !img) return null;
+  if(img.parentElement!==area) return null;
+  const tips=[...document.querySelectorAll('#qr_invalid_tips,.qr_invalid_tips')]
+    .filter(e=>{ const s=getComputedStyle(e), r=e.getBoundingClientRect();
+      return s.display!=='none' && s.visibility==='visible' && r.width>0 && r.height>0
+        && (!e.checkVisibility || e.checkVisibility({opacityProperty:true,visibilityProperty:true})); });
+  if(tips.length!==1) return null;
+  const t=tips[0];
+  if(!area.contains(t)) return null;
+  const text=(t.textContent||'').replace(/\s+/g,' ').trim();
+  if(text!==EXPIRED_TEXT) return null;
+  const r=t.getBoundingClientRect();
+  const x=r.left+r.width/2, y=r.top+r.height/2;
+  const hit=document.elementFromPoint(x,y);
+  if(hit!==t) return null;
+  return [r.x,r.y,r.width,r.height]; })()
+"""
+    # 0.1.28：命中自检通过后，真正点一次过期提示层（元素自身 click）。
+    QR_REFRESH_CLICK_JS = _GUARD_JS + r"""
+  if(challenged(document)) return 'security_check';
+  const t=document.querySelector('#qr_invalid_tips')||document.querySelector('.qr_invalid_tips');
+  if(!t) return false;
+  t.click();
+  return true; })()
 """
     QR_CLIP_JS = _ENTRY_JS + r"""
   const [f,x,y,w,h,nested]=arguments;
@@ -562,6 +642,73 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         self._log('[login] 登录弹层仍在，停止本轮，未启动游戏')
         return False
 
+    def refresh_expired_qr(self) -> bool:
+        """0.1.28：点一次「二维码失效 请点击刷新」换新码（架构师签署）。
+
+        前置五项缺一不可（QR_REFRESH_JS 内逐项校验）：① 唯一可见的 #qr_invalid_tips；
+        ② 文本严格等于「二维码失效 请点击刷新」；③ 祖先链在二维码容器 span#qr_area 内；
+        ④ 命中自检通过（elementFromPoint 落点确为该控件本身）；⑤ 整轮只点一次
+        （本方法用 self.qr_refresh_clicked 兜底，已点过就返回 False 停手）。
+
+        点后等待 QR_ELEMENT_JS 恢复（可扫矩形）；未恢复则不再点，交外层收口。
+        只点第一道门登录页里的过期提示层，不涉及游戏账号/协议/平台。
+        """
+        if self.qr_refresh_clicked:
+            return False
+        if not self.driver:
+            return False
+        frames: list[Any] = []
+        try:
+            for depth in range(2):
+                frame = self.driver.execute_script(self.QR_FRAME_JS)
+                if frame == 'security_check':
+                    self.login_block = 'security_check'
+                    return False
+                if frame == 'pending':
+                    if not depth:
+                        return False
+                    break
+                if frame == 'ambiguous':
+                    return False
+                if not isinstance(frame, list) or len(frame) != 5 or frame[0] is None:
+                    return False
+                frames.append(frame)
+                self.driver.switch_to.frame(frame[0])
+                if not self._safe_page('oauth_security_probe_failed', oauth=True):
+                    return False
+            if not frames:
+                return False
+            target = self.driver.execute_script(self.QR_REFRESH_JS)
+            if target == 'security_check':
+                self.login_block = 'security_check'
+                return False
+            if not isinstance(target, list) or len(target) != 4:
+                return False
+            if not self.driver.execute_script(self.QR_REFRESH_CLICK_JS):
+                return False
+            self.qr_refresh_clicked = True
+            self._log('[qr] 二维码已过期，已点一次刷新控件换码')
+            # 点后等码恢复（页面换码需要时间，最多 ~12s）
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                time.sleep(1.0)
+                if self.login_block:
+                    return False
+                value = self.driver.execute_script(self.QR_ELEMENT_JS)
+                if isinstance(value, list) and len(value) == 4:
+                    self._log('[qr] 已取到刷新后的新二维码')
+                    return True
+            self._log('[qr] 刷新后未取到新二维码，不再重试')
+            return False
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            if frames:
+                try:
+                    self.driver.switch_to.default_content()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def extract_qr(self) -> bytes | None:
         """只有探测、退框及顶层复核全部成功后，才请求浏览器截取码图区域。"""
         if not self._safe_page('login_probe_failed'):
@@ -604,6 +751,11 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         返回 pending/ambiguous、剪裁命中暂不通过），做有界等待（QR_READY_TIMEOUT）后
         重试；超时后 ambiguous 才按 qr_probe_failed 阻断，pending 交回外层循环继续等
         （不写 login_block）。安全验证/求值异常/层级越界仍立即阻断，不放宽任何判据。
+
+        0.1.28：QR_ELEMENT_JS 新增 'qr_expired'（已知过期层 qr_mengban/qr_invalid_tips
+        或可见 #qr_invalid）。过期**不是**未知遮挡，也不是安全验证：写 qr_expired
+        标志并返回 None（不写 login_block），交外层执行「点一次刷新换码」；
+        未点/点了没换回来时由外层按 qr_expired 收口。
         """
         deadline = time.monotonic() + self.QR_READY_TIMEOUT
         logged = False
@@ -614,6 +766,10 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 logged = True
             if state == 'ok':
                 return clip
+            if state == 'qr_expired':
+                # 过期不是阻断：标记后交外层处理（外层负责刷新或收口）。
+                self.qr_expired = True
+                return None
             if state == 'blocked' or security_only:
                 return None
             if time.monotonic() >= deadline:
@@ -655,6 +811,9 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 if value == 'security_check':
                     self.login_block = value
                     return 'blocked', None, saw
+                if value == 'qr_expired':
+                    # 0.1.28：已知过期层 → 不是未知遮挡、不是安全验证；不写 login_block。
+                    return 'qr_expired', None, saw
                 if value in ('pending', 'ambiguous'):
                     return value, None, saw
                 rect = self._qr_rect(value)
@@ -999,7 +1158,7 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                     return None
         return None
 
-    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 1800) -> bool:
+    def enter_game(self, *, timeout: int = 60, ready_timeout: int = 3600) -> bool:
         """登录后真实点击「启动游戏」→ 等 /game/ 窗口 → 等 video/canvas 就绪。
 
         0.1.17 修复（真机实证，0.1.16 是假成功）：
@@ -1011,8 +1170,17 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         不再回旧窗口；画面就绪仅在 /game/ 窗口判定；排队时每 ~30s 打位次日志。
 
         两段语义：timeout=进游戏页（拿到 /game/ 窗口，秒级）；ready_timeout=画面就绪
-        （排队可能数十分钟，实测约 25min，默认 1800s）。超时区分原因：
+        （排队可能数十分钟，默认 3600s）。超时区分原因：
         last_enter["reason"] = "queue_timeout"（排队未轮到，带最后位次）/ "ready_timeout"。
+
+        0.1.28（架构师附条件签署）：排队**位次停滞**才自动重排，不是「超时即重排」。
+        - 判据：连续 STALL_SAMPLES 次采样（每 30s，约 5 分钟）位次不变且仍 >1，
+          且**至少取到过一次有效位次**（position 恒 null 时不得据此重排，只能等上限）。
+        - 重排：整轮最多 requeue_limit（默认 2）次；每次重排必须重新走满停滞判据，
+          不得连点。重排只重新点一次「启动游戏」（同一按钮、同一命中自检、同一路径），
+          不重开浏览器、不清 profile、不动登录态。
+        - 上限超时：仍在排队（有排队信息）→ queue_timeout（外部限制）；
+          无排队信息 → ready_timeout（异常）。
 
         返回后调用方必须立刻开始动作——游戏长时间不操作会被踢出（真机实测）。
         """
@@ -1025,115 +1193,216 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         if not handles_before:
             self.last_enter['reason'] = 'window_probe_failed'
             return False
+        try:
+            detail_handle = self.driver.current_window_handle
+        except Exception:  # noqa: BLE001
+            detail_handle = None
         if not self._login_ready_for_action():
             self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
             return False
+        while True:
+            if not self._launch_once(timeout, handles_before, detail_handle):
+                return False
+            state, queue = self._wait_ready(ready_timeout)
+            if state == 'ready':
+                return True
+            if state == 'blocked':
+                # 安全验证/异常：原因已写入 last_enter（security_check 等），不得覆盖。
+                return False
+            if state == 'stalled':
+                if self.queue_requeues >= self.requeue_limit:
+                    self.last_enter["reason"] = "queue_stalled"
+                    self._log("[enter] 排队停滞且重排次数已用尽（%d/%d），本轮判 blocked"
+                              % (self.queue_requeues, self.requeue_limit))
+                    return False
+                self.queue_requeues += 1
+                self.queue_stalled = True
+                self._log("[enter] 排队停滞，准备重排（第 %d/%d 次）" % (
+                    self.queue_requeues, self.requeue_limit))
+                if not self._back_to_detail_page(detail_handle):
+                    self.last_enter["reason"] = "queue_requeue_failed"
+                    self._log("[enter] 重排失败：无法回到 START 详情页")
+                    return False
+                continue
+            # 走到这里是上限超时
+            if queue:
+                self.last_enter["reason"] = "queue_timeout"
+                self._log("[enter] 超时：排队未轮到（最后位次=%s，等待 %ds）" % (
+                    queue.get("position"), self.queue_waited_s))
+            else:
+                self.last_enter["reason"] = "ready_timeout"
+                self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % self.queue_waited_s)
+            return False
+
+    def _launch_once(self, timeout: int, handles_before: set[str],
+                     detail_handle: str | None) -> bool:
+        """点一次「启动游戏」并等到 /game/ 窗口（0.1.17 原 enter_game 的前两段）。"""
         if self._on_game_page():
             # 重入/同标签跳转：已在游戏页，直接等画面（不再点击、不再切窗口）
             self.last_enter["reason"] = "already_on_game"
             self._log('[enter] 已在游戏页，直接等画面就绪')
-        else:
-            # 0.1.18：登录后先在游戏详情页（登录可能重渲染/跳 home），再轮询按钮。
-            if not self._ensure_detail_page():
-                self.last_enter['reason'] = 'navigation_failed'
-                return False
-            if not self._login_ready_for_action():
-                self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
-                return False
-            rect = self._poll_enter_button(timeout)
-            if self.login_block:
-                self.last_enter.update(phase='pre_click', reason=self.login_block)
-                return False
-            if rect is None:
-                self.last_enter["reason"] = "no_button"
-                diag = self._evaluate(self.ENTER_DIAG_JS)
-                if isinstance(diag, dict):
-                    ready = diag.get('ready')
-                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：ready=%s 候选=%d" % (
-                        ready if ready in ('complete', 'interactive', 'loading') else '?',
-                        diag['candidates'] if type(diag.get('candidates')) is int else 0))
-                else:
-                    self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
-                return False
-            self._log('[enter] 启动控件存在，轮询次数=%d' % self._enter_polls)
-            point = self._launch_point(rect)
-            if point is None:
-                reason = self.login_block or 'blocked_by_overlay'
-                self.last_enter.update(phase='pre_click', reason=reason)
-                self._log('[enter] 点击前拦截：%s，未点击启动游戏' % reason)
-                return False
-            cx, cy = point
-            self.last_enter['phase'] = 'dispatch'
-            try:
-                self._dispatch_click(cx, cy)
-            except Exception:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
-                self.last_enter["reason"] = "click_error"
-                self._log('[enter] phase=dispatch reason=click_error')
-                return False
-            self.last_enter['phase'] = 'window'
-            self._log('[enter] 命中自检通过，已派发启动点击')
-            # 0.1.19：点击后等待窗口从 60s 提到 180s（排队可能先不跳转），
-            # 期间每 15s 打一行进度（handles 数），失败前 dump 现场（不猜）。
-            deadline = time.monotonic() + max(timeout, 180)
-            last_report = 0.0
-            while time.monotonic() < deadline:
-                if self._switch_to_game_window(handles_before):
-                    break
-                if self.login_block:
-                    return False
-                if time.monotonic() - last_report >= 15:
-                    waited = int(time.monotonic() - (deadline - max(timeout, 180)))
-                    self._log("[enter] 等待游戏窗口…已 %ds，handles=%d（点击后未跳转，继续等）" % (
-                        waited, len(self._safe_handles())))
-                    last_report = time.monotonic()
-                time.sleep(1)
+            return True
+        # 0.1.18：登录后先在游戏详情页（登录可能重渲染/跳 home），再轮询按钮。
+        if not self._ensure_detail_page():
+            self.last_enter['reason'] = 'navigation_failed'
+            return False
+        if not self._login_ready_for_action():
+            self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
+            return False
+        rect = self._poll_enter_button(timeout)
+        if self.login_block:
+            self.last_enter.update(phase='pre_click', reason=self.login_block)
+            return False
+        if rect is None:
+            self.last_enter["reason"] = "no_button"
+            diag = self._evaluate(self.ENTER_DIAG_JS)
+            if isinstance(diag, dict):
+                ready = diag.get('ready')
+                self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：ready=%s 候选=%d" % (
+                    ready if ready in ('complete', 'interactive', 'loading') else '?',
+                    diag['candidates'] if type(diag.get('candidates')) is int else 0))
             else:
-                # 失败前必须 dump 现场：同标签排队 / 弹层 / 未知，细分原因。
-                # 页内排队 → 继续等窗口（_dump_window_failure 内部处理，窗口出现返回 True）。
-                if not self._dump_window_failure(handles_before):
-                    return False
-        # 第二段：等画面就绪（排队可能数十分钟，每 ~30s 打位次日志）
-        self.last_enter["phase"] = "ready"
-        queue: dict[str, Any] | None = None
-        started = time.monotonic()
-        deadline = time.monotonic() + ready_timeout
+                self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
+            return False
+        self._log('[enter] 启动控件存在，轮询次数=%d' % self._enter_polls)
+        point = self._launch_point(rect)
+        if point is None:
+            reason = self.login_block or 'blocked_by_overlay'
+            self.last_enter.update(phase='pre_click', reason=reason)
+            self._log('[enter] 点击前拦截：%s，未点击启动游戏' % reason)
+            return False
+        cx, cy = point
+        self.last_enter['phase'] = 'dispatch'
+        try:
+            self._dispatch_click(cx, cy)
+        except Exception:  # noqa: BLE001 - CDP 调用失败直接放弃本轮
+            self.last_enter["reason"] = "click_error"
+            self._log('[enter] phase=dispatch reason=click_error')
+            return False
+        self.last_enter['phase'] = 'window'
+        self._log('[enter] 命中自检通过，已派发启动点击')
+        # 0.1.19：点击后等待窗口从 60s 提到 180s（排队可能先不跳转），
+        # 期间每 15s 打一行进度（handles 数），失败前 dump 现场（不猜）。
+        deadline = time.monotonic() + max(timeout, 180)
         last_report = 0.0
         while time.monotonic() < deadline:
-            if not self._safe_page('ready_probe_failed'):
+            if self._switch_to_game_window(handles_before):
+                return True
+            if self.login_block:
                 return False
+            if time.monotonic() - last_report >= 15:
+                waited = int(time.monotonic() - (deadline - max(timeout, 180)))
+                self._log("[enter] 等待游戏窗口…已 %ds，handles=%d（点击后未跳转，继续等）" % (
+                    waited, len(self._safe_handles())))
+                last_report = time.monotonic()
+            time.sleep(1)
+        # 失败前必须 dump 现场：同标签排队 / 弹层 / 未知，细分原因。
+        # 页内排队 → 继续等窗口（_dump_window_failure 内部处理，窗口出现返回 True）。
+        return self._dump_window_failure(handles_before)
+
+    def _back_to_detail_page(self, detail_handle: str | None) -> bool:
+        """0.1.28 重排前回到 START 详情页（切回原窗口 + 确认在详情页）。"""
+        if detail_handle:
+            try:
+                self.driver.switch_to.window(detail_handle)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            if self._on_game_page():
+                self.driver.get(START_URL)
+        except Exception:  # noqa: BLE001
+            return False
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                if self.driver.execute_script("return document.readyState;") == "complete":
+                    return self.driver.current_url.split('?')[0].split('#')[0] == START_URL
+            except Exception:  # noqa: BLE001
+                return False
+            time.sleep(0.5)
+        return False
+
+    def _wait_ready(self, ready_timeout: int) -> tuple[str, dict[str, Any] | None]:
+        """0.1.28：等画面就绪；返回 ('ready'|'stalled'|'blocked'|'timeout', queue)。
+
+        停滞判据（架构师签署 + 真机补充事实 2026-12-25 18:00）：
+        - 「位次不变」：连续 STALL_SAMPLES 次采样（每 30s）位次不变且仍 >1；
+        - 「位次消失」：**曾经**取到过有效位次，随后连续 STALL_SAMPLES 次采样都取不到
+          → 视为停滞（可重排）。真机事实：第 2 轮排队走到第 2 位后位次读不到，
+          日志从「第 2 位」变成「未取到位次」，最终 queue_timeout 收场。
+        - 「全程从未取到有效位次」（position 恒 null）→ **不得据此重排**，只能等上限
+          （架构师明确要求，避免盲点「启动游戏」）。
+        """
+        self.last_enter = {"phase": "ready", "reason": "pending", "ok": False, "queue": None}
+        queue: dict[str, Any] | None = None
+        started = time.monotonic()
+        deadline = started + ready_timeout
+        last_report = 0.0
+        last_position: int | None = None
+        seen_valid_position = False
+        stall_count = 0
+        lost_count = 0
+        while time.monotonic() < deadline:
+            if not self._safe_page('ready_probe_failed'):
+                # 被安全验证/异常阻断：原因已由 _safe_page 写入 last_enter，不得被超时覆盖。
+                return 'blocked', queue
             if self._canvas_ready():
                 self.last_enter.update(ok=True, reason="canvas_ready", queue=queue)
                 self._log("[enter] 游戏画面就绪（video/canvas，等待 %ds）" % int(time.monotonic() - started))
-                return True
+                return 'ready', queue
             if self.login_block:
                 self.last_enter['reason'] = self.login_block
-                return False
+                return 'blocked', queue
             q = self._queue_state()
             if self.login_block:
                 self.last_enter['reason'] = self.login_block
-                return False
+                return 'blocked', queue
+            now = time.monotonic()
+            self.queue_waited_s = int(now - started)
             if q is not None:
                 queue = q
                 self.last_enter["queue"] = q
-            if time.monotonic() - last_report >= 30:
-                waited = int(time.monotonic() - started)
+                pos = q.get('position')
+                self.queue_position = pos
+                if pos is not None:
+                    seen_valid_position = True
+                    lost_count = 0
+                    if pos == last_position:
+                        stall_count += 1
+                    else:
+                        stall_count = 0
+                    last_position = pos
+                    if (seen_valid_position and pos > 1
+                            and stall_count >= self.STALL_SAMPLES):
+                        self.queue_stalled = True
+                        self._log("[enter] 排队位次停滞：第 %d 位，连续 %d 次采样未变" % (
+                            pos, stall_count))
+                        self._notify_progress()
+                        return 'stalled', queue
+                else:
+                    # 位次消失：曾取到过 → 连续 N 次取不到算停滞；从未取到过 → 不算。
+                    if seen_valid_position:
+                        lost_count += 1
+                        if lost_count >= self.STALL_SAMPLES:
+                            self.queue_stalled = True
+                            self._log("[enter] 排队位次消失：曾取到过有效位次，连续 %d 次取不到，视为停滞"
+                                      % lost_count)
+                            self._notify_progress()
+                            return 'stalled', queue
+                    else:
+                        lost_count = 0
+            if now - last_report >= 30:
+                waited = int(now - started)
                 pos = (queue or {}).get("position")
                 if pos is not None:
                     self._log("[enter] 排队中：第 %d 位（已等待 %ds）" % (pos, waited))
                 elif queue:
                     self._log("[enter] 排队中（未取到位次，已等待 %ds）" % waited)
-                last_report = time.monotonic()
+                last_report = now
+                self._notify_progress()
             time.sleep(1)
-        if not self._safe_page('ready_probe_failed'):
-            return False
-        if queue:
-            self.last_enter["reason"] = "queue_timeout"
-            self._log("[enter] 超时：排队未轮到（最后位次=%s，等待 %ds）" % (
-                queue.get("position"), int(time.monotonic() - started)))
-        else:
-            self.last_enter["reason"] = "ready_timeout"
-            self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % int(time.monotonic() - started))
-        return False
+        self._notify_progress()
+        return 'timeout', queue
 
     def _ensure_detail_page(self) -> bool:
         """0.1.18：登录放行后确保当前在游戏详情页（登录可能重渲染/跳到 home）。"""
