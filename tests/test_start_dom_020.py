@@ -57,6 +57,7 @@ window.addEventListener('load', () => {
     base();
     let where = loc;
     if (name === 'entry') main.insertAdjacentHTML('afterbegin', '<div id="start-login-box"><button class="login-btn">登录</button></div>');
+    if (name === 'header-entry') main.insertAdjacentHTML('afterbegin', '<div class="t-header-main"><div class="right"><div class="user-info"><div class="login-btn" style="width:72px;height:36px">登录</div></div></div></div>');
     if (name === 'outside') main.innerHTML = '<button class="login-btn">登录</button><div class="page-content">火影忍者</div>';
     if (name === 'oauth') main.insertAdjacentHTML('beforeend', '<iframe src="https://graph.qq.com/"></iframe>');
     if (name === 'overlay') main.insertAdjacentHTML('beforeend', '<div role="dialog" style="width:200px;height:100px">登录弹层</div>');
@@ -73,8 +74,8 @@ window.addEventListener('load', () => {
     const args = Array.isArray(rect) ? [rect[0] + 60, rect[1] + 20] : [10, 10];
     results[name] = {login: lf(), pending: pf(), enter: rect, hit: hf(...args)};
   }
-  for (const n of ['ok', 'entry', 'outside', 'oauth', 'overlay', 'challenge', 'blank', 'empty', 'home',
-                   'disabled', 'duplicate', 'missing', 'hit-blocked']) fixture(n);
+  for (const n of ['ok', 'entry', 'header-entry', 'outside', 'oauth', 'overlay', 'challenge', 'blank',
+                   'empty', 'home', 'disabled', 'duplicate', 'missing', 'hit-blocked']) fixture(n);
 
   // 登录入口 → OAuth 弹层 → iframe 消失但弹层残留 → 允许关闭 → 严格登录态
   main.innerHTML = '<div class="page-content">火影忍者</div>' +
@@ -108,7 +109,26 @@ window.addEventListener('load', () => {
   auth.closeClear = fn('close')(root, true);
   auth.closes = closes;
   auth.afterCloseLogin = fn('login')();
-  document.body.textContent = JSON.stringify({results, auth});
+  // 0.1.26：当前详情页顶部 div.login-btn（无 #start-login-box）入口探针
+  function probeHeader(html) {
+    main.innerHTML = html;
+    return {button: fn('button')(), login: fn('login')()};
+  }
+  const headerEntry = {
+    ok: probeHeader('<div class="t-header-main"><div class="right"><div class="user-info"><div class="login-btn" style="width:72px;height:36px">登录</div></div></div></div>'),
+    outside: probeHeader('<div class="login-btn" style="width:72px;height:36px">登录</div>'),
+    wrongText: probeHeader('<div class="t-header-main"><div class="login-btn" style="width:72px;height:36px">注册</div></div>'),
+    duplicate: probeHeader('<div class="t-header-main"><div class="login-btn" style="width:72px;height:36px">登录</div><div class="login-btn" style="width:72px;height:36px">登录</div></div>'),
+    hidden: probeHeader('<div class="t-header-main"><div class="login-btn" style="display:none;width:72px;height:36px">登录</div></div>'),
+  };
+  main.innerHTML = '<div class="t-header-main"><div class="right"><div class="user-info"><div class="login-btn" style="width:72px;height:36px">登录</div></div></div></div>';
+  let hdrClicks = 0;
+  main.querySelector('.login-btn').onclick = () => { hdrClicks++; };
+  const hb = fn('button')();
+  headerEntry.click = {button: hb,
+    clicked: hb ? fn('click')(hb[0] + Math.floor(hb[2] / 2), hb[1] + Math.floor(hb[3] / 2)) : null,
+    clicks: hdrClicks};
+  document.body.textContent = JSON.stringify({results, auth, headerEntry});
 });
 </script>""",
         encoding="utf-8",
@@ -126,7 +146,7 @@ window.addEventListener('load', () => {
 
 def test_real_start_dom(tmp_path: Path) -> None:
     data = _dom_data(tmp_path)
-    rows, auth = data["results"], data["auth"]
+    rows, auth, header_entry = data["results"], data["auth"], data["headerEntry"]
 
     assert rows["ok"] == {"login": True, "pending": True, "enter": rows["ok"]["enter"], "hit": {"hit": "button"}}
     assert isinstance(rows["ok"]["enter"], list) and len(rows["ok"]["enter"]) == 4
@@ -145,6 +165,7 @@ def test_real_start_dom(tmp_path: Path) -> None:
     assert rows["missing"]["login"] is True and rows["missing"]["enter"] is None
     assert rows["hit-blocked"]["hit"].get("hit") == "other"
 
+    assert rows["header-entry"]["login"] is False and rows["header-entry"]["enter"] == "login_unconfirmed"
     assert auth["entryLogin"] is False and len(auth["entryButton"]) == 4
     assert auth["clicked"] is True and auth["opens"] == 1
     assert auth["authorizing"] == "authorizing" and auth["pendingWithOAuth"] == "authorizing"
@@ -153,6 +174,14 @@ def test_real_start_dom(tmp_path: Path) -> None:
     assert auth["closeClosing"] == "closing" and auth["closeClear"] == "clear" and auth["closes"] == 1
     assert auth["afterCloseLogin"] is True
     assert auth["rootDetected"] is True
+
+    # 0.1.26：当前页头 div.login-btn 入口（无 #start-login-box）唯一/命中/点击
+    assert len(header_entry["ok"]["button"]) == 4 and header_entry["ok"]["login"] is False
+    assert header_entry["outside"]["button"] is None
+    assert header_entry["wrongText"]["button"] is None
+    assert header_entry["duplicate"]["button"] is None
+    assert header_entry["hidden"]["button"] is None
+    assert header_entry["click"]["clicked"] is True and header_entry["click"]["clicks"] == 1
 
 
 def test_enter_game_only_clicks_for_positive_row(tmp_path: Path, monkeypatch) -> None:

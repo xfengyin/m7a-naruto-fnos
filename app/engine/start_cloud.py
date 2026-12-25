@@ -256,6 +256,10 @@ class StartCloudController:
 
     # ---- 登录与二维码 ----
 
+    # 0.1.26：OAuth iframe 刚出现时内层框/码图可能尚未就绪，做有界等待再判失败。
+    QR_READY_TIMEOUT = 6.0
+    QR_READY_POLL = 0.4
+
     QR_IFRAME_JS = r"""
 return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e), r=e.getBoundingClientRect();
   return s.display!=='none' && r.width>0 && r.height>0; }
@@ -293,10 +297,20 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
     catch {return false;}
   });
   function entry(){
-    if(location.origin!=='https://start.qq.com' || oauth.length || visible('#start-login-box').length!==1) return null;
-    const buttons=visible('#start-login-box .login-btn');
-    if(buttons.length!==1 || buttons[0].closest('[disabled],[aria-disabled=true],dialog,[role=dialog],[aria-modal=true],.modal,.popup')) return null;
-    return /^(登录|扫码登录|点击登录)$/.test(buttons[0].innerText.trim()) ? buttons[0] : null;
+    if(location.origin!=='https://start.qq.com' || oauth.length) return null;
+    const boxes=visible('#start-login-box');
+    let buttons=null;
+    if(boxes.length===1){
+      buttons=visible('#start-login-box .login-btn');
+    } else if(boxes.length===0){
+      // 0.1.26：当前详情页顶部登录入口（div.login-btn，位于 .t-header-main 内）；仍要求全页唯一。
+      const all=visible('.login-btn');
+      if(all.length===1 && all[0].closest('.t-header-main')) buttons=all;
+    }
+    if(!buttons || buttons.length!==1) return null;
+    const el=buttons[0];
+    if(el.closest('[disabled],[aria-disabled=true],dialog,[role=dialog],[aria-modal=true],.modal,.popup')) return null;
+    return /^(登录|扫码登录|点击登录)$/.test((el.innerText||el.textContent||'').trim()) ? el : null;
   }
 """
     LOGIN_BUTTON_JS = _ENTRY_JS + r"""
@@ -576,36 +590,68 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self._qr_clip(security_only=True)
 
     def _qr_clip(self, *, security_only=False):
-        """仅支持已观察到的外层 OAuth → 可选内层登录框 → 唯一码图。"""
+        """仅支持已观察到的外层 OAuth → 可选内层登录框 → 唯一码图。
+
+        0.1.26：OAuth iframe 刚出现时内层框/码图可能尚未就绪（QR_FRAME_JS/QR_ELEMENT_JS
+        返回 pending/ambiguous、剪裁命中暂不通过），做有界等待（QR_READY_TIMEOUT）后
+        重试；超时后 ambiguous 才按 qr_probe_failed 阻断，pending 交回外层循环继续等
+        （不写 login_block）。安全验证/求值异常/层级越界仍立即阻断，不放宽任何判据。
+        """
+        deadline = time.monotonic() + self.QR_READY_TIMEOUT
+        logged = False
+        while True:
+            state, clip, saw = self._qr_clip_attempt(security_only=security_only)
+            if saw and not logged and not security_only:
+                self._log('[qr] OAuth iframe 存在')
+                logged = True
+            if state == 'ok':
+                return clip
+            if state == 'blocked' or security_only:
+                return None
+            if time.monotonic() >= deadline:
+                if state == 'ambiguous':
+                    self.login_block = self.login_block or 'qr_probe_failed'
+                return None
+            time.sleep(self.QR_READY_POLL)
+
+    def _qr_clip_attempt(self, *, security_only=False):
+        """一次二维码区域探测：返回 (state, clip, saw_oauth)。
+
+        state ∈ ok / blocked / pending / ambiguous；异常仍按既有固定原因写 login_block。
+        """
         failure = 'oauth_frame_failed'
+        saw = False
+        frames = []
         try:
-            frames = []
             try:
                 for depth in range(2):
                     frame = self.driver.execute_script(self.QR_FRAME_JS)
                     if frame == 'security_check':
                         self.login_block = frame
-                        return None
+                        return 'blocked', None, saw
                     if frame == 'pending':
                         if not depth:
-                            return None
+                            return 'pending', None, saw
                         break
+                    if frame == 'ambiguous':
+                        return 'ambiguous', None, saw
                     if not isinstance(frame, list) or len(frame) != 5 or frame[0] is None:
                         raise ValueError
                     frames.append(frame)
+                    saw = True
                     self.driver.switch_to.frame(frame[0])
                     if not self._safe_page('oauth_security_probe_failed', oauth=True):
-                        return None
-                if not security_only:
-                    self._log('[qr] OAuth iframe 存在')
+                        return 'blocked', None, saw
                 failure = 'qr_probe_failed'
                 value = self.driver.execute_script(self.QR_ELEMENT_JS)
                 if value == 'security_check':
                     self.login_block = value
-                    return None
+                    return 'blocked', None, saw
+                if value in ('pending', 'ambiguous'):
+                    return value, None, saw
                 rect = self._qr_rect(value)
                 if not self._safe_page('oauth_security_probe_failed', oauth=True) or security_only or not rect:
-                    return None
+                    return 'ok', None, saw
                 x, y, w, h = rect
                 for index, (target, dx, dy, fw, fh) in enumerate(reversed(frames)):
                     if not (0 <= x <= fw-w and 0 <= y <= fh-h):
@@ -615,13 +661,13 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                         failure = 'oauth_frame_failed'
                         self.driver.switch_to.parent_frame()
                         if not self._safe_page('oauth_security_probe_failed', oauth=True):
-                            return None
+                            return 'blocked', None, saw
                         hit = self.driver.execute_script(self.QR_CLIP_JS, target, x, y, w, h, True)
                         if hit == 'security_check':
                             self.login_block = hit
-                            return None
+                            return 'blocked', None, saw
                         if hit != [x, y, w, h]:
-                            raise ValueError
+                            return 'ambiguous', None, saw
             finally:
                 if frames:
                     try:
@@ -632,18 +678,22 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                     if not self.login_block:
                         self._remember_dialog_root(frames[0][0])
             if not self._safe_page('login_probe_failed'):
-                return None
+                return 'blocked', None, saw
             failure = 'qr_probe_failed'
             value = self.driver.execute_script(self.QR_CLIP_JS, frames[0][0], x, y, w, h, False)
             if value == 'security_check':
                 self.login_block = value
-                return None
-            if not self._qr_rect(value) or value[2:] != [w, h]:
-                raise ValueError
-            return value
+                return 'blocked', None, saw
+            try:
+                valid = bool(self._qr_rect(value)) and value[2:] == [w, h]
+            except ValueError:
+                valid = False
+            if not valid:
+                return 'ambiguous', None, saw
+            return 'ok', value, saw
         except Exception:
             self.login_block = self.login_block or failure
-            return None
+            return 'blocked', None, saw
 
     def save_qr(self, png: bytes) -> None:
         """二维码只写 private/（0700）；绝不写 LOGS/（取证红线）。"""
