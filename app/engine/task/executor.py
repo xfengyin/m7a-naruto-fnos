@@ -165,6 +165,9 @@ class StartCloudExecutor(ClickExecutor):
         self.login_failure = 'login_timeout'
         self._qr_saved = False
         self._qr_saved_at = None
+        # 新一轮开始：复用标记清零；只有本轮进闸时已登录才置真（写进会话快照）。
+        if hasattr(ctl, 'login_reused'):
+            ctl.login_reused = False
         # 新一轮开始：上一轮遗留的码立即作废，避免用户继续扫描旧码。
         if not invalidate_qr_file(self.qr_file):
             self.login_failure = 'qr_invalidate_failed'
@@ -195,6 +198,9 @@ class StartCloudExecutor(ClickExecutor):
         # 首次加载和授权回跳均可能没有入口或本人区域；只读等待，不推断成功。
         if ctl.login_ok():
             self.login_reused = True  # 进闸即已登录：本轮复用了既有会话，无需扫码
+            note = getattr(ctl, 'note_login_reused', None)
+            if callable(note):
+                note()
             return confirm()
         self.login_reused = False
         deadline = time.monotonic() + scan_timeout
