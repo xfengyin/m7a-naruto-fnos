@@ -350,19 +350,19 @@ a.link{text-decoration:none}
               <button class="btn ghost" id="game-acc-clear">清除游戏登录态</button>
             </div>
             <div class="msg" id="game-acc-msg" style="margin-top:9px"></div>
-            <div class="notice" style="margin:12px 0 0">游戏账号登录依赖有效 START 会话：首次使用或更换平台时确认一次授权，之后按服务端保存的平台与授权配置执行；程序只点击所选平台与协议框，游戏二维码只在运行画面展示，由本人手机扫码；主界面由多特征 OCR + 连续稳定帧自动确认后才标记游戏账号已登录。</div>
+            <div class="notice" style="margin:12px 0 0">游戏账号登录依赖有效 START 会话。当前可用方式是「半自动」：进入游戏后，平台选择、协议勾选、手机扫码全部由你本人在实时画面上完成，程序零点击，只以多特征 OCR + 连续稳定帧自动确认主界面，达标后才标记游戏账号已登录。自动代点路径仍保持关闭（fail-closed），不会替用户勾协议或点平台。</div>
           </div>
         </div>
         <div class="card" id="account-platform-card" style="margin-top:14px">
-          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">平台与一次性授权</h4><span class="badge" id="platform-auth-badge">未检查</span></div>
-          <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">平台偏好保存在后端，下次进入自动回填；回填不等于授权。首次使用、更换平台或撤销后重新启用时，需要明确确认一次授权，之后新运行沿用该配置，随时可撤销。</p>
+          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">平台偏好与自动点击授权</h4><span class="badge" id="platform-auth-badge">未检查</span></div>
+          <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">平台偏好保存在后端，下次进入自动回填（仅预填，不等于授权）。这里的「自动点击授权」供程序代点平台与协议框使用，当前自动点击路径保持 fail-closed、不会实际点击；本版登录游戏账号请使用上面的半自动路径，由你本人操作。</p>
           <div class="platform-grid" id="account-platform-options">
             <label class="platform-option"><input type="radio" name="acct-platform" value="ios_wechat"><span>iOS 微信</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="android_wechat"><span>安卓微信</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="ios_qq"><span>iOS QQ</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="android_qq"><span>安卓 QQ</span></label>
           </div>
-          <label class="switch" style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.55"><input type="checkbox" id="acct-auth-agree"><span>我已阅读并同意协议，授权程序仅按所选平台点击对应平台按钮与协议勾选框；出现安全验证、新协议或未知遮挡立即停手。</span></label>
+          <label class="switch" style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.55"><input type="checkbox" id="acct-auth-agree"><span>我已阅读并同意协议，授权程序仅按所选平台点击对应平台按钮与协议勾选框（自动点击当前未启用，开启前此授权不会产生任何点击）；出现安全验证、新协议或未知遮挡立即停手。</span></label>
           <div class="row">
             <button class="btn ghost" id="acct-save-platform">仅保存平台</button>
             <button class="btn" id="acct-authorize">确认授权</button>
@@ -856,7 +856,7 @@ function renderAccount() {
   if ($('game-acc-uid')) $('game-acc-uid').textContent = game.account_label || '—';
   if ($('game-acc-platform')) $('game-acc-platform').textContent = platformLabel(game.platform || game.last_platform || auth.authorized_platform);
   const {authOk, preferred} = effectiveGameAuth();
-  if ($('game-acc-session')) $('game-acc-session').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform)) : (auth.click_authorized ? '授权平台与偏好不一致，需重新授权' : '未授权');
+  if ($('game-acc-session')) $('game-acc-session').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform) + '（自动点击未启用）') : (auth.click_authorized ? '授权平台与偏好不一致，需重新授权' : '未授权');
   if ($('game-acc-next')) {
     const gs = String(game.status || '');
     const authed = gs === 'authenticated';
@@ -922,9 +922,10 @@ if ($('acc-clear')) $('acc-clear').onclick = async () => {
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
 if ($('game-acc-login')) $('game-acc-login').onclick = async () => {
+  if (!confirm('登录游戏账号将运行「半自动游戏登录」：程序会进入游戏并停到游戏登录界面，平台选择、协议勾选、手机扫码全部由你本人完成，程序零点击，只判主界面是否连续稳定。继续？')) return;
   try {
-    const r = await postAction('/api/account/game/login', {});
-    if (r.ok) { toast('已进入游戏账号登录流程，请查看运行页'); switchPage('running'); }
+    const r = await postJSON('/api/task/start', {task:'game_manual'});
+    if (r.ok) { toast('已启动半自动游戏登录，请查看运行页'); runStartedAt = Date.now(); switchPage('running'); }
     else toast(await readError(r), true);
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
@@ -936,10 +937,12 @@ if ($('game-acc-reselect')) $('game-acc-reselect').onclick = () => {
   if (first) first.focus();
 };
 if ($('game-acc-relogin')) $('game-acc-relogin').onclick = async () => {
-  if (!confirm('重新登录游戏账号会停止当前运行、清除本机游戏登录确认并保留 START 会话，然后重新检测游戏画面；继续？')) return;
+  if (!confirm('重新登录游戏账号会停止当前运行、清除本机游戏登录确认（保留 START 会话），然后重新跑半自动游戏登录：平台选择、协议勾选、扫码仍由你本人完成，程序零点击。继续？')) return;
   try {
-    const r = await postAction('/api/account/game/relogin', {});
-    if (r.ok) { toast('已发起游戏账号重新登录，请查看运行页'); switchPage('running'); }
+    const cr = await postAction('/api/account/game/clear', {});
+    if (!cr.ok) { toast(await readError(cr), true); return; }
+    const r = await postJSON('/api/task/start', {task:'game_manual'});
+    if (r.ok) { toast('已清除本机确认并启动半自动游戏登录，请查看运行页'); runStartedAt = Date.now(); switchPage('running'); }
     else toast(await readError(r), true);
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
@@ -1061,8 +1064,8 @@ function renderLoginGuide(run, s) {
   if (!hint) {
     const all = raw.toLowerCase();
     if (all.includes('waiting_choice') || all.includes('choice_required')) hint = '请到账号页选择平台并确认一次性授权，程序随后按授权代点平台与协议。';
-    else if (all.includes('applying_platform')) hint = '程序正在点击所选平台并验证选中状态。';
-    else if (all.includes('applying_agreement')) hint = '程序正在勾选协议框并验证已勾选。';
+    else if (all.includes('applying_platform')) hint = '程序正在点击所选平台并验证选中状态（自动点击路径当前保持关闭）。';
+    else if (all.includes('applying_agreement')) hint = '程序正在勾选协议框并验证已勾选（自动点击路径当前保持关闭）。';
     else if (all.includes('qr_waiting') && all.includes('game_login')) hint = '请查看实时画面中的游戏二维码，用本人手机扫码；程序等待并检测主界面。';
     else if (all.includes('qr_waiting') && all.includes('start_login')) hint = '请用本人手机扫描 START 二维码。';
     else if (all.includes('reused')) hint = '已复用有效会话，无需重复扫码。';
@@ -1076,7 +1079,7 @@ function renderLoginGuide(run, s) {
   const platform = gameLogin.selected_platform || gameLogin.platform || game.platform || game.last_platform || null;
   if ($('guide-platform')) $('guide-platform').textContent = platformLabel(platform);
   const authOk = gameLogin.agreement_authorized === true || (!!auth.click_authorized && !!auth.authorized_platform);
-  if ($('guide-auth')) $('guide-auth').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform || platform)) : '未授权';
+  if ($('guide-auth')) $('guide-auth').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform || platform) + '（自动点击未启用）') : '未授权';
   const qrVisible = !!(gameLogin.qr_visible || gameLogin.qr_detected);
   if ($('guide-qr')) $('guide-qr').textContent = qrVisible ? '游戏二维码在实时画面中，请用本人手机扫码' : (allowStartQr(snap.stage, snap.substage) && raw ? 'START 二维码显示在二维码区' : '游戏码只在实时画面中显示，不落盘、不走 /api/qrcode');
   if ($('guide-debug')) $('guide-debug').textContent = snap.manualHint ? ('后端提示：' + snap.manualHint) : '后端只输出固定状态枚举，不输出二维码内容、OCR 原文或凭据。';
