@@ -394,3 +394,54 @@ def test_real_replay_sign_tail_reaches_terminal_already_done(tmp_path: Path) -> 
     assert "retry_failed" not in names, names
     status, reason = mfa_runner._classify(names)
     assert status == "already_done" and reason is None, (status, reason, names)
+
+
+def test_real_replay_sign_done_claim_node_to_terminal_via_override(tmp_path: Path) -> None:
+    """sign done 证据：从中间节点 has_ramen（领取节点）起跑 + 仅改 next 的 override。
+
+    只 override has_ramen.next 指向尾部节点，所有识别都是合成帧上的真实模板命中：
+    has_ramen(click) → check_mouthly_signature_title(click) → back_main_screen_and_stop
+    → check_main_screen_and_stop。_classify 必须判 done（命中领取节点）。
+    注意：这不是 activity 入口的全链回放（入口全链需中文 OCR 等多段界面）。
+    """
+    np, Image = _maafw_imports()
+    import time as _time
+
+    from maa.tasker import Tasker  # noqa: PLC0415
+
+    from engine.mfa.controller import RecordingClickSink, StartCloudCustomController
+    from engine.mfa.runner import _make_node_sink, build_resource
+    from engine.mfa.sources import StaticFrameSource
+
+    f = np.zeros((720, 1280, 3), dtype=np.uint8)
+    _blit(f, Image, "Startup/main_green_masked.png", 0, 0)
+    _blit(f, Image, "Activity/title.png", 500, 400)
+    _blit(f, Image, "Activity/ramen.png", 300, 200)
+    log_dir = tmp_path / "private" / "mfa-log"
+    resource, _actions = build_resource(log_dir)
+    assert resource.override_pipeline(
+        {"has_ramen": {"next": ["check_mouthly_signature_title"]}})
+    ctl = StartCloudCustomController(
+        geometry=_geometry(), frame_source=StaticFrameSource(f),
+        click_sink=RecordingClickSink(1280, 720))
+    assert ctl.set_screenshot_use_raw_size(True)
+    ctl.post_connection().wait()
+    tasker = Tasker()
+    assert tasker.bind(resource, ctl) and tasker.inited
+    sink = _make_node_sink()
+    sid = tasker.add_context_sink(sink)
+    try:
+        job = tasker.post_task("has_ramen")
+        deadline = _time.monotonic() + 25.0
+        while not job.done and _time.monotonic() < deadline:
+            _time.sleep(0.05)
+        assert job.done, "has_ramen 未在超时内结束"
+        names = list(sink.names)
+    finally:
+        if sid is not None:
+            tasker.remove_context_sink(sid)
+    assert "has_ramen" in names, names
+    assert "check_main_screen_and_stop" in names, names
+    assert "retry_failed" not in names, names
+    status, reason = mfa_runner._classify(names)
+    assert status == "done" and reason is None, (status, reason, names)
