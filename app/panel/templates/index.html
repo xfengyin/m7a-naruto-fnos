@@ -239,7 +239,7 @@ a.link{text-decoration:none}
           <div class="msg" id="diag-state" style="margin-top:8px">—</div>
           <div class="notice" style="margin:10px 0 0">这两项是唯一入口；游戏登录检测（自动点击路径）在拿到真机证据前一律零点击停手，不在此处提供入口，避免点了只看到同一拦截。</div>
         </div>
-        <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。<b>游戏账号未登录（看到 mfa_blocked_game_login）时，请先在上方「诊断 · 零点击」里跑一次「半自动游戏登录」，再点完整运行。</b>锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
+        <div class="notice">完整运行固定按「邮箱 → 活跃宝箱 → 月签到 / 一乐拉面」执行。<b>运行被门禁拦住时，运行页会按后端返回的下一步引导给出可点按钮（例如「先运行半自动游戏登录」），点它即可继续，不必自己猜顺序。</b>锚点未验证、登录未确认、启用人工导航或检测到安全验证时会停手，不会穿透点击。</div>
       </section>
 
       <!-- ===== 运行 ===== -->
@@ -350,19 +350,19 @@ a.link{text-decoration:none}
               <button class="btn ghost" id="game-acc-clear">清除游戏登录态</button>
             </div>
             <div class="msg" id="game-acc-msg" style="margin-top:9px"></div>
-            <div class="notice" style="margin:12px 0 0">游戏账号登录依赖有效 START 会话：首次使用或更换平台时确认一次授权，之后按服务端保存的平台与授权配置执行；程序只点击所选平台与协议框，游戏二维码只在运行画面展示，由本人手机扫码；主界面由多特征 OCR + 连续稳定帧自动确认后才标记游戏账号已登录。</div>
+            <div class="notice" style="margin:12px 0 0">游戏账号登录依赖有效 START 会话。当前可用方式是「半自动」：进入游戏后，平台选择、协议勾选、手机扫码全部由你本人在实时画面上完成，程序零点击，只以多特征 OCR + 连续稳定帧自动确认主界面，达标后才标记游戏账号已登录。自动代点路径仍保持关闭（fail-closed），不会替用户勾协议或点平台。</div>
           </div>
         </div>
         <div class="card" id="account-platform-card" style="margin-top:14px">
-          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">平台与一次性授权</h4><span class="badge" id="platform-auth-badge">未检查</span></div>
-          <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">平台偏好保存在后端，下次进入自动回填；回填不等于授权。首次使用、更换平台或撤销后重新启用时，需要明确确认一次授权，之后新运行沿用该配置，随时可撤销。</p>
+          <div class="row between" style="margin-bottom:10px"><h4 style="margin:0">平台偏好与自动点击授权</h4><span class="badge" id="platform-auth-badge">未检查</span></div>
+          <p class="muted" style="margin:0 0 10px;font-size:12.5px;line-height:1.6">平台偏好保存在后端，下次进入自动回填（仅预填，不等于授权）。这里的「自动点击授权」供程序代点平台与协议框使用，当前自动点击路径保持 fail-closed、不会实际点击；本版登录游戏账号请使用上面的半自动路径，由你本人操作。</p>
           <div class="platform-grid" id="account-platform-options">
             <label class="platform-option"><input type="radio" name="acct-platform" value="ios_wechat"><span>iOS 微信</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="android_wechat"><span>安卓微信</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="ios_qq"><span>iOS QQ</span></label>
             <label class="platform-option"><input type="radio" name="acct-platform" value="android_qq"><span>安卓 QQ</span></label>
           </div>
-          <label class="switch" style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.55"><input type="checkbox" id="acct-auth-agree"><span>我已阅读并同意协议，授权程序仅按所选平台点击对应平台按钮与协议勾选框；出现安全验证、新协议或未知遮挡立即停手。</span></label>
+          <label class="switch" style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;line-height:1.55"><input type="checkbox" id="acct-auth-agree"><span>我已阅读并同意协议，授权程序仅按所选平台点击对应平台按钮与协议勾选框（自动点击当前未启用，开启前此授权不会产生任何点击）；出现安全验证、新协议或未知遮挡立即停手。</span></label>
           <div class="row">
             <button class="btn ghost" id="acct-save-platform">仅保存平台</button>
             <button class="btn" id="acct-authorize">确认授权</button>
@@ -462,12 +462,14 @@ const TASK_META = {
   chest: ['活跃宝箱', '领取活跃宝箱'],
   sign: ['月签到 / 一乐拉面', '签到与拉面领取'],
   game_probe: ['采集游戏登录页画面', '零点击：只截一帧存 private/'],
-  game_manual: ['半自动游戏登录', '平台/协议/扫码由本人完成，程序零点击']
+  game_manual: ['半自动游戏登录', '平台/协议/扫码由本人完成，程序零点击'],
+  login: ['仅登录', '只完成 START 登录，不启动游戏或任务']
 };
 const TASK_ORDER = ['mail','chest','sign'];
 const DIAG_CONFIRM = {
   game_probe: '将运行「采集游戏登录页画面」：程序会停掉当前浏览器、重新进入一次游戏，到登录页只截一帧存到私有目录，全程零点击。继续？',
   game_manual: '将运行「半自动游戏登录」：程序会重新进入一次游戏，之后平台、协议勾选、扫码全部由你本人在画面上完成，程序零点击，只判主界面是否连续稳定。登录成功也不会自动开始任务。继续？',
+  login: '将运行「仅登录」：只完成 START 登录，不启动游戏、不跑任务。继续？'
 };
 const PLATFORM_LABELS = {
   ios_wechat: 'iOS 微信',
@@ -750,6 +752,8 @@ function renderDiagnosticState() {
   if (t.phase) parts.push('phase=' + t.phase);
   if (t.reason) parts.push('reason=' + t.reason);
   if (t.login_mode) parts.push('login_mode=' + t.login_mode);
+  else if (RUN && RUN.login_mode) parts.push('login_mode=' + RUN.login_mode);
+  if (RUN && RUN.probe_path) parts.push('probe_path=' + RUN.probe_path);
   if (t.finished_at) parts.push('结束 ' + t.finished_at);
   parts.push('原始枚举不做美化，阻断原因以后端原文为准。');
   if ($('diag-state')) $('diag-state').textContent = parts.join(' · ');
@@ -798,7 +802,13 @@ function renderNextSchedule() {
   el.textContent = (target.getDate() === now.getDate() ? '今天 ' : '明天 ') + jobs[0].time + ' · ' + taskName(jobs[0].task || 'main');
 }
 async function loadRun() {
-  try { const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return; const d = await r.json(); RUN = d.run || null; renderOverview(); renderTasks(); renderRunDetails(RUN, STATUS); }
+  try {
+    const r = await api('/api/run', {cache:'no-store'}); if (!r.ok) return;
+    const d = await r.json(); RUN = d.run || null;
+    const ar = await api('/api/account', {cache:'no-store'});
+    if (ar.ok) ACCOUNT = await ar.json();
+    renderOverview(); renderTasks(); renderRunDetails(RUN, STATUS);
+  }
   catch (e) {}
 }
 function selectedAccountPlatform() {
@@ -846,7 +856,7 @@ function renderAccount() {
   if ($('game-acc-uid')) $('game-acc-uid').textContent = game.account_label || '—';
   if ($('game-acc-platform')) $('game-acc-platform').textContent = platformLabel(game.platform || game.last_platform || auth.authorized_platform);
   const {authOk, preferred} = effectiveGameAuth();
-  if ($('game-acc-session')) $('game-acc-session').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform)) : (auth.click_authorized ? '授权平台与偏好不一致，需重新授权' : '未授权');
+  if ($('game-acc-session')) $('game-acc-session').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform) + '（自动点击未启用）') : (auth.click_authorized ? '授权平台与偏好不一致，需重新授权' : '未授权');
   if ($('game-acc-next')) {
     const gs = String(game.status || '');
     const authed = gs === 'authenticated';
@@ -912,9 +922,10 @@ if ($('acc-clear')) $('acc-clear').onclick = async () => {
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
 if ($('game-acc-login')) $('game-acc-login').onclick = async () => {
+  if (!confirm('登录游戏账号将运行「半自动游戏登录」：程序会进入游戏并停到游戏登录界面，平台选择、协议勾选、手机扫码全部由你本人完成，程序零点击，只判主界面是否连续稳定。继续？')) return;
   try {
-    const r = await postAction('/api/account/game/login', {});
-    if (r.ok) { toast('已进入游戏账号登录流程，请查看运行页'); switchPage('running'); }
+    const r = await postJSON('/api/task/start', {task:'game_manual'});
+    if (r.ok) { toast('已启动半自动游戏登录，请查看运行页'); runStartedAt = Date.now(); switchPage('running'); }
     else toast(await readError(r), true);
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
@@ -926,10 +937,12 @@ if ($('game-acc-reselect')) $('game-acc-reselect').onclick = () => {
   if (first) first.focus();
 };
 if ($('game-acc-relogin')) $('game-acc-relogin').onclick = async () => {
-  if (!confirm('重新登录游戏账号会停止当前运行、清除本机游戏登录确认并保留 START 会话，然后重新检测游戏画面；继续？')) return;
+  if (!confirm('重新登录游戏账号会停止当前运行、清除本机游戏登录确认（保留 START 会话），然后重新跑半自动游戏登录：平台选择、协议勾选、扫码仍由你本人完成，程序零点击。继续？')) return;
   try {
-    const r = await postAction('/api/account/game/relogin', {});
-    if (r.ok) { toast('已发起游戏账号重新登录，请查看运行页'); switchPage('running'); }
+    const cr = await postAction('/api/account/game/clear', {});
+    if (!cr.ok) { toast(await readError(cr), true); return; }
+    const r = await postJSON('/api/task/start', {task:'game_manual'});
+    if (r.ok) { toast('已清除本机确认并启动半自动游戏登录，请查看运行页'); runStartedAt = Date.now(); switchPage('running'); }
     else toast(await readError(r), true);
   } catch (e) { toast('操作失败：' + (e.message || e), true); }
 };
@@ -1051,8 +1064,8 @@ function renderLoginGuide(run, s) {
   if (!hint) {
     const all = raw.toLowerCase();
     if (all.includes('waiting_choice') || all.includes('choice_required')) hint = '请到账号页选择平台并确认一次性授权，程序随后按授权代点平台与协议。';
-    else if (all.includes('applying_platform')) hint = '程序正在点击所选平台并验证选中状态。';
-    else if (all.includes('applying_agreement')) hint = '程序正在勾选协议框并验证已勾选。';
+    else if (all.includes('applying_platform')) hint = '程序正在点击所选平台并验证选中状态（自动点击路径当前保持关闭）。';
+    else if (all.includes('applying_agreement')) hint = '程序正在勾选协议框并验证已勾选（自动点击路径当前保持关闭）。';
     else if (all.includes('qr_waiting') && all.includes('game_login')) hint = '请查看实时画面中的游戏二维码，用本人手机扫码；程序等待并检测主界面。';
     else if (all.includes('qr_waiting') && all.includes('start_login')) hint = '请用本人手机扫描 START 二维码。';
     else if (all.includes('reused')) hint = '已复用有效会话，无需重复扫码。';
@@ -1066,7 +1079,7 @@ function renderLoginGuide(run, s) {
   const platform = gameLogin.selected_platform || gameLogin.platform || game.platform || game.last_platform || null;
   if ($('guide-platform')) $('guide-platform').textContent = platformLabel(platform);
   const authOk = gameLogin.agreement_authorized === true || (!!auth.click_authorized && !!auth.authorized_platform);
-  if ($('guide-auth')) $('guide-auth').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform || platform)) : '未授权';
+  if ($('guide-auth')) $('guide-auth').textContent = authOk ? ('已授权 · ' + platformLabel(auth.authorized_platform || platform) + '（自动点击未启用）') : '未授权';
   const qrVisible = !!(gameLogin.qr_visible || gameLogin.qr_detected);
   if ($('guide-qr')) $('guide-qr').textContent = qrVisible ? '游戏二维码在实时画面中，请用本人手机扫码' : (allowStartQr(snap.stage, snap.substage) && raw ? 'START 二维码显示在二维码区' : '游戏码只在实时画面中显示，不落盘、不走 /api/qrcode');
   if ($('guide-debug')) $('guide-debug').textContent = snap.manualHint ? ('后端提示：' + snap.manualHint) : '后端只输出固定状态枚举，不输出二维码内容、OCR 原文或凭据。';
@@ -1082,15 +1095,32 @@ function renderRunDetails(run, s) {
   }
   const nextStep = $('run-next-step');
   if (nextStep) {
-    const tasks = (run && Array.isArray(run.tasks)) ? run.tasks : [];
-    const codes = tasks.map((x) => String((x && x.reason) || '')).concat([String((run && run.reason) || '')]);
-    const blockedByLogin = codes.some((c) => c === 'mfa_blocked_game_login');
-    if (blockedByLogin) {
+    /* 下一步引导只读后端 next_action（/api/account 的 run.next_action），不在此处写死门禁枚举。 */
+    const accRun = (ACCOUNT && ACCOUNT.run) || {};
+    const action = (accRun.next_action && typeof accRun.next_action === 'object') ? accRun.next_action : null;
+    const blockedReason = accRun.blocked_reason || '';
+    const btn = $('run-next-manual');
+    if (action || blockedReason) {
       nextStep.hidden = false;
-      if ($('run-next-text')) $('run-next-text').textContent = '「完整运行」被游戏登录门禁拦住（mfa_blocked_game_login）：游戏账号还没有通过稳定主界面确认。请先跑一次「半自动游戏登录」，登录成功后再点完整运行。';
-      if ($('run-next-manual')) $('run-next-manual').disabled = !STATUS || !STATUS.installed || !!((STATUS.task || {}).status === 'running') || !!(STATUS && STATUS.collecting);
+      const label = (action && action.label) || '下一步';
+      const hint = (action && action.hint) || '';
+      if ($('run-next-text')) {
+        $('run-next-text').textContent = (blockedReason ? ('被门禁拦住（' + blockedReason + '）：') : '') + label + (hint ? ('。' + hint) : '');
+      }
+      const task = action && action.task ? String(action.task) : '';
+      if (btn) {
+        if (task) {
+          btn.hidden = false;
+          btn.dataset.task = task;
+          btn.textContent = label;
+          btn.disabled = !STATUS || !STATUS.installed || !!((STATUS.task || {}).status === 'running') || !!(STATUS && STATUS.collecting);
+        } else {
+          btn.hidden = true; btn.dataset.task = '';
+        }
+      }
     } else {
       nextStep.hidden = true;
+      if (btn) { btn.hidden = true; btn.dataset.task = ''; }
     }
   }
   renderLoginGuide(run, s);
@@ -1240,7 +1270,7 @@ async function runDiagnostic(id) {
   }
 }
 
-if ($('run-next-manual')) $('run-next-manual').onclick = () => runDiagnostic('game_manual');
+if ($('run-next-manual')) $('run-next-manual').onclick = () => runDiagnostic(($('run-next-manual').dataset || {}).task || 'game_manual');
 if ($('run-full')) $('run-full').onclick = () => runTask('main');
 if ($('tasks-run-all')) $('tasks-run-all').onclick = () => runTask('main');
 if ($('ov-primary')) $('ov-primary').onclick = () => { if (STATUS && STATUS.installed) runTask('main'); else if ($('install-btn')) $('install-btn').click(); };
