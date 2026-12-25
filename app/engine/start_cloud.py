@@ -365,10 +365,18 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
   if(e.tagName!=='IMG' || !e.complete || !e.naturalWidth || !e.naturalHeight) return 'pending';
   const u=new URL(e.currentSrc);
   if(!['https://ssl.ptlogin2.qq.com','https://xui.ptlogin2.qq.com','https://qr.qq.com'].includes(u.origin)
-     || u.pathname!=='/ptqrshow' || r.width<80 || r.width>320 || Math.abs(r.width-r.height)>1) return 'ambiguous';
+     || !['/ptqrshow','/ssl/ptqrshow'].includes(u.pathname)
+     || r.width<80 || r.width>320 || Math.abs(r.width-r.height)>1) return 'ambiguous';
+  // 0.1.27：QQ 二维码页在同一个 QR 容器（span#qr_area）内叠了一层透明的
+  // span.qrlogin_img_out（hover 提示层），会挡住 elementFromPoint；
+  // 只放行这一种同父 sibling 覆盖，其它任何遮挡仍判 ambiguous。
+  function qrHit(h){
+    return h===e || (h!==null && h.parentElement===e.parentElement
+      && h.tagName==='SPAN' && h.classList.contains('qrlogin_img_out'));
+  }
   for(const x of [r.left+1,r.left+r.width/2,r.right-1])
     for(const y of [r.top+1,r.top+r.height/2,r.bottom-1])
-      if(document.elementFromPoint(x,y)!==e) return 'ambiguous';
+      if(!qrHit(document.elementFromPoint(x,y))) return 'ambiguous';
   return [r.x,r.y,r.width,r.height]; })()
 """
     QR_CLIP_JS = _ENTRY_JS + r"""
