@@ -189,11 +189,46 @@ class CdpClickSink:
         return ok
 
 
+class CdpSwipeSink:
+    """MFA 滑动 sink：raw 截图坐标按 dpr → 视口 CSS 坐标，校验 video_rect 后发 CDP 滑动。
+
+    raw 坐标由 `FrameGeometry.map_target_to_source` 反变换得到（与点击同一套映射）；
+    CSS 坐标必须落在 video 元素矩形内，越界/缺矩形/传输失败返回 False（不发事件）。
+    """
+
+    def __init__(self, transport, *, dpr: float = 1.0) -> None:
+        self.transport = transport
+        self.dpr = float(dpr) if dpr and dpr > 0 else 1.0
+        self.points: list[tuple[int, int, int, int, int]] = []
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration: int) -> bool:
+        duration = int(duration)
+        if duration < 0:
+            return False
+        css = (int(round(x1 / self.dpr)), int(round(y1 / self.dpr)),
+               int(round(x2 / self.dpr)), int(round(y2 / self.dpr)))
+        rect_fn = getattr(self.transport, "video_rect", None)
+        rect = rect_fn() if callable(rect_fn) else None
+        if not rect:
+            return False
+        x0, y0, w, h = rect
+        for px, py in ((css[0], css[1]), (css[2], css[3])):
+            if not (x0 <= px <= x0 + w and y0 <= py <= y0 + h):
+                return False
+        transport_swipe = getattr(self.transport, "swipe", None)
+        if not callable(transport_swipe):
+            return False
+        ok = bool(transport_swipe(css[0], css[1], css[2], css[3], duration))
+        if ok:
+            self.points.append((int(x1), int(y1), int(x2), int(y2), duration))
+        return ok
+
+
 class LiveStartCloudController:
-    """组合 CDP 帧源 + 点击 sink 的 MFA 控制器工厂。
+    """组合 CDP 帧源 + 点击/滑动 sink 的 MFA 控制器工厂。
 
     行为与 spike 的 StartCloudCustomController 完全一致（start_app/stop_app/
-    touch_*/key_* 全部拒绝），只是在真机上把帧与点击接到当前 /game/ 页面。
+    touch_*/key_* 全部拒绝），只是在真机上把帧、点击与滑动接到当前 /game/ 页面。
     """
 
     def __new__(cls, *, geometry: FrameGeometry, transport, dpr: float = 1.0, **kwargs):
@@ -201,10 +236,12 @@ class LiveStartCloudController:
 
         frame_source = kwargs.pop("frame_source", None) or CdpFrameSource(transport)
         click_sink = kwargs.pop("click_sink", None) or CdpClickSink(transport, dpr=dpr)
+        swipe_sink = kwargs.pop("swipe_sink", None) or CdpSwipeSink(transport, dpr=dpr)
         return StartCloudCustomController(
             geometry=geometry,
             frame_source=frame_source,
             click_sink=click_sink,
+            swipe_sink=swipe_sink,
             **kwargs,
         )
 

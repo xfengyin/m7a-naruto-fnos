@@ -13,23 +13,27 @@
   `contain` 用 `FrameGeometry.from_video_element`，`fill`/`cover`/未知 → 
   `GeometryUnavailable`（`mfa_geometry_unverified`）；探针不可用时才用
   `DATA/game_login_geometry.json`（`verified: true` 的显式 `content_rect`）兜底，
-  两者矛盾直接阻断；`CdpFrameSource`、`CdpClickSink`（按 dpr 把截图坐标换回视口
-  CSS 坐标）、`SecurityProbe`（低频关键词探针，fail-closed：取帧/OCR 异常抛
-  `SecurityProbeError` → `mfa_task_security_probe_failed` 停手）。
+  两者矛盾直接阻断；`CdpFrameSource`、`CdpClickSink`、`CdpSwipeSink`（按 dpr 把 raw
+  截图坐标换回视口 CSS 坐标、校验 video_rect 后交 CDP 滑动：mousePressed → 分步
+  mouseMoved → mouseReleased）、`SecurityProbe`（低频关键词探针，fail-closed：取帧/
+  OCR 异常抛 `SecurityProbeError` → `mfa_task_security_probe_failed` 停手）。
 - `controller.py`：MaaFramework CustomController 薄适配；`start_app/stop_app`、`touch_*`、
   键盘输入全部拒绝；`click/swipe` 坐标反变换后交给 sink。
 - `sources.py`：离线帧来源（`StaticFrameSource` / `ImageSequenceSource`），只读取
   调用方传入的 private/0700 帧目录；不写帧、不写 OCR 原文。
 - `actions.py`：`StopTaskList` 与安全版 `RetryFailed`（不截图、不写配置）。
-- `runner.py`：`run_tasks(task, *, frame_source, click_sink, log_dir, geometry=None,
-  per_task_ms=600_000, round_ms=1_800_000, security_probe=None)`：
+- `runner.py`：`run_tasks(task, *, frame_source, click_sink, log_dir, swipe_sink=None,
+  geometry=None, per_task_ms=600_000, round_ms=1_800_000, security_probe=None)`：
   - `main` 固定顺序 `mail → chest → sign`；单任务只跑对应一个；
   - `done`/`already_done`：到达成功终止节点（`mail_done` / `check_main_screen_and_stop`）
-    且本轮点击数 ≥1 / =0；未到终止节点、超时或安全词命中 → `blocked`/`failed`，不把
-    「没报错」当成功；
+    且命中领取动作节点（`CLAIM_NODES`）记 `done`，否则记 `already_done`；未到终止节点、
+    超时或安全词命中 → `blocked`/`failed`，不把「没报错」当成功；
+  - `swipe_sink` 默认 `DisabledSwipeSink()`（安全）；pipeline 需要 Swipe 而 sink 被禁用
+    → 明确阻断 `mfa_swipe_sink_unavailable`（不静默失败、不等超时、不落 retry_failed）；
   - 首个 `blocked`/`failed` 立即停手；原因枚举 `mfa_runtime_unavailable`、
     `mfa_assets_missing`、`mfa_geometry_unverified`、`mfa_task_security_check`、
-    `mfa_task_security_probe_failed`、`mfa_task_timeout`、`mfa_task_pipeline_failed`；
+    `mfa_task_security_probe_failed`、`mfa_swipe_sink_unavailable`、`mfa_task_timeout`、
+    `mfa_task_pipeline_failed`；
   - 失败标记优先于成功终局（`retry_failed`/`back_main_screen_failed` → failed）；
     `done`/`already_done` 按是否命中领取动作节点（`CLAIM_NODES`）判定，不按点击数；
   - 每项 `tasks[]` 带 `phase="mfa_task"`；结果带 `started_at`/`finished_at`；

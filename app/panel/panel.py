@@ -273,6 +273,12 @@ NEXT_ACTION = {
         "hint": "游戏画面出现验证码/人机/安全验证提示，程序已停手；请本人在页面上处理后再试，"
                 "程序不会重试或绕过。",
     },
+    "mfa_swipe_sink_unavailable": {
+        "task": None,
+        "label": "滑动操作不可用，已停手",
+        "hint": "任务需要滑动手势，但当前滑动通道被禁用（未执行滑动）；"
+                "请更新到最新版本或重新安装应用后再试。",
+    },
     "mfa_task_security_probe_failed": {
         "task": "main",
         "label": "安全词检测失败，已停手",
