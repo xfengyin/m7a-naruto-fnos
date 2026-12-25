@@ -92,10 +92,25 @@ def test_task_can_reach_success_terminal(task: str) -> None:
 
 def test_classify_failure_marker_beats_success_terminal() -> None:
     """同时出现 retry_failed 与 check_main_screen_and_stop 必须判失败（不得假成功）。"""
-    nodes = ["retry_failed", "check_main_screen_and_stop"]
-    status, reason = mfa_runner._classify(nodes, 1)
+    status, reason = mfa_runner._classify(["retry_failed", "check_main_screen_and_stop"])
     assert status == "failed", f"含失败标记仍判成功: status={status} reason={reason}"
     assert reason == "mfa_task_pipeline_failed"
+
+
+def test_classify_done_vs_already_done_by_claim_node() -> None:
+    """done/already_done 必须按是否命中领取节点判定，不看点击数。"""
+    # 导航节点（liveness_award_undone / activity_entry）不算领取
+    status, reason = mfa_runner._classify(
+        ["liveness_award_undone", "check_main_screen_and_stop"])
+    assert status == "already_done" and reason is None, status
+    # 命中领取节点才算 done
+    status, reason = mfa_runner._classify(
+        ["get_liveness_award_box_1", "check_main_screen_and_stop"])
+    assert status == "done" and reason is None, status
+    status, _ = mfa_runner._classify(["mail_done", "get_mail_award"])
+    assert status == "done"
+    status, _ = mfa_runner._classify(["mail_done"])
+    assert status == "already_done"
 
 
 # ---------------------------------------------------- 顺序 / 停手（伪 Tasker）
@@ -267,3 +282,115 @@ def test_real_replay_mail_terminal_is_already_done(tmp_path: Path) -> None:
     assert task["status"] == "already_done"
     assert task["clicks"] == 0 and result["clicks"] == 0
     assert sink.points == []
+
+
+# ---------------------------------------------------- 真实 maafw 合成帧回放（dot / already_done）
+
+
+def _maafw_imports():
+    pytest.importorskip("maa")
+    np = pytest.importorskip("numpy")
+    Image = pytest.importorskip("PIL.Image")
+    return np, Image
+
+
+def _blit(frame, image, rel, x, y):
+    Image = pytest.importorskip("PIL.Image")
+    np = pytest.importorskip("numpy")
+    with Image.open(RESOURCE_DIR / "image" / rel) as im:
+        t = np.asarray(im.convert("RGB"), dtype=np.uint8)[:, :, ::-1].copy()
+    h = min(t.shape[0], frame.shape[0] - y)
+    w = min(t.shape[1], frame.shape[1] - x)
+    frame[y:y + h, x:x + w] = t[:h, :w]
+
+
+def _chest_frame(*, weekly: bool = False):
+    np, Image = _maafw_imports()
+    f = np.zeros((720, 1280, 3), dtype=np.uint8)
+    _blit(f, Image, "Startup/main_green_masked.png", 0, 0)
+    _blit(f, Image, "SharedNode/award_center_entry.png", 1200, 320)
+    _blit(f, Image, "SharedNode/check_in_daily_award.png", 50, 180)
+    _blit(f, Image, "Liveness_award/box_1_done.png", 450, 520)
+    _blit(f, Image, "Liveness_award/box_2_done.png", 670, 520)
+    _blit(f, Image, "Liveness_award/box_3_done.png", 960, 520)
+    _blit(f, Image, "Liveness_award/box_4_done.png", 1110, 520)
+    if weekly:
+        _blit(f, Image, "Liveness_award/weekly_award_undone.png", 1140, 645)
+        _blit(f, Image, "Liveness_award/confirm_weekly_award.png", 600, 440)
+    return f
+
+
+def test_real_replay_chest_already_done_with_nav_click(tmp_path: Path) -> None:
+    """chest 已领完：只有导航点击（liveness_award_undone）也必须判 already_done。"""
+    np, Image = _maafw_imports()
+    from engine.mfa.controller import RecordingClickSink
+    from engine.mfa.sources import StaticFrameSource
+
+    sink = RecordingClickSink(1280, 720)
+    r = mfa_runner.run_tasks(
+        "chest", geometry=_geometry(), frame_source=StaticFrameSource(_chest_frame()),
+        click_sink=sink, log_dir=tmp_path / "private" / "mfa-log", per_task_ms=15000,
+    )
+    assert r["round"] == "succeeded", r
+    task = r["tasks"][0]
+    assert task["task"] == "chest"
+    assert task["status"] == "already_done", f"导航点击被误判成 done: {task}"
+    assert task["clicks"] >= 1, "确实点击了导航入口"
+    assert r["clicks"] == task["clicks"]
+
+
+def test_real_replay_chest_done_hits_claim_nodes(tmp_path: Path) -> None:
+    """chest 有可领奖励：命中 weekly_liveness_award_undone → done。"""
+    np, Image = _maafw_imports()
+    from engine.mfa.controller import RecordingClickSink
+    from engine.mfa.sources import StaticFrameSource
+
+    r = mfa_runner.run_tasks(
+        "chest", geometry=_geometry(), frame_source=StaticFrameSource(_chest_frame(weekly=True)),
+        click_sink=RecordingClickSink(1280, 720),
+        log_dir=tmp_path / "private" / "mfa-log", per_task_ms=15000,
+    )
+    assert r["round"] == "succeeded", r
+    task = r["tasks"][0]
+    assert task["status"] == "done", task
+    assert task["clicks"] >= 1
+
+
+def test_real_replay_sign_tail_reaches_terminal_already_done(tmp_path: Path) -> None:
+    """sign 尾部合成帧：check_mouthly_signature_title → 成功终止节点，且不判 done。"""
+    np, Image = _maafw_imports()
+    import time as _time
+
+    from maa.tasker import Tasker  # noqa: PLC0415
+
+    from engine.mfa.controller import RecordingClickSink, StartCloudCustomController
+    from engine.mfa.runner import _make_node_sink, build_resource
+    from engine.mfa.sources import StaticFrameSource
+
+    f = np.zeros((720, 1280, 3), dtype=np.uint8)
+    _blit(f, Image, "Startup/main_green_masked.png", 0, 0)
+    _blit(f, Image, "Activity/title.png", 500, 400)
+    resource, _actions = build_resource(tmp_path / "private" / "mfa-log")
+    ctl = StartCloudCustomController(
+        geometry=_geometry(), frame_source=StaticFrameSource(f),
+        click_sink=RecordingClickSink(1280, 720))
+    assert ctl.set_screenshot_use_raw_size(True)
+    ctl.post_connection().wait()
+    tasker = Tasker()
+    assert tasker.bind(resource, ctl) and tasker.inited
+    sink = _make_node_sink()
+    sid = tasker.add_context_sink(sink)
+    try:
+        job = tasker.post_task("check_mouthly_signature_title")
+        deadline = _time.monotonic() + 25.0
+        while not job.done and _time.monotonic() < deadline:
+            _time.sleep(0.05)
+        assert job.done, "sign 尾部节点未在超时内结束"
+        names = list(sink.names)
+    finally:
+        if sid is not None:
+            tasker.remove_context_sink(sid)
+    assert "check_main_screen_and_stop" in names, names
+    assert "retry_failed" not in names, names
+    status, reason = mfa_runner._classify(names)
+    assert status == "already_done" and reason is None, (status, reason, names)
