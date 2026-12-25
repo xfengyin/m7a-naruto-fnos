@@ -170,7 +170,9 @@ jobs:
   test:
     name: Test (pytest)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 0.1.28：新增 028 QA 负控后本 job 实测需 >10 分钟（68% 处触顶被取消），
+    # 放宽到 25 分钟；不放宽任何断言，只放宽超时上限。
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
