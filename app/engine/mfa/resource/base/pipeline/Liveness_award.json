@@ -1,0 +1,437 @@
+{
+  "confirm_weekly_liveness_award": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">确认领取周度500活跃奖励</font>"
+    },
+    "next": [
+      "back_main_screen_and_stop"
+    ],
+    "recognition": "TemplateMatch",
+    "roi": [
+      597,
+      431,
+      91,
+      58
+    ],
+    "template": "Liveness_award/confirm_weekly_award.png"
+  },
+  "get_liveness_award_box_1": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">领取活跃度宝箱</font>"
+    },
+    "method": 10001,
+    "next": [
+      "liveness_award_box_1_done",
+      "get_liveness_award_box_1",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 300,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      437,
+      503,
+      175,
+      138
+    ],
+    "template": [
+      "Liveness_award/award_box_10.png",
+      "Liveness_award/award_box_all.png"
+    ],
+    "threshold": 0.9
+  },
+  "get_liveness_award_box_2": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">领取活跃度宝箱</font>"
+    },
+    "method": 10001,
+    "next": [
+      "liveness_award_box_2_done",
+      "get_liveness_award_box_2",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 300,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      659,
+      503,
+      170,
+      140
+    ],
+    "template": [
+      "Liveness_award/award_box_40.png",
+      "Liveness_award/award_box_all.png"
+    ],
+    "threshold": 0.9
+  },
+  "get_liveness_award_box_3": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">领取活跃度宝箱</font>"
+    },
+    "method": 10001,
+    "next": [
+      "liveness_award_box_3_done",
+      "get_liveness_award_box_3",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 300,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      945,
+      505,
+      160,
+      138
+    ],
+    "template": [
+      "Liveness_award/award_box_80.png",
+      "Liveness_award/award_box_all.png"
+    ],
+    "threshold": 0.9
+  },
+  "get_liveness_award_box_4": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">领取活跃度宝箱</font>"
+    },
+    "method": 10001,
+    "next": [
+      "liveness_award_box_4_done",
+      "get_liveness_award_box_4",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 400,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1098,
+      505,
+      165,
+      138
+    ],
+    "template": [
+      "Liveness_award/award_box_100.png",
+      "Liveness_award/award_box_all.png"
+    ],
+    "threshold": 0.9
+  },
+  "liveness_award": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">进入活跃度宝箱任务</font>"
+    },
+    "next": [
+      "liveness_award_undone",
+      "liveness_award_in_center_enter",
+      "[JumpBack]back_main_screen"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "liveness_award_background": {
+    "action": "Click",
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      271,
+      636,
+      219,
+      83
+    ],
+    "template": "Liveness_award/background.png",
+    "threshold": 0.9
+  },
+  "liveness_award_box_1_done": {
+    "next": [
+      "liveness_award_box_2_done",
+      "liveness_award_box_2_locked",
+      "get_liveness_award_box_2",
+      "[JumpBack]liveness_award_background",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      437,
+      503,
+      175,
+      138
+    ],
+    "template": "Liveness_award/box_1_done.png",
+    "threshold": 0.9
+  },
+  "liveness_award_box_1_locked": {
+    "method": 10001,
+    "next": [
+      "weekly_liveness_award_undone",
+      "weekly_liveness_award_done"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 300,
+    "recognition": "TemplateMatch",
+    "roi": [
+      437,
+      503,
+      175,
+      138
+    ],
+    "template": "Liveness_award/box_1_locked.png",
+    "threshold": 0.95
+  },
+  "liveness_award_box_2_done": {
+    "next": [
+      "liveness_award_box_3_done",
+      "liveness_award_box_3_locked",
+      "get_liveness_award_box_3",
+      "[JumpBack]liveness_award_background",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      659,
+      503,
+      170,
+      140
+    ],
+    "template": "Liveness_award/box_2_done.png",
+    "threshold": 0.9
+  },
+  "liveness_award_box_2_locked": {
+    "method": 10001,
+    "next": [
+      "weekly_liveness_award_undone",
+      "weekly_liveness_award_done"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      659,
+      503,
+      170,
+      140
+    ],
+    "template": "Liveness_award/box_2_locked.png",
+    "threshold": 0.95
+  },
+  "liveness_award_box_3_done": {
+    "next": [
+      "liveness_award_box_4_done",
+      "liveness_award_box_4_locked",
+      "get_liveness_award_box_4",
+      "[JumpBack]liveness_award_background",
+      "[JumpBack]liveness_award_detail"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      945,
+      505,
+      160,
+      138
+    ],
+    "template": "Liveness_award/box_3_done.png",
+    "threshold": 0.9
+  },
+  "liveness_award_box_3_locked": {
+    "method": 10001,
+    "next": [
+      "weekly_liveness_award_undone",
+      "weekly_liveness_award_done"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      945,
+      505,
+      160,
+      138
+    ],
+    "template": "Liveness_award/box_3_locked.png",
+    "threshold": 0.95
+  },
+  "liveness_award_box_4_done": {
+    "next": [
+      "weekly_liveness_award_undone",
+      "weekly_liveness_award_done"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1098,
+      505,
+      165,
+      138
+    ],
+    "template": "Liveness_award/box_4_done.png",
+    "threshold": 0.9
+  },
+  "liveness_award_box_4_locked": {
+    "method": 10001,
+    "next": [
+      "weekly_liveness_award_undone",
+      "weekly_liveness_award_done"
+    ],
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1098,
+      505,
+      165,
+      138
+    ],
+    "template": "Liveness_award/box_4_locked.png",
+    "threshold": 0.95
+  },
+  "liveness_award_detail": {
+    "action": "Click",
+    "expected": "奖励",
+    "next": [
+      "liveness_award_without_detail",
+      "liveness_award_detail"
+    ],
+    "post_delay": 300,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      602,
+      174,
+      74,
+      41
+    ],
+    "target": [
+      279,
+      661,
+      66,
+      34
+    ]
+  },
+  "liveness_award_in_center_enter": {
+    "next": [
+      "liveness_award_box_1_done",
+      "liveness_award_box_1_locked",
+      "get_liveness_award_box_1"
+    ],
+    "post_delay": 300,
+    "post_wait_freezes": 500,
+    "pre_delay": 200,
+    "recognition": "TemplateMatch",
+    "roi": [
+      37,
+      172,
+      130,
+      47
+    ],
+    "template": "SharedNode/check_in_daily_award.png"
+  },
+  "liveness_award_not_in_center_enter": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">奖励中心有奖励没领取</font>"
+    },
+    "next": [
+      "liveness_award_in_center_enter",
+      "liveness_award_not_in_center_enter"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      37,
+      172,
+      130,
+      47
+    ],
+    "template": "SharedNode/check_not_in_daily_award.png"
+  },
+  "liveness_award_undone": {
+    "action": "Click",
+    "green_mask": true,
+    "next": [
+      "liveness_award_in_center_enter",
+      "liveness_award_not_in_center_enter",
+      "liveness_award_undone"
+    ],
+    "post_delay": 200,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1194,
+      314,
+      72,
+      66
+    ],
+    "template": "SharedNode/award_center_entry.png"
+  },
+  "liveness_award_without_detail": {
+    "expected": "奖励",
+    "inverse": true,
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      602,
+      174,
+      74,
+      41
+    ]
+  },
+  "weekly_liveness_award_done": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">周度500活跃奖励不可领取</font>"
+    },
+    "inverse": true,
+    "next": [
+      "back_main_screen_and_stop"
+    ],
+    "recognition": "TemplateMatch",
+    "roi": [
+      1125,
+      633,
+      145,
+      87
+    ],
+    "template": "Liveness_award/weekly_award_undone.png"
+  },
+  "weekly_liveness_award_undone": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">周度500活跃奖励可领取</font>"
+    },
+    "next": [
+      "confirm_weekly_liveness_award",
+      "weekly_liveness_award_undone"
+    ],
+    "post_wait_freezes": 300,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1125,
+      633,
+      145,
+      87
+    ],
+    "template": "Liveness_award/weekly_award_undone.png"
+  }
+}

@@ -1,0 +1,479 @@
+{
+  "back_main_screen": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"darkgray\">尝试返回主界面</font>"
+    },
+    "green_mask": true,
+    "inverse": true,
+    "method": 10001,
+    "next": [
+      "[JumpBack]leave_the_team",
+      "[JumpBack]check_has_x",
+      "[JumpBack]close_notice",
+      "check_main_screen",
+      "[JumpBack]weekly_sign",
+      "[JumpBack]close_chat",
+      "[JumpBack]close_friend_rank",
+      "[JumpBack]direct_hit_quit",
+      "[JumpBack]naruto_club_x",
+      "[JumpBack]text_notice",
+      "[JumpBack]group_notice",
+      "[JumpBack]im_come_back",
+      "[JumpBack]im_come_back_award",
+      "[JumpBack]christmas_stocking",
+      "[JumpBack]level_up"
+    ],
+    "on_error": [
+      "[JumpBack]shut_social_media",
+      "retry_failed"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "template": [
+      "Startup/main_green_masked.png"
+    ],
+    "threshold": 0.9,
+    "timeout": 5000
+  },
+  "back_main_screen_and_stop": {
+    "next": [
+      "[JumpBack]back_main_screen",
+      "check_main_screen_and_stop"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "back_main_screen_failed": {
+    "action": "Custom",
+    "custom_action": "StopTaskList",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"tomato\">尝试返回主界面失败!任务中断!</font>"
+    },
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "check_has_x": {
+    "action": "Click",
+    "any_of": [
+      {
+        "green_mask": true,
+        "recognition": "TemplateMatch",
+        "roi": [
+          610,
+          0,
+          670,
+          229
+        ],
+        "sub_name": "big_x",
+        "template": "SharedNode/big_x.png",
+        "threshold": 0.6
+      },
+      {
+        "green_mask": true,
+        "recognition": "TemplateMatch",
+        "roi": [
+          610,
+          0,
+          670,
+          229
+        ],
+        "sub_name": "announcement_x",
+        "template": "SharedNode/green_masked_x.png",
+        "threshold": 0.6
+      },
+      {
+        "green_mask": true,
+        "recognition": "TemplateMatch",
+        "roi": [
+          610,
+          0,
+          670,
+          229
+        ],
+        "sub_name": "right_top_x",
+        "template": "SharedNode/x_right_top.png",
+        "threshold": 0.6
+      },
+      {
+        "green_mask": true,
+        "recognition": "TemplateMatch",
+        "roi": [
+          610,
+          0,
+          670,
+          229
+        ],
+        "sub_name": "masked_x",
+        "template": "SharedNode/mask_x.png",
+        "threshold": 0.68
+      },
+      {
+        "green_mask": true,
+        "recognition": "TemplateMatch",
+        "roi": [
+          610,
+          0,
+          670,
+          229
+        ],
+        "sub_name": "advanture_x",
+        "template": "SharedNode/advanture_x.png",
+        "threshold": 0.68
+      }
+    ],
+    "max_hit": 35,
+    "post_delay": 200,
+    "post_wait_freezes": 500,
+    "pre_delay": 0,
+    "recognition": "Or"
+  },
+  "check_main_screen": {
+    "green_mask": true,
+    "method": 10001,
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "template": [
+      "Startup/main_green_masked.png"
+    ],
+    "threshold": 0.9
+  },
+  "check_main_screen_and_stop": {
+    "action": "StopTask",
+    "green_mask": true,
+    "method": 10001,
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "template": [
+      "Startup/main_green_masked.png"
+    ],
+    "threshold": 0.9
+  },
+  "christmas_stocking": {
+    "action": "Click",
+    "enabled": false,
+    "recognition": "TemplateMatch",
+    "template": "SharedNode/christmas_stocking.png"
+  },
+  "click_ensure_close": {
+    "action": {
+      "type": "Click"
+    },
+    "recognition": {
+      "param": {
+        "expected": "确定",
+        "roi": [
+          455,
+          441,
+          111,
+          51
+        ]
+      },
+      "type": "OCR"
+    }
+  },
+  "close_chat": {
+    "action": "Click",
+    "recognition": "TemplateMatch",
+    "roi": [
+      807,
+      295,
+      53,
+      104
+    ],
+    "template": "SharedNode/chat_close_button.png"
+  },
+  "close_friend_rank": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">关闭好友排名</font>"
+    },
+    "recognition": "TemplateMatch",
+    "roi": [
+      738,
+      629,
+      93,
+      56
+    ],
+    "template": "Startup/friend_rank.png"
+  },
+  "close_notice": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "关闭气泡弹窗"
+    },
+    "next": [
+      "ensure_to_close",
+      "close_notice",
+      "back_main_screen"
+    ],
+    "on_error": "check_main_screen",
+    "post_delay": 800,
+    "pre_delay": 0,
+    "recognition": {
+      "param": {
+        "roi": [
+          180,
+          123,
+          905,
+          325
+        ],
+        "template": "SharedNode/notice_x.png",
+        "threshold": 0.85
+      },
+      "type": "TemplateMatch"
+    },
+    "timeout": 4000
+  },
+  "confirm_tip": {
+    "action": "Click",
+    "post_delay": 0,
+    "post_wait_freezes": 500,
+    "pre_delay": 0,
+    "recognition": "TemplateMatch",
+    "roi": [
+      483,
+      367,
+      308,
+      153
+    ],
+    "template": "SharedNode/confirm.png"
+  },
+  "direct_hit_quit": {
+    "$doc": "点击任意地方退出",
+    "action": "Click",
+    "expected": [
+      "点击"
+    ],
+    "post_wait_freezes": 500,
+    "recognition": "OCR",
+    "roi": [
+      480,
+      572,
+      316,
+      135
+    ]
+  },
+  "ensure_to_close": {
+    "action": {
+      "param": {
+        "target": [
+          554,
+          390,
+          26,
+          27
+        ]
+      },
+      "type": "Click"
+    },
+    "next": "click_ensure_close",
+    "recognition": {
+      "param": {
+        "expected": "关闭所有",
+        "roi": [
+          593,
+          381,
+          151,
+          44
+        ]
+      },
+      "type": "OCR"
+    }
+  },
+  "group_notice": {
+    "action": "Click",
+    "any_of": [
+      {
+        "expected": [
+          "组织争霸",
+          "开赛了"
+        ],
+        "recognition": "OCR",
+        "roi": [
+          548,
+          340,
+          483,
+          56
+        ],
+        "sub_name": "group_domination_notice"
+      }
+    ],
+    "post_delay": 500,
+    "pre_delay": 0,
+    "recognition": "Or",
+    "target": [
+      1205,
+      32,
+      39,
+      34
+    ]
+  },
+  "im_come_back": {
+    "action": "Click",
+    "expected": "我回来了",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">点击我回来了</font>"
+    },
+    "next": [
+      "im_come_back_award"
+    ],
+    "recognition": "OCR",
+    "roi": [
+      496,
+      560,
+      324,
+      160
+    ],
+    "timeout": 3000
+  },
+  "im_come_back_award": {
+    "action": "Click",
+    "expected": "领取礼物",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">点击领取礼物</font>"
+    },
+    "recognition": "OCR",
+    "roi": [
+      470,
+      441,
+      351,
+      191
+    ]
+  },
+  "leave_the_team": {
+    "expected": [
+      "离开队伍"
+    ],
+    "focus": {
+      "Node.Action.Starting": "<font color=\"darkgray\">离开当前队伍</font>"
+    },
+    "next": [
+      "confirm_tip",
+      "team_dash_without_confirm_tip"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      426,
+      267,
+      420,
+      111
+    ]
+  },
+  "level_up": {
+    "action": "Click",
+    "expected": [
+      "等级达到"
+    ],
+    "focus": {
+      "Node.Action.Starting": "<font color=\"darkgray\">游戏等级提升</font>"
+    },
+    "post_delay": 0,
+    "post_wait_freezes": 200,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      49,
+      348,
+      1123,
+      333
+    ]
+  },
+  "naruto_club_x": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">关闭情报社</font>"
+    },
+    "post_delay": 1000,
+    "recognition": "TemplateMatch",
+    "roi": [
+      1142,
+      0,
+      77,
+      58
+    ],
+    "template": "Naruto_club/close_club_button.png"
+  },
+  "retry_failed": {
+    "focus": {
+      "Node.Action.Starting": "<font color=\"tomato\">超过重试次数!返回主页并结束任务</font>"
+    },
+    "next": [
+      "try_back_main_screen",
+      "back_main_screen_failed"
+    ],
+    "post_delay": 0,
+    "pre_delay": 0
+  },
+  "team_dash_without_confirm_tip": {
+    "expected": [
+      "确定"
+    ],
+    "inverse": true,
+    "post_delay": 0,
+    "pre_delay": 0,
+    "recognition": "OCR",
+    "roi": [
+      535,
+      418,
+      205,
+      74
+    ]
+  },
+  "text_notice": {
+    "action": "Click",
+    "any_of": [
+      {
+        "expected": [
+          "下一步"
+        ],
+        "recognition": "OCR",
+        "roi": [
+          349,
+          497,
+          640,
+          222
+        ],
+        "sub_name": "next_step"
+      },
+      {
+        "expected": [
+          "点击继续"
+        ],
+        "recognition": "OCR",
+        "roi": [
+          1037,
+          19,
+          172,
+          59
+        ],
+        "sub_name": "seasonal_mission_notice"
+      }
+    ],
+    "recognition": "Or"
+  },
+  "try_back_main_screen": {
+    "action": "Custom",
+    "custom_action": "RetryFailed",
+    "max_hit": 1,
+    "next": "back_main_screen_and_stop"
+  },
+  "weekly_sign": {
+    "action": "Click",
+    "focus": {
+      "Node.Action.Starting": "<font color=\"DeepSkyBlue\">进行周度签到</font>"
+    },
+    "post_wait_freezes": 100,
+    "recognition": "TemplateMatch",
+    "roi": [
+      533,
+      555,
+      217,
+      96
+    ],
+    "template": "SharedNode/weekly_sign.png"
+  }
+}

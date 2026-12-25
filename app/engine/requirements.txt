@@ -4,3 +4,5 @@ requests>=2.31
 Pillow>=10.0
 rapidocr-onnxruntime>=1.3
 psutil>=5.9
+# MFA 三任务执行层（MaaFramework 5.15，LGPL-3.0；安装期 uv 装进 .venv）
+maafw==5.15.0

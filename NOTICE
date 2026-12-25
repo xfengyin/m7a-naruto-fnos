@@ -27,9 +27,11 @@ GNU AFFERO GENERAL PUBLIC LICENSE v3（AGPL-3.0）分发。
    复用部分按 AGPL-3.0 条款随本仓库分发。
 
 4. MaaAutoNaruto / duorua/narutomobile 任务 pipeline 与模板闭包（AGPL-3.0）
-   `app/engine/mfa_spike` 复用 `mail` 任务的裁剪 pipeline/模板（上游提交
+   `app/engine/mfa` 复用三任务闭包（`mail` / `liveness_award`→chest / `activity`→sign，
+   含 `Naruto_club`、`SharedNode`）的裁剪 pipeline/模板（上游提交
    4c70577f69d8f1c1aff216477a90b0a71a1f0c63），逐文件清单见该目录 UPSTREAM_FILES.json
-   与 UPSTREAM.md；未复用其图标/公告素材、Android/Windows 前端或 Startup 自动流程。
+   与 UPSTREAM.md；未复用其图标/公告素材、Android/Windows 前端或 Startup 自动流程，
+   并裁掉 sign 之后的上游商店领铜币分支。
 
 5. MaaFramework 5.15.0（LGPL-3.0）
    MFA 任务引擎 Python 依赖；版权归 MaaFramework 作者与贡献者所有。

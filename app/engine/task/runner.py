@@ -107,6 +107,7 @@ def surface_run(data_dir: Path, result: dict) -> None:
         "clicks": result.get("clicks", 0),
         "login_mode": result.get("login_mode"),
         "probe_path": result.get("probe_path"),
+        "frame_geometry": result.get("frame_geometry"),
         "tasks": result.get("tasks", []),
         "started_at": result.get("started_at"),
         "finished_at": result.get("finished_at"),
@@ -117,6 +118,41 @@ def surface_run(data_dir: Path, result: dict) -> None:
     (runs / f"{run_id}.json").write_text(
         json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8"
     )
+
+
+def _run_mfa_task_layer(data_dir: Path, task: str) -> dict:
+    """MFA 三任务执行层：门禁放行后由 runner 调用；任何失败给固定原因，不降级旧锚点。"""
+    def blocked(reason: str) -> dict:
+        return {"round": ROUND_BLOCKED, "clicks": 0,
+                "tasks": [{"task": task, "status": "blocked",
+                           "phase": "mfa_execute", "reason": reason}]}
+
+    try:
+        from engine.mfa import live  # noqa: PLC0415
+        from engine.mfa.runner import run_tasks  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        return blocked("mfa_runtime_unavailable")
+    try:
+        transport = live.create_transport()
+        geometry, dpr = live.probe_view(transport)
+    except live.GeometryUnavailable:
+        return blocked("mfa_geometry_unverified")
+    except Exception:  # noqa: BLE001
+        return blocked("mfa_geometry_unverified")
+    log_dir = data_dir / "private" / ("mfa-log-" + _run_id())
+    try:
+        result = run_tasks(
+            task,
+            geometry=geometry,
+            frame_source=live.CdpFrameSource(transport),
+            click_sink=live.CdpClickSink(transport, dpr=dpr),
+            log_dir=log_dir,
+            security_probe=live.SecurityProbe(transport),
+        )
+    except Exception:  # noqa: BLE001
+        return blocked("mfa_task_pipeline_failed")
+    result["frame_geometry"] = {**geometry.to_dict(), "dpr": dpr, "fit": "contain"}
+    return result
 
 
 def main() -> int:
@@ -332,6 +368,24 @@ def main() -> int:
                 }
                 surface_run(data_dir, result)
                 return 3
+            # 门禁放行：默认走 MFA 三任务执行层；NARUTO_TASK_ENGINE=legacy 才回退旧 RoundFlow。
+            if os.environ.get("NARUTO_TASK_ENGINE", "").strip().lower() != "legacy":
+                result = _run_mfa_task_layer(data_dir, task)
+                result["date"] = _date.today().isoformat()
+                result["login_mode"] = "auto"
+                (data_dir / "task_result.json").write_text(
+                    json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                surface_run(data_dir, result)
+                for tr in result.get("tasks", []):
+                    if tr.get("status") == "blocked":
+                        print("BLOCKED: %s" % (tr.get("reason") or "blocked"))
+                print(f"round={result['round']} clicks={result['clicks']} "
+                      f"tasks={[t['status'] for t in result['tasks']]}")
+                if result["round"] == ROUND_SUCCEEDED:
+                    return 0
+                if result["round"] == ROUND_BLOCKED:
+                    return 3
+                return 1
     detector = RapidOcrDetector(frame_provider=executor.frame_provider()) if (
         os.environ.get("NARUTO_EXECUTOR") == "1" and hasattr(executor, "frame_provider")
     ) else NullDetector()

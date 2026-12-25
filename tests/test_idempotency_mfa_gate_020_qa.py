@@ -219,7 +219,8 @@ def test_mfa_gate_blocks_until_both_gates_and_stable_main_screen() -> None:
         (dict(start_login_ok=True, game_login_ok=True, main_screen_stable=True,
               security=False, screen="unknown"), "mfa_blocked_screen_unknown"),
         (dict(start_login_ok=True, game_login_ok=True, main_screen_stable=True,
-              security=False, screen="main_screen", task="chest"), "mfa_task_pending_real_device"),
+              security=False, screen="main_screen", task="unknown_task"),
+         "mfa_task_pending_real_device"),
         (dict(start_login_ok=True, game_login_ok=True, main_screen_stable=True,
               security=False, screen="main_screen", legacy_anchor_mode=True),
          "mfa_legacy_anchor_mixed"),
@@ -231,6 +232,11 @@ def test_mfa_gate_blocks_until_both_gates_and_stable_main_screen() -> None:
     ok, reason = can_start(start_login_ok=True, game_login_ok=True, main_screen_stable=True,
                            security=False, screen="main_screen", task="mail")
     assert ok is True and reason == "mfa_mail_entry_offline_only", (ok, reason)
+    for mfa_task in ("chest", "sign", "main"):
+        ok, reason = can_start(start_login_ok=True, game_login_ok=True,
+                               main_screen_stable=True, security=False,
+                               screen="main_screen", task=mfa_task)
+        assert ok is True and reason == "mfa_tasks_offline_replay", (mfa_task, ok, reason)
 
 
 def test_security_has_priority_over_gate_reasons() -> None:

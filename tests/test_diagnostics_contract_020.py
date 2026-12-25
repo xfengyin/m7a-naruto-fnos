@@ -240,3 +240,16 @@ def test_surface_run_records_login_mode_and_probe_path(tmp_path: Path) -> None:
     assert record["login_mode"] == "manual"
     assert record["probe_path"] == str(probe)
     assert record["clicks"] == 0
+
+
+def test_next_action_covers_new_mfa_runner_reasons(tmp_path, monkeypatch) -> None:
+    panel = _load_panel(tmp_path, monkeypatch)
+    for reason in ("mfa_runtime_unavailable", "mfa_assets_missing",
+                   "mfa_geometry_unverified", "mfa_task_security_check",
+                   "mfa_task_timeout", "mfa_task_pipeline_failed"):
+        action = panel.next_action(reason)
+        assert action is not None, reason
+        assert action["label"] and action["hint"], reason
+    assert panel.next_action("mfa_geometry_unverified")["task"] is None
+    assert panel.next_action("mfa_task_timeout")["task"] == "main"
+    assert panel.next_action("mfa_task_pipeline_failed")["task"] == "main"
