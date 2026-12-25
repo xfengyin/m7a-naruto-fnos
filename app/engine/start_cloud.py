@@ -153,6 +153,8 @@ class StartCloudController:
         self._login_block: str | None = None
         self._dialog_root: Any = None
         self.login_state = 'unknown'
+        # 本轮进闸时是否已登录（复用既有会话）；由 executor 在确认后置真并刷新快照。
+        self.login_reused = False
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
         self._log = log or (lambda msg: print(
             "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
@@ -704,11 +706,14 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             'login_unconfirmed': 'checking',
             'blocked_by_overlay': 'blocked',
         }
-        status = mapping.get(state if isinstance(state, str) or state is True else None,
-                             'blocked' if self.login_block else 'unknown')
+        # bool 与 str 都是合法状态键；旧写法 `or state is True` 把 False 丢了，
+        # signed_out 永远写不出来（面板只会显示「待核验」）。
+        key = state if isinstance(state, (str, bool)) else None
+        status = mapping.get(key, 'blocked' if self.login_block else 'unknown')
         snapshot = {
             'status': status,
-            'reused': False,
+            # 只有本轮真实探测到「进闸即已登录」才为真；未登录/阻断一律 False。
+            'reused': bool(getattr(self, 'login_reused', False)) and status == 'logged_in',
             'reason': self.login_block,
             'checked_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
         }
@@ -722,6 +727,11 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             os.chmod(path, 0o600)
         except OSError:
             pass
+
+    def note_login_reused(self) -> None:
+        """本轮进闸时已登录（复用既有会话）：置标记并立刻刷新快照，供面板判定。"""
+        self.login_reused = True
+        self._record_session_state(True)
 
     def login_pending(self) -> bool:
         """登录身份已成立但已知登录弹层仍在，仅用于关闭弹层前的放行探测。"""

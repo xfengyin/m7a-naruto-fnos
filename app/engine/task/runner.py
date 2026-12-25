@@ -151,6 +151,7 @@ def main() -> int:
                 "date": _date.today().isoformat(),
                 "round": ROUND_BLOCKED,
                 "clicks": 0,
+                "login_mode": "auto",
                 "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
             }
             surface_run(data_dir, result)
@@ -163,6 +164,7 @@ def main() -> int:
                 "date": _date.today().isoformat(),
                 "round": ROUND_SUCCEEDED,
                 "clicks": 0,
+                "login_mode": "auto",
                 "tasks": [{"task": "login", "status": "succeeded"}],
             }
             surface_run(data_dir, result)
@@ -178,6 +180,7 @@ def main() -> int:
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
+                    "login_mode": "auto",
                     "tasks": [{"task": task, "status": "blocked", "phase": phase, "reason": failure}],
                 }
                 surface_run(data_dir, result)
@@ -323,6 +326,7 @@ def main() -> int:
                     "date": _date.today().isoformat(),
                     "round": ROUND_BLOCKED,
                     "clicks": 0,
+                    "login_mode": "auto",
                     "tasks": [{"task": task, "status": "blocked",
                                "phase": "mfa_gate", "reason": gate_reason}],
                 }
@@ -345,6 +349,8 @@ def main() -> int:
 
     selected = _ORDER if task == "main" else (task,)
     result = flow.run_round(_date.today().isoformat(), tasks=selected)
+    # 自动路径（main/mail/chest/sign）的运行记录同样必须带 login_mode，供审计对账。
+    result["login_mode"] = "auto"
     (data_dir / "task_result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
