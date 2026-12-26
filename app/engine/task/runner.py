@@ -123,7 +123,7 @@ def surface_run(data_dir: Path, result: dict, *, run_id: str | None = None) -> N
     for key in ("phase", "stage", "substage", "qr_issued", "qr_count",
                 "qr_expired", "qr_refresh_clicked",
                 "queue_position", "queue_waited_s", "queue_requeues", "queue_stalled",
-                "queue_requeue_failures"):
+                "queue_requeue_failures", "queue_session_expired"):
         if key in result:
             record[key] = result[key]
     (runs / "active.json").write_text(
@@ -245,6 +245,7 @@ def main() -> int:
         snap["queue_stalled"] = bool(getattr(ctl, "queue_stalled", False))
         # 0.1.29：回页失败计数（独立于点启动配额）。
         snap["queue_requeue_failures"] = int(getattr(ctl, "queue_requeue_failures", 0) or 0)
+        snap["queue_session_expired"] = bool(getattr(ctl, "queue_session_expired", False))
         surface_run(data_dir, {**snap, "round": "running"}, run_id=run_id)
 
     # 真实执行器（NARUTO_EXECUTOR=1）：先过登录闸出码等扫码（人工），会话就绪再跑任务
@@ -309,6 +310,7 @@ def main() -> int:
                     "queue_requeues": int(getattr(ctl, "queue_requeues", 0) or 0),
                     "queue_stalled": bool(getattr(ctl, "queue_stalled", False)),
                     "queue_requeue_failures": int(getattr(ctl, "queue_requeue_failures", 0) or 0),
+                    "queue_session_expired": bool(getattr(ctl, "queue_session_expired", False)),
                 }
                 surface_run(data_dir, result, run_id=run_id)
                 return 3

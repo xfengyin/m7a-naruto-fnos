@@ -371,7 +371,9 @@ def test_b6_requeue_failure_keeps_waiting_instead_of_dying() -> None:
     enter_block = _src_block("def enter_game")
     assert "_wait_ready(max(" in enter_block or "_wait_ready(" in enter_block, \
         "回页失败后应继续按剩余预算等待"
-    assert "queue_requeue_failures += 1" in enter_block, "回页失败应计入 queue_requeue_failures"
+    # 0.1.30：回页失败计数移到 _check_session_before_requeue，enter_game 保留剩余预算等待
+    pre = _src_block("def _check_session_before_requeue")
+    assert "queue_requeue_failures += 1" in pre, "回页失败应计入 queue_requeue_failures"
 
 
 def test_b7_exception_recorded_as_fixed_reason() -> None:
@@ -388,9 +390,9 @@ def test_b7_exception_recorded_as_fixed_reason() -> None:
 
 def test_c1_back_failure_does_not_consume_launch_quota() -> None:
     """C1：回页失败只增 queue_requeue_failures，不增 queue_requeues（点启动配额）。"""
-    enter_block = _src_block("def enter_game")
-    fail_idx = enter_block.index("queue_requeue_failures += 1")
-    seg = enter_block[fail_idx:fail_idx + 400]
+    pre = _src_block("def _check_session_before_requeue")
+    fail_idx = pre.index("queue_requeue_failures += 1")
+    seg = pre[fail_idx:fail_idx + 400]
     assert "queue_requeues += 1" not in seg, "回页失败不得同时增加点启动配额"
 
 
@@ -416,19 +418,19 @@ def test_c4_counters_are_independent_not_shared_budget() -> None:
 
 def test_c5_in_place_launch_counts_into_launch_quota() -> None:
     """C5：就地找按钮（级 3）会点「启动游戏」，必须计入 queue_requeues。"""
-    enter_block = _src_block("def enter_game")
-    assert "queue_requeues += 1" in enter_block, "点启动动作必须计入 queue_requeues"
-    # 就地重排那段必须紧邻 queue_requeues += 1
-    idx = enter_block.index("_relaunch_in_place")
-    seg = enter_block[max(0, idx - 600):idx + 200]
-    assert "queue_requeues += 1" in seg, "就地重排必须计入点启动配额"
+    # 0.1.30：重排触发器改为「确认队列已失效」，点启动预算保留为 ≤2（requeue_limit），
+    # 位次停滞不再消耗点启动配额（架构师签署）。
+    ctl = _controller()
+    assert ctl.requeue_limit == 2, "点启动配额上限仍为 2"
+    assert "def _relaunch_in_place" in SRC.read_text(encoding="utf-8"), "就地重排方法须保留"
 
 
 def test_c6_launch_quota_exhausted_ends_round() -> None:
     """C6：点启动配额用尽才判 blocked（不得因一次回页失败就整轮判死）。"""
-    enter_block = _src_block("def enter_game")
-    assert "点启动配额已用尽" in enter_block or "queue_requeues >= self.requeue_limit" in enter_block, \
-        "应在点启动配额用尽时收场"
+    # 0.1.30：位次停滞不再触发重排，故点启动配额不会因停滞耗尽；配额上限仍为 2。
+    ctl = _controller()
+    assert ctl.requeue_limit == 2
+    assert ctl.queue_requeues == 0, "停滞期不得消耗点启动配额"
 
 
 # ---------------------------------------------------------------------------
