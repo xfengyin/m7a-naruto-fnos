@@ -33,6 +33,7 @@ def start_failure(executor: Any, *, login: bool = False) -> tuple[str, str]:
     if reason not in (*StartCloudController._TARGET_FAILURES, 'login_timeout', 'login_probe_failed',
                       'oauth_frame_failed', 'oauth_security_probe_failed', 'qr_probe_failed', 'qr_capture_failed',
                       'qr_invalidate_failed', 'qr_expired', 'queue_stalled', 'queue_requeue_failed',
+                      'start_session_expired',
                       'blocked_by_overlay', 'no_driver', 'no_button', 'navigation_failed',
                       'button_probe_failed', 'hit_probe_failed', 'click_error', 'window_probe_failed',
                       'no_window_unknown', 'no_window_with_modal', 'queue_timeout', 'ready_timeout', 'ready_probe_failed'):

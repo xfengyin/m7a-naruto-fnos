@@ -256,8 +256,8 @@ def test_queue_position_recorded(tmp_path: Path) -> None:
     assert ctl.queue_waited_s >= 0
 
 
-def test_enter_game_requeue_limit_two(tmp_path: Path) -> None:
-    """整轮重排上限 2 次；超限判 blocked（reason=queue_stalled）。"""
+def test_enter_game_stall_keeps_queue_without_requeue(tmp_path: Path) -> None:
+    """0.1.30（架构师签署）：位次停滞降级为诊断字段，不再触发回页重排、不点启动。"""
     ctl = _controller(tmp_path, _FakeDriver())
     ctl.last_enter = {"phase": "pre_click", "reason": "pending", "ok": False, "queue": None}
     ctl._safe_handles = lambda: {"h1"}
@@ -269,15 +269,16 @@ def test_enter_game_requeue_limit_two(tmp_path: Path) -> None:
     ctl._dispatch_click = lambda x, y: None
     ctl._switch_to_game_window = lambda h: True
     ctl._dump_window_failure = lambda h: False
-    # 0.1.29：_back_to_detail_page 返回 (成功, 失败原因枚举)
     ctl._back_to_detail_page = lambda h: (True, None)
     ctl._wait_ready = lambda rt: ('stalled', {'position': 3})
     ctl._log = lambda m: None
     ctl._enter_polls = 1
     ctl.requeue_limit = 2
     assert ctl.enter_game(timeout=1, ready_timeout=1) is False
-    assert ctl.queue_requeues == 2, "重排次数应为整轮上限 2"
-    assert ctl.last_enter["reason"] == "queue_stalled"
+    assert ctl.queue_requeues == 0, "位次停滞不得触发重排（保队列优先）"
+    assert ctl.queue_stalled is True, "停滞仅记诊断字段"
+    assert ctl.queue_session_expired is True, "记保队列状态"
+    assert ctl.last_enter.get("reason") in ("queue_timeout", "ready_timeout")
 
 
 def test_enter_game_no_requeue_when_queue_advancing(tmp_path: Path) -> None:

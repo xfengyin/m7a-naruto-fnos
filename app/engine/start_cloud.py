@@ -170,6 +170,8 @@ class StartCloudController:
         self.requeue_limit = 2
         self.requeue_failure_limit = 2
         self._detail_handle: str | None = None
+        # 0.1.30：会话快照显示已退出但队列仍活（保队列优先，不回页不重排）。
+        self.queue_session_expired = False
         self.progress_callback: Any = None
         # 本轮进闸时是否已登录（复用既有会话）；由 executor 在确认后置真并刷新快照。
         self.login_reused = False
@@ -981,9 +983,17 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
         return not self.login_block
 
     def _login_ready_for_action(self) -> bool:
-        """启动前放行：严格登录态；仅当唯一残留为已知登录弹层时先按既有规则关闭。"""
+        """启动前放行：严格登录态；仅当唯一残留为已知登录弹层时先按既有规则关闭。
+
+        0.1.30：login_ok() 判 False（signed_out）→ 拆出独立原因 start_session_expired，
+        不再折叠进通用的 login_unconfirmed（架构师裁定：面板须能区分「需重新扫码」与
+        「页面加载中」）。
+        """
         if self.login_ok():
             return True
+        if self.login_state == 'signed_out':
+            self.last_enter['reason'] = 'start_session_expired'
+            return False
         if self.login_state == 'blocked_by_overlay' and self.login_pending():
             if self.close_login_dialog():
                 return self.login_ok()
@@ -1213,67 +1223,26 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
             self.last_enter['reason'] = self.login_block or 'login_unconfirmed'
             return False
         # 0.1.29：整轮共享的等待截止时间（重排失败后按**剩余预算**继续等，不立刻判死）。
+        # 0.1.30：本轮是否处于「会话快照显示已退出、但队列仍活」的保队列状态。
+        self.queue_session_expired = False
         round_deadline = time.monotonic() + ready_timeout
         while True:
             if not self._launch_once(timeout, handles_before, detail_handle):
-                return False
-            remaining = max(1.0, round_deadline - time.monotonic())
-            state, queue = self._wait_ready(remaining)
-            if state == 'ready':
-                return True
-            if state == 'blocked':
-                # 安全验证/异常：原因已写入 last_enter（security_check 等），不得覆盖。
-                return False
-            if state == 'stalled':
-                if self.queue_requeues >= self.requeue_limit:
-                    self.last_enter["reason"] = "queue_stalled"
-                    self._log("[enter] 排队停滞且点启动次数已用尽（%d/%d），本轮判 blocked"
-                              % (self.queue_requeues, self.requeue_limit))
+                # 0.1.30：按失败类别分流——
+                # 会话级事实（start_session_expired / security_check）立即收场；
+                # 只有「重排/回页场景」（queue_requeues > 0 或 queue_requeue_failures > 0）
+                # 的导航/按钮类失败才按剩余预算继续等；首次启动 no_button 等失败
+                # 须立即收场（tests/test_enter_retry_018.py 钉死 fast-fail 语义）。
+                reason = self.last_enter.get("reason") if self.last_enter else None
+                if reason in ('start_session_expired', 'security_check',
+                              'login_probe_failed', 'oauth_security_probe_failed'):
                     return False
-                self.queue_requeues += 1
-                self.queue_stalled = True
-                self._log("[enter] 排队停滞，准备重排（第 %d/%d 次点启动）" % (
-                    self.queue_requeues, self.requeue_limit))
-                # 0.1.29：重排前幂等关掉**我们自己的** START 登录弹层（仅 _dialog_open 为真时）。
-                self._close_own_login_dialog()
-                ok, back_reason = self._back_to_detail_page(detail_handle)
-                if ok:
-                    detail_handle = self._detail_handle or detail_handle
-                    continue
-                # 回页失败：只增 queue_requeue_failures，**不消耗点启动配额**（架构师裁定）。
-                self.queue_requeue_failures += 1
-                self.last_enter["requeue_back_reason"] = back_reason
-                self._log("[enter] 回页失败（%s），回页失败计数 %d/%d（不消耗点启动配额）" % (
-                    back_reason or 'unknown', self.queue_requeue_failures,
-                    self.requeue_failure_limit))
-                if self.queue_requeue_failures >= self.requeue_failure_limit:
-                    # 两次回页失败后不再回页 → 级 3：当前窗口就地找「启动游戏」按钮。
-                    # 该动作**计入** queue_requeues（点启动总次数 ≤ requeue_limit）。
-                    if self.queue_requeues >= self.requeue_limit:
-                        self.last_enter["reason"] = "queue_requeue_failed"
-                        self._log("[enter] 回页连续失败且点启动配额已用尽，本轮判 blocked")
-                        return False
-                    self.queue_requeues += 1
-                    self._log("[enter] 改为当前窗口就地重排（第 %d/%d 次点启动）" % (
-                        self.queue_requeues, self.requeue_limit))
-                    self._close_own_login_dialog()
-                    if not self._relaunch_in_place(timeout):
-                        # 就地重排也失败：按剩余预算继续等，到上限仍无画面才收场。
-                        self._log("[enter] 就地重排未找到启动控件，按剩余预算继续等待")
-                        state2, queue2 = self._wait_ready(
-                            max(1.0, round_deadline - time.monotonic()))
-                        if state2 == 'ready':
-                            return True
-                        if state2 == 'blocked':
-                            return False
-                        if queue2:
-                            self.last_enter["reason"] = "queue_requeue_failed"
-                        else:
-                            self.last_enter["reason"] = "ready_timeout"
-                        return False
-                    continue
-                # 回页失败但未到上限：不判死，按剩余预算继续等。
-                state2, queue2 = self._wait_ready(max(1.0, round_deadline - time.monotonic()))
+                if not (self.queue_requeues or self.queue_requeue_failures or self.queue_stalled):
+                    return False
+                remaining = round_deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                state2, queue2 = self._wait_ready(remaining)
                 if state2 == 'ready':
                     return True
                 if state2 == 'blocked':
@@ -1283,7 +1252,52 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 else:
                     self.last_enter["reason"] = "ready_timeout"
                 return False
+            remaining = round_deadline - time.monotonic()
+            if remaining <= 0:
+                state, queue = 'timeout', None
+            else:
+                state, queue = self._wait_ready(remaining)
+            if state == 'ready':
+                return True
+            if state == 'blocked':
+                # 安全验证/异常：原因已写入 last_enter（security_check 等），不得覆盖。
+                return False
+            if state == 'stalled':
+                # 0.1.30（架构师签署）：重排触发器从「位次停滞」改为「确认队列已失效」。
+                # 位次停滞只降级为诊断字段，不再触发回页重排（回页本身会主动放弃队列，
+                # 且真机 2026-12-26 16:26 证明回页会触发 signed_out 快照）。
+                self.queue_stalled = True
+                self.queue_session_expired = True
+                self._log(
+                    "[enter] 排队位次停滞：第 %s 位，连续 %d 次采样未变（间隔 %ds，累计 %ds）；"
+                    "按 0.1.30 口径保队列继续等，不回页重排"
+                    % (self.queue_position, self.STALL_SAMPLES,
+                       self.STALL_INTERVAL, self.STALL_SECONDS))
+                # 保队列：直接在本窗口继续按剩余预算等待，不再走 _launch_once 点启动。
+                remaining = round_deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                state2, queue2 = self._wait_ready(remaining)
+                if state2 == 'ready':
+                    return True
+                if state2 == 'blocked':
+                    return False
+                # 到预算上限后按「队列失效」路径做会话预检（A/B 分流）。
+                if self._queue_still_alive():
+                    self.queue_session_expired = True
+                    self.last_enter["reason"] = "queue_timeout"
+                    return False
+                pre = self._check_session_before_requeue(detail_handle)
+                if pre == 'session_expired':
+                    return False
+                self.last_enter["reason"] = "queue_timeout" if queue2 else "ready_timeout"
+                return False
             # 走到这里是上限超时
+            # 0.1.30：队列失效路径先判 A（队列仍活 → 保队列不回页），
+            # 否则详情页只读会话预检 → B（start_session_expired）或可重排。
+            pre = self._check_session_before_requeue(detail_handle)
+            if pre == 'session_expired':
+                return False
             if queue:
                 self.last_enter["reason"] = "queue_timeout"
                 self._log("[enter] 超时：排队未轮到（最后位次=%s，等待 %ds）" % (
@@ -1292,6 +1306,40 @@ return (() => { function vis(e){ if(!e) return false; const s=getComputedStyle(e
                 self.last_enter["reason"] = "ready_timeout"
                 self._log("[enter] 超时：无 video/canvas 且无排队文案（等待 %ds）" % self.queue_waited_s)
             return False
+
+    def _queue_still_alive(self) -> bool:
+        """0.1.30 方案 A 三条件：/game/ 窗口 + 有排队文案 + 无画面。三项同时成立才算队列仍活。"""
+        try:
+            return (self._on_game_page()
+                    and self._queue_state() is not None
+                    and not self._canvas_ready())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _check_session_before_requeue(self, detail_handle: str | None) -> str:
+        """0.1.30：队列失效后、回页重排前的只读会话预检（A/B 分流）。
+
+        只在详情页/回页前调用一次只读 login_ok()；排队 30s 节拍绝不调本方法
+        （在 /game/ 窗口调 LOGIN_OK_JS 会恒返回 login_unconfirmed 并污染 session 快照）。
+        返回 'session_expired'（B：须重新扫码）或 'clear'（可重排）。
+        """
+        ok, back_reason = self._back_to_detail_page(detail_handle)
+        if not ok:
+            self.queue_requeue_failures += 1
+            self.last_enter["requeue_back_reason"] = back_reason
+            self._log("[enter] 回页失败（%s），回页失败计数 %d/%d（不消耗点启动配额）" % (
+                back_reason or 'unknown', self.queue_requeue_failures,
+                self.requeue_failure_limit))
+            return 'back_failed'
+        self._detail_handle = self._detail_handle or detail_handle
+        if not self._login_ready_for_action():
+            reason = self.last_enter.get('reason') if self.last_enter else None
+            if reason == 'start_session_expired' or self.login_state == 'signed_out':
+                self.last_enter['reason'] = 'start_session_expired'
+                self.queue_session_expired = True
+                self._log("[enter] 队列已失效且 START 会话已退出，交还第一道门重新登录")
+                return 'session_expired'
+        return 'clear'
 
     def _close_own_login_dialog(self) -> None:
         """0.1.29：重排前幂等关掉**我们自己的** START 登录弹层。
