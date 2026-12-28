@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      write_coverage_baseline:
+        description: "重新生成覆盖率基线 tests/ci-coverage-baseline.json（产物作为 artifact coverage-baseline 下载后提交）"
+        type: boolean
+        default: false
+
+env:
+  # 覆盖率插桩与 Coverage Gate 只在 refactor/* 分支的 PR 与手动触发上开（测试计划 §5.2 R5：不进日常墙钟）
+  COVERAGE_ON: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'refactor/') || startsWith(github.head_ref, 'test/refactor') }}
 
 jobs:
   lint:
@@ -69,6 +78,19 @@ jobs:
         run: |
           python scripts/check_collect_mutex.py
           python scripts/check_collect_mutex.py --self-test
+      - name: 覆盖率分组文件与 app/ 目录同步（gen_coverage_groups.py --check）
+        if: matrix.python-version == '3.12'
+        run: python scripts/gen_coverage_groups.py --check
+      - name: 锚点汇总（各门禁 PASS 行的 文件:行 → ci-artifacts/gate-anchors.json）
+        if: matrix.python-version == '3.12'
+        run: python scripts/summarize_gate_anchors.py --out ci-artifacts/gate-anchors.json
+      - name: Upload gate-anchors
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-anchors
+          path: ci-artifacts/gate-anchors.json
+          retention-days: 90
 
   panel-static:
     name: Panel Static Check (G4)
@@ -176,11 +198,17 @@ jobs:
           python scripts/check_driver_pairing.py --self-test
 
   test:
-    name: Test (pytest)
+    name: Test (${{ matrix.shard }} 分片, pytest)
     runs-on: ubuntu-latest
     # 0.1.28：新增 028 QA 负控后本 job 实测需 >10 分钟（68% 处触顶被取消），
     # 放宽到 25 分钟；不放宽任何断言，只放宽超时上限。
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [panel, engine]
+    outputs:
+      coverage_on: ${{ env.COVERAGE_ON }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -188,10 +216,49 @@ jobs:
           python-version: "3.12"
       - name: Install pytest
         run: pip install pytest
-      - name: Run tests
+      - name: Install pytest-cov（仅覆盖率开启时）
+        if: env.COVERAGE_ON == 'true'
+        run: |
+          pip install pytest-cov
+          # 未执行文件计 0 的 touch 发生在采集收尾（get_data → _post_save_work），combine 不会再补；
+          # app/panel 没有 __init__.py，不打开 include_namespace_packages 两个文件从一开始就不会被 touch。
+          printf '[report]\ninclude_namespace_packages = True\n' > /tmp/coverage.rc
+      - name: Run tests（分片选择 SHARD_SELECT：dir = 按文件静态归类；marker = 等 tests/conftest.py 的 mfa/dom 标记落地后切换）
         env:
           PYTHONPATH: app
-        run: python -m pytest tests/ -q --tb=short
+          SHARD_SELECT: dir
+          COVERAGE_FILE: covdata-${{ matrix.shard }}
+          COVERAGE_RCFILE: /tmp/coverage.rc
+        run: |
+          set -o pipefail
+          extra=(-ra --durations-min=5)
+          if [ "$COVERAGE_ON" = "true" ]; then extra+=(--cov=app --cov-branch --cov-report=); fi
+          python scripts/run_test_shard.py --shard "${{ matrix.shard }}" --select "$SHARD_SELECT" -- "${extra[@]}" | tee "pytest-${{ matrix.shard }}.log"
+      - name: 跳过清单与慢用例 → 作业摘要（-ra / --durations-min=5）
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.shard }} 分片"
+            echo "#### 跳过清单（pytest -ra）"
+            grep -E '^(SKIPPED|XFAIL|XPASS|ERROR|FAILED)' "pytest-${{ matrix.shard }}.log" || echo "_无_"
+            echo "#### 慢用例（--durations-min=5）"
+            grep -E '^[0-9.]+s +(call|setup|teardown) ' "pytest-${{ matrix.shard }}.log" || echo "_无_"
+          } > "pytest-summary-${{ matrix.shard }}.md"
+          cat "pytest-summary-${{ matrix.shard }}.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload pytest summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-summary-${{ matrix.shard }}
+          path: pytest-summary-${{ matrix.shard }}.md
+          retention-days: 14
+      - name: Upload coverage data
+        if: always() && env.COVERAGE_ON == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: covdata-${{ matrix.shard }}
+          path: covdata-${{ matrix.shard }}
+          retention-days: 14
 
   mfa:
     name: MFA (three-task offline replay)
@@ -206,6 +273,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install pytest "maafw==5.15.0" "Pillow>=10.0"
+      - name: Install pytest-cov（仅覆盖率开启时）
+        if: env.COVERAGE_ON == 'true'
+        run: |
+          pip install pytest-cov
+          printf '[report]\ninclude_namespace_packages = True\n' > /tmp/coverage.rc
       - name: Download OCR model (CI only, gitignored, sha256 pinned)
         run: |
           set -euo pipefail
@@ -229,7 +301,32 @@ jobs:
       - name: Run MFA offline replay tests
         env:
           PYTHONPATH: app
-        run: python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py tests/test_mfa_swipe.py tests/test_mfa_swipe_025_qa.py -q --tb=short
+          COVERAGE_FILE: covdata-mfa
+          COVERAGE_RCFILE: /tmp/coverage.rc
+        run: |
+          set -o pipefail
+          extra=(-ra --durations-min=5)
+          if [ "$COVERAGE_ON" = "true" ]; then extra+=(--cov=app --cov-branch --cov-report=); fi
+          python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py tests/test_mfa_swipe.py tests/test_mfa_swipe_025_qa.py -q --tb=short "${extra[@]}" | tee pytest-mfa.log
+      - name: 跳过清单 → 作业摘要（-ra）
+        if: always()
+        run: |
+          { echo "### MFA (three-task offline replay)"; grep -E '^(SKIPPED|XFAIL|XPASS|ERROR|FAILED)' pytest-mfa.log || echo "_无_ 跳过"; } > pytest-summary-mfa.md
+          cat pytest-summary-mfa.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload pytest summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-summary-mfa
+          path: pytest-summary-mfa.md
+          retention-days: 14
+      - name: Upload coverage data
+        if: always() && env.COVERAGE_ON == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: covdata-mfa
+          path: covdata-mfa
+          retention-days: 14
 
   deps-smoke:
     name: Deps Smoke (requirements + maafw + mail replay)
@@ -272,22 +369,99 @@ jobs:
           PYTHONPATH: app
         run: python -m pytest tests/test_mfa_replay.py -q --tb=short
 
+  coverage-gate:
+    name: Coverage Gate (门面组只升不降)
+    needs: [test, mfa]
+    if: needs.test.outputs.coverage_on == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install coverage
+        run: pip install coverage
+      - name: Download coverage data（covdata-panel / engine / mfa）
+        uses: actions/download-artifact@v4
+        with:
+          pattern: covdata-*
+          merge-multiple: true
+      # 各采集作业已用同一份 rcfile 把未执行文件 touch 进各自的数据文件；这里 source = app 只为报告口径。
+      - name: combine → coverage.xml（source = app，未被执行的文件计 0）
+        run: |
+          set -euo pipefail
+          ls -l covdata-*
+          printf '[run]\nsource = app\nbranch = True\n[report]\ninclude_namespace_packages = True\n' > /tmp/coverage.rc
+          export COVERAGE_RCFILE=/tmp/coverage.rc
+          python -m coverage combine covdata-panel covdata-engine covdata-mfa
+          python -m coverage xml -o coverage.xml
+          python -m coverage report | tee coverage-report.txt
+          cat coverage-report.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: 门禁：按门面组对比基线（无基线或手动要求时改为生成基线）
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.write_coverage_baseline }}" = "true" ] || [ ! -f tests/ci-coverage-baseline.json ]; then
+            mkdir -p ci-artifacts
+            python scripts/check_coverage_floor.py --write-baseline ci-artifacts/ci-coverage-baseline.json \
+              --note "run $GITHUB_RUN_NUMBER ($GITHUB_RUN_ID) head $GITHUB_SHA $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "基线模式：已生成 ci-artifacts/ci-coverage-baseline.json（artifact: coverage-baseline），下载后提交到 tests/"
+          else
+            python scripts/check_coverage_floor.py --fail-on-stray | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload coverage baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-baseline
+          path: ci-artifacts/ci-coverage-baseline.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   summary:
     name: CI Summary
-    needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa, deps-smoke]
+    needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa, deps-smoke, coverage-gate]
+    # 有 job 失败时也输出结论表、跳过清单与时长表，再由末尾的断言决定本作业结论
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - run: |
-          echo "| job | 结论 |"
-          echo "|---|---|"
-          echo "| Lint (G1-G3/G5) | ${{ needs.lint.result }} |"
-          echo "| Panel Static (G4) | ${{ needs.panel-static.result }} |"
-          echo "| Build FPK | ${{ needs.build-fpk.result }} |"
-          echo "| Driver Smoke (G11) | ${{ needs.driver-smoke.result }} |"
-          echo "| Test (pytest) | ${{ needs.test.result }} |"
-          echo "| MFA (three-task offline replay) | ${{ needs.mfa.result }} |"
-          echo "| Deps Smoke (requirements + maafw + mail replay) | ${{ needs.deps-smoke.result }} |"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 下载各测试作业的 -ra 摘要
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pytest-summary-*
+          merge-multiple: true
+          path: pytest-summaries
+      - name: 汇总表 + 跳过清单 + 时长门禁
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## 结论"
+            echo "| job | 结论 |"
+            echo "|---|---|"
+            echo "| Lint (G1-G3/G5, 3.12 + 3.11) | ${{ needs.lint.result }} |"
+            echo "| Panel Static (G4) | ${{ needs.panel-static.result }} |"
+            echo "| Build FPK | ${{ needs.build-fpk.result }} |"
+            echo "| Driver Smoke (G11) | ${{ needs.driver-smoke.result }} |"
+            echo "| Test (panel / engine 分片) | ${{ needs.test.result }} |"
+            echo "| MFA (three-task offline replay) | ${{ needs.mfa.result }} |"
+            echo "| Deps Smoke (requirements + maafw + mail replay) | ${{ needs.deps-smoke.result }} |"
+            echo "| Coverage Gate (门面组只升不降) | ${{ needs.coverage-gate.result }} |"
+            echo
+            echo "## 跳过清单与慢用例（pytest -ra / --durations-min=5）"
+            for f in pytest-summaries/*.md; do echo; cat "$f"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+          echo
+          python scripts/check_duration_budget.py --run-id "$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.panel-static.result }}" = success
           test "${{ needs.build-fpk.result }}" = success
@@ -295,3 +469,4 @@ jobs:
           test "${{ needs.test.result }}" = success
           test "${{ needs.mfa.result }}" = success
           test "${{ needs.deps-smoke.result }}" = success
+          test "${{ needs.coverage-gate.result }}" = success || test "${{ needs.coverage-gate.result }}" = skipped
