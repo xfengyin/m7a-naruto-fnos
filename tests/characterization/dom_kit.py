@@ -172,12 +172,17 @@ def require_chrome() -> str:
 
 
 def run_probe(server: DomStubServer, probe_js: str, virtual_time_ms: int = 0, hash_fragment: str = "",
-              settle_ms: int = 400) -> dict:
+              settle_ms: int = 400, ready: str | None = None,
+              settle_cap_ms: int | None = None) -> dict:
     """打开页面，等首屏请求沉淀后跑探针脚本，返回探针写回的 JSON。
 
     settle_ms：探针开始前的等待，让 init() 的首屏异步请求（/api/status、/api/account、/api/tasks、
     /api/schedule、/api/run、/api/tasks/diagnostics …）全部完成。virtual_time_ms：探针之后再让页面
     跑多久（观察轮询节奏）。
+    ready：可选的 JS 表达式（布尔）。给了就改为**确定性等待**——先保底等 settle_ms（与既有口径
+    完全一致），若 ready 仍为假再每 20ms 轮询，上限 settle_cap_ms（默认 1000）；到上限仍不成立就按当前
+    DOM 记录（断言该红就红，不放宽）。不给则只有固定 settle_ms 沉睡，用于对调用次数敏感的轮询节奏对照。
+    settle_cap_ms 是「保底之后的额外等待上限」，总预算不变。
 
     每次调用都是一次全新的页面加载（独立 user-data-dir，不共享 localStorage / 缓存）；桩的调用计数
     跨加载累计，需要对照时在两次调用之间 server.reset()。
@@ -185,21 +190,37 @@ def run_probe(server: DomStubServer, probe_js: str, virtual_time_ms: int = 0, ha
     虚拟时间预算固定为 settle_ms + virtual_time_ms + 1500ms：--dump-dom 在 load 事件就 dump、不等异步
     探针，必须给预算；Chrome 虚拟时间在网络请求挂起时不前进，所以首屏请求序列与定时器触发点都是确定的。
     virtual_time_ms=0 时预算 ≤1900ms，2000ms 及以上的轮询定时器不会触发。
+
+    确定性等待（ready）：预算不变——先照旧睡满 settle_ms，再轮询到 ready 为真；额外等待上限
+    settle_cap_ms（默认 1000ms），给断言与 dump 留出 1500ms 预算尾。表达式不得含 </script>。
     """
+    if settle_cap_ms is None:
+        settle_cap_ms = 1000
+    if ready is not None and "</script>" in ready:
+        raise ValueError("ready 表达式不得包含 </script>")
+    ready_js = "null" if ready is None else "() => (%s)" % ready
     chrome = require_chrome()
     probe = """
 <script>
 (async function () {
   function done(out) { document.body.setAttribute('data-dom-probe', JSON.stringify(out)); }
   try {
+    const __readyFn = %s;
     await new Promise((r) => setTimeout(r, %d));
+    if (__readyFn !== null) {
+      const __t0 = Date.now();
+      while (!__readyFn()) {
+        if (Date.now() - __t0 >= %d) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
     const out = await (async () => { const result = {}; %s
       return result; })();
     done(out);
   } catch (e) { done({__probe_error: String(e && e.stack || e)}); }
 })();
 </script>
-""" % (settle_ms, probe_js)
+""" % (ready_js, settle_ms, int(settle_cap_ms), probe_js)
     html = server.index_html.replace("</body>", probe + "</body>")
     server.index_html = html
     profile_dir = tempfile.mkdtemp(prefix="nd-dom-")
