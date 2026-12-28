@@ -34,6 +34,40 @@ LABEL = "LOGIN-GATE-IDEMPOTENT"
 DIALOG_TEST = "self._dialog_open()"
 
 
+def _is_delegation(fn: ast.FunctionDef) -> bool:
+    """纯委托壳：除 docstring 外只有一条 `return X.<同名>(...)`。"""
+    body = [b for b in fn.body
+            if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
+    if len(body) != 1 or not isinstance(body[0], ast.Return):
+        return False
+    call = body[0].value
+    return (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and call.func.attr == fn.name
+            and isinstance(call.func.value, ast.Name))
+
+
+def _locate(root: Path, name: str, pred) -> tuple[Path, ast.FunctionDef]:
+    """全树按名定位「谓词成立」的函数定义（阶段 0 · 0.3 去路径化）。"""
+    for py in sorted((root / "app").rglob("*.py")):
+        mod = ast.parse(py.read_text(encoding="utf-8"))
+        for n in ast.walk(mod):
+            if isinstance(n, ast.FunctionDef) and n.name == name and pred(py, n):
+                return py, n
+    raise AssertionError(f"全树找不到满足谓词的 {name}，自测夹具失效")
+
+
+def _locate_if(root: Path, test_src: str, needle: str) -> tuple[Path, str, ast.If]:
+    """全树定位 test 源码等于 test_src、且自身源码含 needle 的 If 节点。"""
+    for py in sorted((root / "app").rglob("*.py")):
+        text = py.read_text(encoding="utf-8")
+        for n in ast.walk(ast.parse(text)):
+            if isinstance(n, ast.If) and ast.unparse(n.test) == test_src:
+                seg = ast.get_source_segment(text, n) or ""
+                if needle in seg:
+                    return py, text, n
+    raise AssertionError(f"全树找不到含 {needle} 的 If({test_src})，自测夹具失效")
+
+
 def _ensure_ok(py: Path, fn: ast.FunctionDef) -> bool:
     for n in ast.walk(fn):
         if isinstance(n, ast.If) and ast.unparse(n.test) == DIALOG_TEST:
@@ -66,7 +100,12 @@ def findings(root: Path) -> list[str]:
     cands = tree.functions("ensure_login_dialog")
     if not cands:
         out.append("缺 ensure_login_dialog 定义")
-    for py, f in cands:
+    # 阶段 2a：start_cloud.py 的同名定义是纯委托壳（保 parity 方法面），只作为壳存在；
+    # 真正的实现必须至少有一个且带已开短路——删实现/改名/改语义/新增坏副本都仍变红。
+    impls = [(py, f) for py, f in cands if not _is_delegation(f)]
+    if not impls:
+        out.append("缺 ensure_login_dialog 实现（全为委托壳）")
+    for py, f in impls:
         if not _ensure_ok(py, f):
             out.append(f"{tree.locate(py, f)}: ensure_login_dialog 未在已开时短路返回（不重开不重点）")
     return out
@@ -95,33 +134,25 @@ def anchors(root: Path) -> list[str]:
 
 
 def _inject_no_shortcircuit(tmp: Path) -> None:
-    sc = tmp / "app" / "engine" / "start_cloud.py"
-    src = sc.read_text(encoding="utf-8")
-    # 把 ensure_login_dialog 体内所有 `if self._dialog_open():` 行的 test 改成无关名字（保持语法正确），
+    # 把实现体内 `if self._dialog_open():` 行的 test 改成无关名字（保持语法正确），
     # _ensure_ok 找不到 test==self._dialog_open() 的 If → 必红
-    lines = src.splitlines(keepends=True)
-    in_fn = False
+    sc, fn = _locate(tmp, "ensure_login_dialog", _ensure_ok)
+    lines = sc.read_text(encoding="utf-8").splitlines(keepends=True)
     n_hit = 0
-    for i, l in enumerate(lines):
-        if l.lstrip().startswith("def ensure_login_dialog"):
-            in_fn = True
-        elif in_fn and l.lstrip().startswith("def "):
-            in_fn = False
-        if in_fn and l.strip() == "if self._dialog_open():":
-            lines[i] = l.replace("self._dialog_open()", "self._never_open()")
+    for i in range(fn.lineno - 1, fn.end_lineno):
+        if lines[i].strip() == "if self._dialog_open():":
+            lines[i] = lines[i].replace("self._dialog_open()", "self._never_open()")
             n_hit += 1
     assert n_hit >= 1, "真实树 ensure_login_dialog 不含预期已开短路，自测夹具失效"
     sc.write_text("".join(lines), encoding="utf-8")
 
 
 def _inject_no_refresh_guard(tmp: Path) -> None:
-    ex = tmp / "app" / "engine" / "task" / "executor.py"
-    src = ex.read_text(encoding="utf-8")
-    i = src.index("if not self._qr_saved:")
-    j = src.index("elif state == 'authorizing':", i)
-    seg = src[i:j]
-    assert "QR_REFRESH_SECONDS" in seg, "真实树 executor 首提守卫段不含 QR_REFRESH_SECONDS，自测夹具失效"
-    ex.write_text(src[:i] + seg.replace("QR_REFRESH_SECONDS", "9999") + src[j:], encoding="utf-8")
+    ex, src, node = _locate_if(tmp, "not self._qr_saved", "QR_REFRESH_SECONDS")
+    seg = ast.get_source_segment(src, node)
+    i = src.index(seg)
+    ex.write_text(src[:i] + seg.replace("QR_REFRESH_SECONDS", "9999") + src[i + len(seg):],
+                  encoding="utf-8")
 
 
 def main() -> int:
