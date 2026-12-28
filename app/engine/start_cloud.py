@@ -29,11 +29,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+from engine.audit.log import format_log_line
 from engine.audit.reasons import TARGET_FAILURES
 from engine.queue import state_machine as queue_sm
-from engine.queue.text import canvas_state, diag_summary, queue_position
-from engine.start_auth import probes
+from engine.queue.text import (button_diag_summary, canvas_state, diag_summary,
+                             is_detail_url, queue_position)
+from engine.start_auth import probes, session_state
 from engine.start_auth.qr_geometry import offset_into_frame, parse_rect, rect_center, valid_rect_list
+from engine.start_auth.session_state import (build_session_snapshot, load_cookies,
+                                            marker_payload, qr_valid_marker,
+                                            save_cookies, session_status)
 
 START_URL = "https://start.qq.com/webgame/gamedetail/700724"
 GAME_ENTRY_URL = "https://start.qq.com/game/arm-game/"
@@ -103,8 +108,7 @@ QR_VALID_SUFFIX = ".valid"
 
 def qr_valid_marker(qr_file: Path) -> Path:
     """与码图同目录的有效标记（private/0700）；面板仅凭它确认当前码可用于扫码。"""
-    qr = Path(qr_file)
-    return qr.with_name(qr.name + QR_VALID_SUFFIX)
+    return session_state.qr_valid_marker(qr_file, QR_VALID_SUFFIX)
 
 
 def invalidate_qr_file(qr_file: Path) -> bool:
@@ -183,7 +187,7 @@ class StartCloudController:
         self.login_reused = False
         # 诊断日志：每行带时间戳，只记步骤/存在性/域名（G4 红线：不记 URL/token/码值）
         self._log = log or (lambda msg: print(
-            "[%s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True))
+            format_log_line(msg, time.strftime("%H:%M:%S")), flush=True))
 
     @property
     def login_block(self) -> str | None:
@@ -719,7 +723,7 @@ class StartCloudController:
             info = os.stat(self.qr_file)
             marker = qr_valid_marker(self.qr_file)
             marker.write_text(
-                json.dumps({'size': info.st_size, 'mtime_ns': info.st_mtime_ns}),
+                marker_payload(info.st_size, info.st_mtime_ns),
                 encoding='utf-8',
             )
             os.chmod(marker, 0o600)
@@ -754,25 +758,12 @@ class StartCloudController:
 
     def _record_session_state(self, state) -> None:
         """把真实页面探测结果写入会话快照（供面板账号页复用判定；不含任何凭据）。"""
-        mapping = {
-            True: 'logged_in',
-            False: 'signed_out',
-            'authorizing': 'authorizing',
-            'security_check': 'blocked',
-            'login_unconfirmed': 'checking',
-            'blocked_by_overlay': 'blocked',
-        }
         # bool 与 str 都是合法状态键；旧写法 `or state is True` 把 False 丢了，
         # signed_out 永远写不出来（面板只会显示「待核验」）。
-        key = state if isinstance(state, (str, bool)) else None
-        status = mapping.get(key, 'blocked' if self.login_block else 'unknown')
-        snapshot = {
-            'status': status,
-            # 只有本轮真实探测到「进闸即已登录」才为真；未登录/阻断一律 False。
-            'reused': bool(getattr(self, 'login_reused', False)) and status == 'logged_in',
-            'reason': self.login_block,
-            'checked_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
-        }
+        status = session_status(state, self.login_block)
+        snapshot = build_session_snapshot(
+            status, self.login_block, getattr(self, 'login_reused', False),
+            time.strftime('%Y-%m-%dT%H:%M:%S%z'))
         try:
             path = Path(self.data_dir) / 'start_session_state.json'
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1101,10 +1092,9 @@ class StartCloudController:
             self.last_enter["reason"] = "no_button"
             diag = self._evaluate(self.ENTER_DIAG_JS)
             if isinstance(diag, dict):
-                ready = diag.get('ready')
+                ready, candidates = button_diag_summary(diag)
                 self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮：ready=%s 候选=%d" % (
-                    ready if ready in ('complete', 'interactive', 'loading') else '?',
-                    diag['candidates'] if type(diag.get('candidates')) is int else 0))
+                    ready, candidates))
             else:
                 self._log("[enter] 超时未找到「启动游戏/进入游戏」按钮（页面诊断求值失败）")
             return False
@@ -1177,7 +1167,7 @@ class StartCloudController:
                 try:
                     if self.driver.execute_script("return document.readyState;") == "complete":
                         url = self.driver.current_url or ""
-                        if 'gamedetail/700724' in url.split('?')[0].split('#')[0]:
+                        if is_detail_url(url):
                             return True, None
                         reason = 'requeue_back_not_detail'
                         break
@@ -1194,7 +1184,7 @@ class StartCloudController:
                 try:
                     if self.driver.execute_script("return document.readyState;") == "complete":
                         url = self.driver.current_url or ""
-                        if 'gamedetail/700724' in url.split('?')[0].split('#')[0]:
+                        if is_detail_url(url):
                             try:
                                 self._detail_handle = self.driver.current_window_handle
                             except Exception:  # noqa: BLE001
@@ -1487,33 +1477,10 @@ class StartCloudController:
     # ---- 登录态持久化（profile 复用 s2-webpc-6 思路） ----
 
     def save_cookies(self) -> bool:
-        if not self.driver:
-            return False
-        try:
-            raw = json.dumps(self.driver.get_cookies(), ensure_ascii=False)
-            self.profile_dir.mkdir(parents=True, exist_ok=True)
-            os.chmod(self.profile_dir, 0o700)
-            (self.profile_dir / "start-cookies.json").write_text(raw, encoding="utf-8")
-            os.chmod(self.profile_dir / "start-cookies.json", 0o600)
-            return True
-        except Exception:  # noqa: BLE001
-            return False
+        return save_cookies(self.driver, self.profile_dir)
 
     def load_cookies(self) -> bool:
-        if not self.driver:
-            return False
-        path = self.profile_dir / "start-cookies.json"
-        if not path.is_file():
-            return False
-        try:
-            for cookie in json.loads(path.read_text(encoding="utf-8")):
-                try:
-                    self.driver.add_cookie(cookie)
-                except Exception:  # noqa: BLE001 - 无效 cookie 跳过
-                    pass
-            return True
-        except Exception:  # noqa: BLE001
-            return False
+        return load_cookies(self.driver, self.profile_dir)
 
     # ---- 工具 ----
 
