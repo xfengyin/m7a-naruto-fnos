@@ -379,14 +379,16 @@ jobs:
         with:
           pattern: covdata-*
           merge-multiple: true
+      # relative_files 只是 [run] 配置项而非 xml/report 的命令行选项；xml 里是绝对路径，
+      # check_coverage_floor.py 按路径后缀匹配分组文件里的相对路径。
       - name: combine → coverage.xml（source = app，未被执行的文件计 0）
         run: |
           set -euo pipefail
           ls -l covdata-*
           printf '[run]\nsource = app\nbranch = True\n' > /tmp/coverage.rc
           python -m coverage combine covdata-panel covdata-engine covdata-mfa
-          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage xml --relative-files -o coverage.xml
-          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage report --relative-files | tee coverage-report.txt
+          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage xml -o coverage.xml
+          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage report | tee coverage-report.txt
           cat coverage-report.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 门禁：按门面组对比基线（无基线或手动要求时改为生成基线）
         run: |
@@ -411,6 +413,8 @@ jobs:
   summary:
     name: CI Summary
     needs: [lint, panel-static, build-fpk, driver-smoke, test, mfa, deps-smoke, coverage-gate]
+    # 有 job 失败时也输出结论表、跳过清单与时长表，再由末尾的断言决定本作业结论
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
