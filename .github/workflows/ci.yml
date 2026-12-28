@@ -307,7 +307,7 @@ jobs:
           set -o pipefail
           extra=(-ra --durations-min=5)
           if [ "$COVERAGE_ON" = "true" ]; then extra+=(--cov=app --cov-branch --cov-report=); fi
-          python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py tests/test_mfa_swipe.py tests/test_mfa_swipe_025_qa.py -q --tb=short "${extra[@]}" | tee pytest-mfa.log
+          python -m pytest tests/test_mfa_geometry.py tests/test_mfa_assets.py tests/test_mfa_order.py tests/test_mfa_replay.py tests/test_mfa_order_replay_024_qa.py tests/test_mfa_swipe.py tests/test_mfa_swipe_025_qa.py tests/test_geometry_click_024_qa.py -q --tb=short "${extra[@]}" | tee pytest-mfa.log
       - name: 跳过清单 → 作业摘要（-ra）
         if: always()
         run: |
@@ -443,6 +443,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           {
             echo "## 结论"
             echo "| job | 结论 |"
