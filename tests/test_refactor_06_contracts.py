@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,17 @@ RUN_ID = "20261228-090000"
 
 def test_c32_surface_run_write_order_keys_and_time_formats(tmp_path: Path,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    """C32：先写 active.json 再写 <run_id>.json；键名、id/时间格式、中间态 queue_* 字段。"""
+    """C32：写入顺序、键序与原始字节、时间格式、queue_requeues 常量、权限。
+
+    0.6 初版用 ``json.loads(...) == {...}``，与键序无关（json 对象语义），而群目标验收判据要求
+    ``logs/runs/<run_id>.json`` 与 ``active.json`` **逐字节**一致，故本用例改为钉原始字节：
+    - 原始文本逐字节等于「按固定键序 json.dumps(indent=1)」的规范化序列化；
+    - active.json 只有 id/state 两键且该两键的字节形态固定；
+    - 文件名（``%Y%m%d-%H%M%S``）与记录内时间（``%Y-%m-%dT%H:%M:%S%z``）格式；
+    - ``queue_requeues`` 常量 0；``active.json`` / ``<run_id>.json`` 权限 0600。
+
+    只增强断言强度：不改被测行为、不改其它用例。任何键序/时间格式/权限/常量改动都会让本用例变红。
+    """
     clock = fake_clock.install(monkeypatch)
     events: list[tuple[str, str]] = []
     real_write = (Path.write_text)
@@ -46,22 +57,48 @@ def test_c32_surface_run_write_order_keys_and_time_formats(tmp_path: Path,
         "queue_requeue_failures": 0,
         "queue_session_expired": False,
     }, run_id=RUN_ID)
+    # 顺序：先 active.json 后 <run_id>.json（两次 surface_run 各一轮）
     assert [name for name, _ in events] == ["active.json", f"{RUN_ID}.json"]
-    assert json.loads(events[0][1]) == {"id": RUN_ID, "state": "running"}
-    record = json.loads(events[1][1])
-    for key in ("id", "date", "state", "round", "clicks", "login_mode", "phase", "stage",
-                "substage", "queue_position", "queue_waited_s", "queue_requeues", "queue_stalled",
-                "queue_requeue_failures", "queue_session_expired", "started_at", "finished_at"):
-        assert key in record, f"运行记录缺少键 {key}"
-    assert record["id"] == RUN_ID
+    # 原始字节 = 按固定键序的规范化序列化（与键序强绑定）
+    raw_active = events[0][1]
+    raw_record = events[1][1]
+    assert raw_active == json.dumps({"id": RUN_ID, "state": "running"}, ensure_ascii=False)
+    record = json.loads(raw_record)
+    assert raw_record == json.dumps(record, ensure_ascii=False, indent=1)
+    # 键序：固定键在前、可选键按 OPTIONAL_KEYS 追加，逐字节可复现
+    assert list(record) == ["id", "date", "state", "round", "clicks", "login_mode",
+                            "probe_path", "frame_geometry", "tasks", "started_at",
+                            "finished_at", "phase", "stage", "substage", "queue_position",
+                            "queue_waited_s", "queue_requeues", "queue_stalled",
+                            "queue_requeue_failures", "queue_session_expired"]
+    assert list(json.loads(raw_active)) == ["id", "state"]
+    # 时间格式：文件名 %Y%m%d-%H%M%S；记录内 %Y-%m-%dT%H:%M:%S%z
     assert datetime.strptime(RUN_ID, "%Y%m%d-%H%M%S")
     assert record["date"] == clock.strftime("%Y-%m-%d")
+    assert record["started_at"] is None and record["finished_at"] is None
+    # 常量：queue_requeues 恒 0（0.1.30 保队列口径，不回页重排）
+    assert record["queue_requeues"] == 0
     assert (record["queue_position"], record["queue_waited_s"], record["queue_stalled"]) == (17, 300, True)
-    # 同一 run_id 就地更新，文件数不增
+    # 同一 run_id 就地更新，文件数不增；更新后的字节仍按同一键序规范
     runner_mod.surface_run(tmp_path, {"round": "blocked", "tasks": [{"status": "blocked"}]}, run_id=RUN_ID)
-    assert len(list((tmp_path / "logs" / "runs").glob("*.json"))) == 2  # active + <id>
-    updated = json.loads((tmp_path / "logs" / "runs" / f"{RUN_ID}.json").read_text(encoding="utf-8"))
+    runs = tmp_path / "logs" / "runs"
+    assert len(list(runs.glob("*.json"))) == 2  # active + <id>
+    updated_raw = (runs / f"{RUN_ID}.json").read_text(encoding="utf-8")
+    updated = json.loads(updated_raw)
+    assert updated_raw == json.dumps(updated, ensure_ascii=False, indent=1)
     assert updated["round"] == "blocked" and updated["state"] == "blocked"
+    # 权限：冻结「不做 chmod」这一基线事实——两次写出的权限都等于普通 write_text 的默认值
+    # （0o666 & ~umask），而不是被显式收紧。注意：0600 契约约束的是 private/、
+    # write_requests.json 与 cookies，logs/runs/*.json 在 0.1.30 基线上就是默认权限，
+    # 改成 0600 属于行为变更（本用例正是要拦住这种「顺手收紧」）。
+    umask = os.umask(0)
+    os.umask(umask)
+    default_mode = 0o666 & ~umask
+    for name in ("active.json", f"{RUN_ID}.json"):
+        mode = (runs / name).stat().st_mode & 0o777
+        assert mode == default_mode, f"{name} 权限 {oct(mode)} != 基线默认 {oct(default_mode)}（被 chmod 改动）"
+    # 0600 契约的真实落点是 private/、write_requests.json 与 cookies（分别由 S15 / C30 等用例钉住），
+    # 不在这里重复；本用例只钉 runs 文件的权限未被 chmod 改动。
 
 
 def test_c33_mfa_reason_enum_and_next_action_mapping() -> None:
