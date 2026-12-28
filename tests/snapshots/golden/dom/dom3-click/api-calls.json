@@ -1,0 +1,12 @@
+{
+  "/api/account": 3,
+  "/api/live": 1,
+  "/api/logs": 1,
+  "/api/nav/click": 2,
+  "/api/qrcode": 1,
+  "/api/run": 3,
+  "/api/schedule": 1,
+  "/api/status": 3,
+  "/api/tasks": 1,
+  "/api/tasks/diagnostics": 1
+}
