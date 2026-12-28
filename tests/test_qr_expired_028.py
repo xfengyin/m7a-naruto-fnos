@@ -49,11 +49,29 @@ def test_qr_refresh_js_contract_028() -> None:
     assert StartCloudController.QR_REFRESH_CLICK_JS, "必须有点击实现"
 
 
+def _impl_source(func_name: str) -> str:
+    """按函数名在 app/engine 全树定位实现体（阶段 2a：登录闸实现搬进 start_auth/controller.py）。
+
+    同名候选含 start_cloud.py 的委托壳，取最长者（即真正实现）。
+    """
+    import ast
+
+    root = Path(__file__).resolve().parents[1] / "app" / "engine"
+    best = ""
+    for py in sorted(root.rglob("*.py")):
+        text = py.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.FunctionDef) and node.name == func_name:
+                seg = ast.get_source_segment(text, node) or ""
+                if len(seg) > len(best):
+                    best = seg
+    assert best, f"全树找不到 {func_name} 实现"
+    return best
+
+
 def test_qr_expired_state_not_ambiguous() -> None:
     """qr_expired 分支不得写 login_block（交外层处理）。"""
-    import inspect
-
-    src = inspect.getsource(StartCloudController._qr_clip_attempt)
+    src = _impl_source("_qr_clip_attempt")
     assert "'qr_expired'" in src
     # qr_expired 必须在 security_check 之后、pending/ambiguous 之前单独返回
     assert src.index("'qr_expired'") < src.index("'pending', 'ambiguous'")

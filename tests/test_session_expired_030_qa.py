@@ -47,11 +47,22 @@ def _code_only(block: str) -> str:
     return ast.unparse(tree)
 
 
+# 阶段 2a：登录闸方法体搬到 start_auth/controller.py，源码断言按其归属文件依次查找。
+SRC_GATE = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "controller.py"
+
+
 def _src_block(start_marker: str) -> str:
-    text = SRC.read_text(encoding="utf-8")
-    start = text.index(start_marker)
-    end = text.index("\n    def ", start + 10)
-    return text[start:end]
+    """在 SRC / SRC_GATE 中按标记取函数源码块；同名多候选时取最长者（真正实现，非委托壳）。"""
+    blocks = []
+    for path in (SRC, SRC_GATE):
+        text = path.read_text(encoding="utf-8")
+        if start_marker in text:
+            start = text.index(start_marker)
+            end = text.find("\n    def ", start + 10)
+            blocks.append(text[start:end if end != -1 else len(text)])
+    if not blocks:
+        raise AssertionError(f"SRC/SRC_GATE 均找不到 {start_marker}")
+    return max(blocks, key=len)
 
 
 # ---------------------------------------------------------------------------

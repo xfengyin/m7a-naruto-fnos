@@ -28,6 +28,8 @@
         "app/engine/audit/__init__.py",
         "app/engine/audit/log.py",
         "app/engine/audit/reasons.py",
+        "app/engine/browser/__init__.py",
+        "app/engine/browser/page.py",
         "app/engine/game_login.py",
         "app/engine/game_login_cdp.py",
         "app/engine/mfa/__init__.py",
@@ -42,7 +44,9 @@
         "app/engine/queue/state_machine.py",
         "app/engine/queue/text.py",
         "app/engine/start_auth/__init__.py",
+        "app/engine/start_auth/controller.py",
         "app/engine/start_auth/probes.py",
+        "app/engine/start_auth/qr_files.py",
         "app/engine/start_auth/qr_geometry.py",
         "app/engine/start_auth/session_state.py",
         "app/engine/start_cloud.py",
@@ -58,7 +62,7 @@
         "app/engine/task/pipelines.py",
         "app/engine/task/runner.py"
       ],
-      "file_count": 33
+      "file_count": 37
     }
   },
   "ungrouped": []
