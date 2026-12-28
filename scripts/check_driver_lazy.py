@@ -6,72 +6,78 @@
 本门禁锁死该接线，防「运行路径仍依赖安装步/联网」回归。
 
 断言：
-  1. panel.py 存在 ensure_chromedriver()：driver 缺失/不可执行 → detect_chromium_version +
-     download_chromedriver（npmmirror 精确→模糊）补装并写 browser_env.json；
-  2. start_task 放行前调用 ensure_chromedriver（运行路径不依赖 step_browser 重跑）。
+  1. 全树存在 ensure_chromedriver()：函数体内调用 download_chromedriver( 且引用 browser_env.json；
+  2. 全树每个 start_task() 函数体内都调用 ensure_chromedriver(。
 
-对偶（--self-test）：删掉 ensure_chromedriver 调用/实现 → 必检出并 exit 1。
+阶段 0 · 0.3 去路径化：按 ast.FunctionDef 在 app/**/*.py 全树按名收集（原 text.split("def X") 禁用）。
+谓词 =「全树所有同名函数中至少一个的函数体满足」；候选 文件:行 进 PASS 锚点。
+
+对偶（--self-test）：复制真实树，在 app/panel/panel_kit/services/tasks.py 放一个不调
+ensure_chromedriver 的 start_task → 必检出并 exit 1。
 用法：python3 scripts/check_driver_lazy.py [--self-test]
 """
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _gate_kit import Requirement, Tree, calls_in, emit, run_selftest, strings_in  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
-PANEL = ROOT / "app" / "panel" / "panel.py"
+LABEL = "DRIVER-LAZY"
 
 
-def findings() -> list[str]:
+def _has_download_and_env(py: Path, fn: ast.FunctionDef) -> bool:
+    return bool(calls_in(fn, "download_chromedriver")) and any("browser_env.json" in s for _, s in strings_in(fn))
+
+
+def findings(root: Path) -> list[str]:
+    tree = Tree(root)
     out: list[str] = []
-    if not PANEL.exists():
-        out.append("app/panel/panel.py 缺失")
-        return out
-    text = PANEL.read_text(encoding="utf-8", errors="replace")
-    if "def ensure_chromedriver" not in text:
-        out.append("缺 ensure_chromedriver 定义（运行前惰性补装）")
-    else:
-        # 取 ensure_chromedriver 函数体（到下一个顶层 def 前）
-        body = text.split("def ensure_chromedriver", 1)[1]
-        body = body.split("\ndef ", 1)[0]
-        if "download_chromedriver(" not in body:
-            out.append("ensure_chromedriver 未调用 download_chromedriver（补装逻辑缺失）")
-        if "browser_env.json" not in body:
-            out.append("ensure_chromedriver 未写 browser_env.json")
-    # start_task 放行前必须调用 ensure_chromedriver
-    seg = text.split("def start_task")[1].split("def ", 1)[0] if "def start_task" in text else ""
-    if "ensure_chromedriver(" not in seg:
-        out.append("start_task 未调用 ensure_chromedriver（运行路径仍依赖安装步/联网）")
+    # 1) ensure_chromedriver：至少一个同名函数体满足
+    r = Requirement("ensure_chromedriver", "ensure_chromedriver", _has_download_and_env,
+                    "ensure_chromedriver 未调用 download_chromedriver / 未写 browser_env.json")
+    f, a = r.check(tree)
+    out += f
+    # 2) start_task：每个同名函数体都必须调用 ensure_chromedriver（拆分后若出现多个 start_task，全部要接线）
+    cands = tree.functions("start_task")
+    if not cands:
+        out.append("缺 start_task 定义")
+    for py, fn in cands:
+        if not calls_in(fn, "ensure_chromedriver"):
+            out.append(f"{tree.locate(py, fn)}: start_task 未调用 ensure_chromedriver（运行路径仍依赖安装步/联网）")
     return out
+
+
+def anchors(root: Path) -> list[str]:
+    tree = Tree(root)
+    out: list[str] = []
+    for py, fn in tree.functions("ensure_chromedriver"):
+        if _has_download_and_env(py, fn):
+            out.append(f"ensure_chromedriver={tree.locate(py, fn)}")
+    for py, fn in tree.functions("start_task"):
+        if calls_in(fn, "ensure_chromedriver"):
+            out.append(f"start_task={tree.locate(py, fn)}")
+    return out
+
+
+def _inject(tmp: Path) -> None:
+    f = tmp / "app" / "panel" / "panel_kit" / "services" / "tasks.py"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(
+        "def start_task(body):\n"
+        "    env = {}\n"
+        "    subprocess.Popen(['x'], env=env)  # 无 ensure_chromedriver\n",
+        encoding="utf-8")
 
 
 def main() -> int:
     if "--self-test" in sys.argv:
-        bad = (
-            "def start_task(...):\n"
-            "    env = {...}\n"
-            "    subprocess.Popen(...)  # 无 ensure_chromedriver\n"
-        )
-        hits: list[str] = []
-        if "def ensure_chromedriver" not in bad:
-            hits.append("缺定义")
-        seg = bad.split("def start_task")[1] if "def start_task" in bad else ""
-        if "ensure_chromedriver(" not in seg:
-            hits.append("start_task 未调用")
-        if not hits:
-            print("SELF-TEST: FAIL（坏输入未被检出）")
-            return 1
-        print(f"SELF-TEST: PASS（坏输入检出 {len(hits)} 条）")
-        return 0
-
-    hits = findings()
-    for h in hits:
-        print(f"DRIVER-LAZY: FINDING {h}")
-    if hits:
-        print(f"DRIVER-LAZY: FAIL（{len(hits)} 条，运行路径补驱动接线被破坏）")
-        return 1
-    print("DRIVER-LAZY: PASS（运行前惰性补装接线在位，不依赖安装步重跑）")
-    return 0
+        return run_selftest(LABEL, ROOT, findings, [("panel_kit/services/tasks.py 的 start_task 不调 ensure_chromedriver", _inject)])
+    return emit(LABEL, findings(ROOT), anchors(ROOT), "运行前惰性补装接线在位，不依赖安装步重跑",
+                "运行路径补驱动接线被破坏")
 
 
 if __name__ == "__main__":
