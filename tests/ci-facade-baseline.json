@@ -1,0 +1,246 @@
+{
+  "class": "start_cloud.StartCloudController",
+  "method_count": 53,
+  "methods": [
+    [
+      "__init__",
+      "plain"
+    ],
+    [
+      "_back_to_detail_page",
+      "plain"
+    ],
+    [
+      "_canvas_ready",
+      "plain"
+    ],
+    [
+      "_check_session_before_requeue",
+      "plain"
+    ],
+    [
+      "_close_own_login_dialog",
+      "plain"
+    ],
+    [
+      "_dialog_open",
+      "plain"
+    ],
+    [
+      "_dispatch_click",
+      "plain"
+    ],
+    [
+      "_dump_page_diagnostics",
+      "plain"
+    ],
+    [
+      "_dump_window_failure",
+      "plain"
+    ],
+    [
+      "_ensure_detail_page",
+      "plain"
+    ],
+    [
+      "_evaluate",
+      "plain"
+    ],
+    [
+      "_evaluate_bool",
+      "plain"
+    ],
+    [
+      "_evaluate_rect",
+      "plain"
+    ],
+    [
+      "_hit_test",
+      "plain"
+    ],
+    [
+      "_launch_once",
+      "plain"
+    ],
+    [
+      "_launch_point",
+      "plain"
+    ],
+    [
+      "_login_ready_for_action",
+      "plain"
+    ],
+    [
+      "_notify_progress",
+      "plain"
+    ],
+    [
+      "_oauth_guard",
+      "plain"
+    ],
+    [
+      "_on_game_page",
+      "plain"
+    ],
+    [
+      "_poll_enter_button",
+      "plain"
+    ],
+    [
+      "_qr_clip",
+      "plain"
+    ],
+    [
+      "_qr_clip_attempt",
+      "plain"
+    ],
+    [
+      "_qr_rect",
+      "staticmethod"
+    ],
+    [
+      "_queue_state",
+      "plain"
+    ],
+    [
+      "_queue_still_alive",
+      "plain"
+    ],
+    [
+      "_record_session_state",
+      "plain"
+    ],
+    [
+      "_relaunch_in_place",
+      "plain"
+    ],
+    [
+      "_remember_dialog_root",
+      "plain"
+    ],
+    [
+      "_safe_handles",
+      "plain"
+    ],
+    [
+      "_safe_page",
+      "plain"
+    ],
+    [
+      "_switch_to_game_window",
+      "plain"
+    ],
+    [
+      "_wait_ready",
+      "plain"
+    ],
+    [
+      "_wait_window_extended",
+      "plain"
+    ],
+    [
+      "browser_args",
+      "plain"
+    ],
+    [
+      "check_oauth_status",
+      "plain"
+    ],
+    [
+      "close_login_dialog",
+      "plain"
+    ],
+    [
+      "driver_alive",
+      "plain"
+    ],
+    [
+      "ensure_login_dialog",
+      "plain"
+    ],
+    [
+      "enter_game",
+      "plain"
+    ],
+    [
+      "extract_qr",
+      "plain"
+    ],
+    [
+      "invalidate_qr",
+      "plain"
+    ],
+    [
+      "launch",
+      "plain"
+    ],
+    [
+      "load_cookies",
+      "plain"
+    ],
+    [
+      "login_block",
+      "login_block.setter"
+    ],
+    [
+      "login_block",
+      "property"
+    ],
+    [
+      "login_ok",
+      "plain"
+    ],
+    [
+      "login_pending",
+      "plain"
+    ],
+    [
+      "note_login_reused",
+      "plain"
+    ],
+    [
+      "refresh_expired_qr",
+      "plain"
+    ],
+    [
+      "relaunch",
+      "plain"
+    ],
+    [
+      "save_cookies",
+      "plain"
+    ],
+    [
+      "save_qr",
+      "plain"
+    ]
+  ],
+  "probe_count": 25,
+  "probes": {
+    "CANVAS_READY_JS": "dd303152b96c412737df88d5feb0efe9bb3e0cc39aee2c810b5f3c02262b8103",
+    "CLOSE_DIALOG_BTN_JS": "684e76601ad426d7c80bb2deb92dd6f7c9778ee35a12c71fb9b98b174c03b6cb",
+    "DIALOG_ROOT_JS": "6ba2643e899b580b4b0dd81c1b177e4c46a818650760dc82095aa6cfbef0be14",
+    "ENTER_BUTTON_JS": "1bd80cd06e4654e3798ecdc56fe279690273e8939a00a866f72dd85dacb35573",
+    "ENTER_DIAG_JS": "ac6c06f3cc4e655b423626e1f7ffb875e4b8aaeb030c06642abfbd18ed9fea55",
+    "HIT_TEST_JS": "8e3b7c32326783d5b15cb294a658db3a1284fcd54ee489ccf50674ac4f122c51",
+    "LOGIN_BUTTON_JS": "422cc0ca73ebde9e8297fdc7e6b4ca5760bc5f0bfda5944b5fbc125248335cf9",
+    "LOGIN_CLICK_JS": "e8de0ead679ae0d823dd41cea942d775f5b8bbbbacb077f60391a52726b4538b",
+    "LOGIN_OK_JS": "1ddf56856836bf81871647c4c06ab5ef9582697cba397f628b4d490ad0d59afb",
+    "LOGIN_PENDING_JS": "9e7f0761f2fb6fbd231c236ab67b3ed67e7c43b99f2c4676fe3cb0f98001ef46",
+    "OAUTH_SECURITY_JS": "584cc9a8844dfef4a7e067644920c088f357b6079af86fe2063c9dabe8ad693b",
+    "PAGE_DIAG_JS": "7b317cb8b91c0e065060ecc536f050c858175875b43cb436dac3a7bd74b94572",
+    "QR_CLIP_JS": "19206d32b8e69c540e76811ebfb259306e15295bc15fb0ac73096cf6ffd75187",
+    "QR_ELEMENT_JS": "8068601b01958074df86802fbbfe4aa49e34b132c4a572ac73559cf4dfc50030",
+    "QR_FRAME_JS": "b74bd80a126bac6203c17045b79c445016df17b7dd54d13d4fd6f0aa13ee885e",
+    "QR_IFRAME_JS": "a701d7cc91f9e158bdc4c3aebd809b606a17f6134bcb5ce8da2aa8c868068f67",
+    "QR_REFRESH_CLICK_JS": "d92b4b81b4640c90c602086ed225ce7c089a2a2f12b6200151191570211ede5e",
+    "QR_REFRESH_JS": "2f90aadd20782bb38c2bb89f0aa031cd7f3901f0f72dd0f4d3e8adb0854728cc",
+    "QUEUE_TEXT_JS": "1cee853e2d7996738ddb85ea1a1b5d3acaa29ab782e371178df6f9d253c71a97",
+    "SECURITY_JS": "6003fbd4d276981394998e784653f4f1d6d0f3ae4e6f71f759750cf4903e896e",
+    "WINDOW_DUMP_JS": "86b0ceaf48e530da31699232bf32cbe0ef97250da9f50f522b4682383d514d56",
+    "_ACCOUNT_JS": "443a8f849ba5c7c317ae910c17bd26ce1b0dd74bd7f553d6b26add3b595de726",
+    "_ENTRY_JS": "49a35a901f19e78163b5348032e982b5bd58b03710696b79bdfb6824b4afc6e4",
+    "_GUARD_JS": "86cf4ffc6ec66c7c95e80ad345a5b7bfcc15707d4ddfe040095301c1f68a74d7",
+    "_TARGET_JS": "6b8470883d78895d9106b01af6d15b1ac782feb773a1fd059b4d76b81fb458d2"
+  }
+}

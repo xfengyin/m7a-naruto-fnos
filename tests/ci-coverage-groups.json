@@ -1,0 +1,60 @@
+{
+  "_comment": "覆盖率分组定义草案（技术方案 §3.3 覆盖率红线、§5 阶段 0 切片 0.2）。基线 36.5% / 73.2% 来自 v1 盘点；组内文件清单是 0.2 的草案，正式分组与 CI 分片口径在 0.7 定稿。0.7 之前的门禁只用 'baseline' 里的数字，不以本文件的文件清单为准。",
+  "_schema": {
+    "version": 1,
+    "source": "v1 盘点（/vol1/work/refactor-stats），coverage 工具为 python -m coverage（行覆盖）",
+    "note": "每组 measure 只统计 files 列表里实际存在的 .py；阶段 1–5 拆分后新文件由 0.7 的分组规则（按目录归属）自动归组，不手改本文件"
+  },
+  "thresholds": {
+    "panel_group_min_pct": 36.5,
+    "engine_group_min_pct": 73.2,
+    "rule": "每组行覆盖率不得低于本组 baseline（红线不降）；总体不得低于两者加权后的 baseline 总值"
+  },
+  "groups": {
+    "panel": {
+      "label": "面板组：HTTP 路由、模板渲染、任务调度入口、状态文件读写",
+      "baseline_pct": 36.5,
+      "dirs": ["app/panel"],
+      "files": [
+        "app/panel/panel.py",
+        "app/panel/gen_schema_runtime.py",
+        "app/panel/scheduler.py"
+      ]
+    },
+    "engine": {
+      "label": "引擎组：登录闸、浏览器自动化、任务流水线、MFA、StartCloudController 门面",
+      "baseline_pct": 73.2,
+      "dirs": ["app/engine"],
+      "files": [
+        "app/engine/__init__.py",
+        "app/engine/game_login.py",
+        "app/engine/game_login_cdp.py",
+        "app/engine/mfa_gate.py",
+        "app/engine/start_cloud.py",
+        "app/engine/mfa/__init__.py",
+        "app/engine/mfa/actions.py",
+        "app/engine/mfa/controller.py",
+        "app/engine/mfa/geometry.py",
+        "app/engine/mfa/live.py",
+        "app/engine/mfa/runner.py",
+        "app/engine/mfa/sources.py",
+        "app/engine/task/__init__.py",
+        "app/engine/task/anchors.py",
+        "app/engine/task/backfill.py",
+        "app/engine/task/collect.py",
+        "app/engine/task/collect_batch.py",
+        "app/engine/task/detector.py",
+        "app/engine/task/executor.py",
+        "app/engine/task/flow.py",
+        "app/engine/task/pipeline.py",
+        "app/engine/task/pipelines.py",
+        "app/engine/task/runner.py"
+      ]
+    }
+  },
+  "open_items": [
+    "0.7 定稿：拆分后新文件按目录自动归组（panel 组 = app/panel/**，引擎组 = app/engine/**），不再手维护 files 列表",
+    "0.7 定稿：CI 分片是否按组各跑一次 pytest（两条 job）还是单次跑两次 coverage report",
+    "待核对：v1 盘点的 36.5% / 73.2% 口径是否为行覆盖且是否含模板/静态资源（本文件假设只计 .py 行覆盖）"
+  ]
+}
