@@ -518,15 +518,16 @@ def test_f1_qr_expired_contract_still_present() -> None:
     """F3：0.1.27 的 qr_expired 判据仍在（过期层白名单与 qrlogin_img_out 并存）。"""
     src = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
     text = src.read_text(encoding="utf-8")
-    assert "qr_mengban" in text
-    assert "qrlogin_img_out" in text
+    probes_text = (Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "probes.py").read_text(encoding="utf-8")
+    assert "qr_mengban" in probes_text
+    assert "qrlogin_img_out" in probes_text
     assert "qr_expired" in text
 
 
 def test_f2_qr_clip_js_unchanged() -> None:
     """F5：QR_CLIP_JS 未被 0.1.29 改动。"""
-    src = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
+    src = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "probes.py"
     text = src.read_text(encoding="utf-8")
-    start = text.index('    QR_CLIP_JS = _ENTRY_JS + r"""')
-    block = text[start:text.index("    # ", start + 40)]
+    start = text.index('QR_CLIP_JS = _ENTRY_JS + r"""')
+    block = text[start:text.index("\n# ", start + 40)]
     assert "elementFromPoint(x+i,y+j)!==f" in block, "QR_CLIP_JS 命中判据被改动"

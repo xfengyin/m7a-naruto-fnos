@@ -81,8 +81,9 @@ def js_names(tree: ast.Module) -> list[str]:
 
 
 def probe_hashes(tree: ast.Module) -> dict[str, str]:
-    if str(ENGINE) not in sys.path:
-        sys.path.insert(0, str(ENGINE))
+    for path in (str(ROOT / "app"), str(ENGINE)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
     mod = importlib.import_module(MODULE)
     cls = getattr(mod, CLASS)
     out = {}

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from engine.audit.reasons import normalize_phase, normalize_reason
 from engine.start_cloud import START_URL, StartCloudController, invalidate_qr_file
 from engine.task.flow import ClickExecutor
 
@@ -28,17 +29,7 @@ def start_failure(executor: Any, *, login: bool = False) -> tuple[str, str]:
     entry = {} if login else getattr(executor, 'last_enter', None) or {}
     phase = entry.get('phase', 'pre_click')
     reason = getattr(executor, 'login_failure', 'login_timeout') if login else entry.get('reason')
-    if phase not in ('pre_click', 'dispatch', 'window', 'ready'):
-        phase = 'unknown'
-    if reason not in (*StartCloudController._TARGET_FAILURES, 'login_timeout', 'login_probe_failed',
-                      'oauth_frame_failed', 'oauth_security_probe_failed', 'qr_probe_failed', 'qr_capture_failed',
-                      'qr_invalidate_failed', 'qr_expired', 'queue_stalled', 'queue_requeue_failed',
-                      'start_session_expired',
-                      'blocked_by_overlay', 'no_driver', 'no_button', 'navigation_failed',
-                      'button_probe_failed', 'hit_probe_failed', 'click_error', 'window_probe_failed',
-                      'no_window_unknown', 'no_window_with_modal', 'queue_timeout', 'ready_timeout', 'ready_probe_failed'):
-        reason = 'unknown'
-    return phase, reason
+    return normalize_phase(phase), normalize_reason(reason)
 
 
 class StartCloudExecutor(ClickExecutor):
