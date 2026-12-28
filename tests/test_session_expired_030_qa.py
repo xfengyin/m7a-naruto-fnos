@@ -161,8 +161,8 @@ def test_b3_session_expired_recorded_in_runner() -> None:
     """B3：runner 侧不得把 start_session_expired 当普通 login_unconfirmed 吞掉。"""
     text = RUNNER.read_text(encoding="utf-8")
     assert "queue_session_expired" in text
-    # executor 白名单需含 start_session_expired
-    executor = (Path(__file__).resolve().parents[1] / "app" / "engine" / "task" / "executor.py").read_text(encoding="utf-8")
+    # executor 白名单需含 start_session_expired（阶段 1 起白名单单一来源：engine/audit/reasons.py）
+    executor = (Path(__file__).resolve().parents[1] / "app" / "engine" / "audit" / "reasons.py").read_text(encoding="utf-8")
     assert "'start_session_expired'" in executor, "executor 白名单缺 start_session_expired"
 
 
@@ -253,13 +253,14 @@ def test_f2_029_independent_failure_counter_not_regressed() -> None:
 def test_f3_028_qr_expired_not_regressed() -> None:
     text = SRC.read_text(encoding="utf-8")
     assert "qr_expired" in text and "qr_refresh_clicked" in text and "QR_REFRESH_JS" in text
-    assert "qrlogin_img_out" in text and "qrHit" in text
+    probes_text = (Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "probes.py").read_text(encoding="utf-8")
+    assert "qrlogin_img_out" in probes_text and "qrHit" in probes_text
 
 
 def test_f4_qr_clip_js_unchanged() -> None:
-    text = SRC.read_text(encoding="utf-8")
-    start = text.index('    QR_CLIP_JS = _ENTRY_JS + r"""')
-    block = text[start:text.index("    # ", start + 40)]
+    text = (Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "probes.py").read_text(encoding="utf-8")
+    start = text.index('QR_CLIP_JS = _ENTRY_JS + r"""')
+    block = text[start:text.index("\n# ", start + 40)]
     assert "elementFromPoint(x+i,y+j)!==f" in block
 
 
