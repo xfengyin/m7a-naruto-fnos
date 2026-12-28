@@ -36,6 +36,7 @@ GATES = [
     ("G14", "scripts/check_log_source.py"),
     ("G15", "scripts/check_login_gate_idempotent.py"),
     ("G16", "scripts/check_collect_mutex.py"),
+    ("L1", "scripts/check_layering.py"),
 ]
 ANCHOR = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)=((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.py):(\d+)\b")
 
