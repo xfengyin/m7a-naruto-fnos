@@ -80,7 +80,9 @@ def test_dom1_page_skeleton_nav_and_task_rows(tmp_path: Path) -> None:
                               gameLogin: document.getElementById('game-acc-login').textContent};
           result.version = document.getElementById('side-version').textContent;
           result.theme = document.body.dataset.theme;
-        """)
+        """, ready="""
+          document.querySelectorAll('#task-list .task-row').length >= 3 &&
+          document.querySelectorAll('#ov-tasks .task-row').length >= 3""")
         assert out["nav"] == [["overview", "总览"], ["tasks", "任务"], ["running", "运行与画面"], ["capture", "采集辅助"],
                               ["account", "账号"], ["schedule", "调度计划"], ["logs", "日志"], ["settings", "设置与更新"]]
         assert out["groups"] == ["工作台", "账号与计划", "诊断与设置"]
@@ -103,7 +105,8 @@ def test_dom1_page_skeleton_nav_and_task_rows(tmp_path: Path) -> None:
           result.accState = document.getElementById('acc-state').textContent;
           result.accUid = document.getElementById('acc-uid').textContent;
           result.gameBadge = document.getElementById('game-acc-badge').textContent;
-        """, hash_fragment="#account")
+        """, hash_fragment="#account",
+            ready="document.getElementById('acc-state').textContent !== '—'")
         assert acc["accBadge"] == "已登录", acc
         assert acc["accUid"] == "dom-stub", acc
 
@@ -121,7 +124,8 @@ def test_dom2_collecting_shows_hint_and_keeps_polling(tmp_path: Path) -> None:
           result.capState = document.getElementById('cap-state').textContent;
           result.overlayHidden = document.getElementById('nav-overlay').hidden;
           result.topTask = document.getElementById('top-task').textContent;
-        """, hash_fragment="#running")
+        """, hash_fragment="#running",
+            ready="document.getElementById('cap-state').textContent !== '—'")
         assert out["noteHidden"] is False and "锚点采集进行中" in out["noteText"], out
         assert out["capState"].startswith("进行中"), out["capState"]
         assert out["overlayHidden"] is False, "采集期 overlay 必须显示"
@@ -143,7 +147,8 @@ def test_dom2_not_collecting_stops_polling_on_terminal_task(tmp_path: Path) -> N
           result.noteHidden = document.getElementById('ov-collect-note').hidden;
           result.overlayHidden = document.getElementById('nav-overlay').hidden;
           result.capState = document.getElementById('cap-state').textContent;
-        """, hash_fragment="#running")
+        """, hash_fragment="#running",
+            ready="document.getElementById('cap-state').textContent !== '—'")
         assert out["noteHidden"] is True, out
         assert out["overlayHidden"] is True, "未采集时 overlay 隐藏"
         assert not out["capState"].startswith("进行中"), out["capState"]
@@ -183,7 +188,8 @@ def test_dom3_live_img_click_forwards_letterbox_coordinates(tmp_path: Path) -> N
           fire(rect.left + offX + 10, rect.top + offY + drawH / 2);          // 绘制区左缘内 10px
           await new Promise((r) => setTimeout(r, 300));
           result.toast = document.getElementById('toast').textContent;
-        """, hash_fragment="#running")
+        """, hash_fragment="#running",
+            ready="!!document.getElementById('live-img').getAttribute('src')")
         assert out["natural"] == [LIVE_W, LIVE_H], out
         bodies = [json.loads(b) for b in srv.bodies("/api/nav/click")]
         assert len(bodies) == 2, "黑边点击不得转发；绘制区中心与左缘各转发一次，实际 %d 次" % len(bodies)
@@ -213,7 +219,8 @@ def test_dom3_click_403_toasts_backend_reason(tmp_path: Path) -> None:
           img.dispatchEvent(new MouseEvent('click', {clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, bubbles: true}));
           await new Promise((r) => setTimeout(r, 300));
           result.toast = document.getElementById('toast').textContent;
-        """, hash_fragment="#running")
+        """, hash_fragment="#running",
+            ready="!!document.getElementById('live-img').getAttribute('src')")
         assert srv.count("/api/nav/click") == 1
         assert "转发失败" in out["toast"] and "stub_403" in out["toast"], out["toast"]
 
@@ -227,7 +234,10 @@ def test_dom4_overlay_pointer_events_none_and_cursor_crosshair(tmp_path: Path) -
           result.cursor = getComputedStyle(document.getElementById('live-img')).cursor;
           result.overlayHiddenWhenIdle = document.getElementById('nav-overlay').hidden;
           result.livePanelHiddenWhenNoFrame = document.getElementById('live-panel').hidden;
-        """, hash_fragment="#running")
+        """, hash_fragment="#running",
+            ready="document.getElementById('cap-state').textContent !== '—' && "
+                   "(document.getElementById('live-panel').hidden || "
+                   "!!document.getElementById('live-img').getAttribute('src'))")
         assert out["overlay"] == "none"
         assert out["cursor"] == "crosshair"
         assert out["overlayHiddenWhenIdle"] is True, "未采集时 overlay 隐藏"
@@ -252,7 +262,7 @@ def test_dom5_install_running_polls_install_log_then_stops(tmp_path: Path) -> No
           result.installState = document.getElementById('install-state').textContent;
           result.installCardHidden = document.getElementById('install-card').hidden;
           result.installBtnHidden = document.getElementById('install-btn').hidden;
-        """)
+        """, ready="document.getElementById('install-state').textContent !== ''")
         assert out["installState"] == "正在：下载浏览器", out["installState"]
         assert out["installCardHidden"] is False, "安装中进度卡可见"
         assert out["installBtnHidden"] is True, "安装中「安装引擎」按钮隐藏"
@@ -277,7 +287,7 @@ def test_dom5_install_done_does_not_poll_install_log(tmp_path: Path) -> None:
         out = run_probe(srv, r"""
           result.installState = document.getElementById('install-state').textContent;
           result.installBtnHidden = document.getElementById('install-btn').hidden;
-        """)
+        """, ready="document.getElementById('install-state').textContent !== ''")
         assert out["installState"] == "已完成", out["installState"]
         assert out["installBtnHidden"] is False, "未安装且非 running 时显示「安装引擎」"
         _assert_golden(srv, "dom5-install-done")
