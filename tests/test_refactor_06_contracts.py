@@ -28,7 +28,9 @@ def test_c32_surface_run_write_order_keys_and_time_formats(tmp_path: Path,
     - 原始文本逐字节等于「按固定键序 json.dumps(indent=1)」的规范化序列化；
     - active.json 只有 id/state 两键且该两键的字节形态固定；
     - 文件名（``%Y%m%d-%H%M%S``）与记录内时间（``%Y-%m-%dT%H:%M:%S%z``）格式；
-    - ``queue_requeues`` 常量 0；``active.json`` / ``<run_id>.json`` 权限 0600。
+    - ``queue_requeues`` 常量 0；
+    - 权限：``active.json`` / ``<run_id>.json`` **未被 chmod**（基线为 ``write_text`` 默认权限，
+      即 ``0o666 & ~umask``；0600 契约的真实落点是 ``private/``、``write_requests.json`` 与 cookies）。
 
     只增强断言强度：不改被测行为、不改其它用例。任何键序/时间格式/权限/常量改动都会让本用例变红。
     """
@@ -63,6 +65,8 @@ def test_c32_surface_run_write_order_keys_and_time_formats(tmp_path: Path,
     raw_active = events[0][1]
     raw_record = events[1][1]
     assert raw_active == json.dumps({"id": RUN_ID, "state": "running"}, ensure_ascii=False)
+    # 原有用例的 id 断言保留（本次只增强、不削弱既有断言）
+    assert json.loads(raw_active)["id"] == RUN_ID
     record = json.loads(raw_record)
     assert raw_record == json.dumps(record, ensure_ascii=False, indent=1)
     # 键序：固定键在前、可选键按 OPTIONAL_KEYS 追加，逐字节可复现
