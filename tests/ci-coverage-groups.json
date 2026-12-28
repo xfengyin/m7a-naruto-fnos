@@ -23,6 +23,7 @@
       "files": [
         "app/engine/__init__.py",
         "app/engine/audit/__init__.py",
+        "app/engine/audit/log.py",
         "app/engine/audit/reasons.py",
         "app/engine/game_login.py",
         "app/engine/game_login_cdp.py",
@@ -40,6 +41,7 @@
         "app/engine/start_auth/__init__.py",
         "app/engine/start_auth/probes.py",
         "app/engine/start_auth/qr_geometry.py",
+        "app/engine/start_auth/session_state.py",
         "app/engine/start_cloud.py",
         "app/engine/task/__init__.py",
         "app/engine/task/anchors.py",
@@ -53,7 +55,7 @@
         "app/engine/task/pipelines.py",
         "app/engine/task/runner.py"
       ],
-      "file_count": 31
+      "file_count": 33
     }
   },
   "ungrouped": []

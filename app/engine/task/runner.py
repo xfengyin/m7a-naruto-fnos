@@ -24,6 +24,7 @@ from pathlib import Path
 # 把 APPDEST 挂进来才能 import engine.task.*（面板 start_task 用这种方式调用）。
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from engine.audit.log import build_run_record, write_run_snapshot  # noqa: E402
 from engine.task.anchors import AnchorRegistry  # noqa: E402
 from engine.task.detector import NullDetector, RapidOcrDetector  # noqa: E402
 from engine.task.executor import resolve_executor, start_failure  # noqa: E402
@@ -100,38 +101,10 @@ def surface_run(data_dir: Path, result: dict, *, run_id: str | None = None) -> N
     新增字段只放整数与枚举，绝不含二维码内容/URL/token。
     """
     runs = data_dir / "logs" / "runs"
-    runs.mkdir(parents=True, exist_ok=True)
     run_id = run_id or _run_id()
-    state = {
-        "succeeded": "succeeded", "blocked": "blocked", "failed": "failed",
-        "running": "running",
-    }.get(result.get("round"), "failed")
-    record = {
-        "id": run_id,
-        "date": result.get("date"),
-        "state": state,
-        "round": result.get("round"),
-        "clicks": result.get("clicks", 0),
-        "login_mode": result.get("login_mode"),
-        "probe_path": result.get("probe_path"),
-        "frame_geometry": result.get("frame_geometry"),
-        "tasks": result.get("tasks", []),
-        "started_at": result.get("started_at"),
-        "finished_at": result.get("finished_at"),
-    }
-    # 0.1.28：阶段与进度字段（只放枚举/整数）。
-    for key in ("phase", "stage", "substage", "qr_issued", "qr_count",
-                "qr_expired", "qr_refresh_clicked",
-                "queue_position", "queue_waited_s", "queue_requeues", "queue_stalled",
-                "queue_requeue_failures", "queue_session_expired"):
-        if key in result:
-            record[key] = result[key]
-    (runs / "active.json").write_text(
-        json.dumps({"id": run_id, "state": state}, ensure_ascii=False), encoding="utf-8"
-    )
-    (runs / f"{run_id}.json").write_text(
-        json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    record = build_run_record(run_id, result)
+    state = record["state"]
+    write_run_snapshot(runs, state, record)
 
 
 def _run_mfa_task_layer(data_dir: Path, task: str) -> dict:

@@ -31,3 +31,17 @@ def diag_summary(value: dict[str, Any]) -> tuple[str, int, int]:
         buttons if type(buttons) is int else -1,
         frames if type(frames) is int else -1,
     )
+
+
+def button_diag_summary(diag: dict[str, Any]) -> tuple[str, int]:
+    """启动按钮未找到时的页面诊断（ready 非三态取 '?'；candidates 非 int 取 0）。"""
+    ready = diag.get('ready')
+    return (
+        ready if ready in ('complete', 'interactive', 'loading') else '?',
+        diag['candidates'] if type(diag.get('candidates')) is int else 0,
+    )
+
+
+def is_detail_url(url: str) -> bool:
+    """START 详情页判定（pathname 含 gamedetail/700724；允许 query/hash 差异，不放宽到任意域）。"""
+    return 'gamedetail/700724' in url.split('?')[0].split('#')[0]
