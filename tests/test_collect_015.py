@@ -6,8 +6,16 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 from engine.task.collect import ANCHOR_KEYWORDS, collect_anchor
 from engine.task.detector import RapidOcrDetector
+
+
+@pytest.fixture(autouse=True)
+def _stub_time_sleep(monkeypatch):
+    """PR-0（切片 0.1）：被测 collect_anchor 的冷启动/帧间 time.sleep 换成空操作，不加真实等待；用例与断言不变。"""
+    monkeypatch.setattr("time.sleep", lambda *_args, **_kwargs: None)
 
 
 class FakeExecutor:
