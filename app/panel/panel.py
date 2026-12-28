@@ -15,6 +15,7 @@ import base64
 import hashlib
 import hmac
 import html
+import importlib.util
 import json
 import os
 import platform
@@ -39,6 +40,23 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
+
+# ---- 面板兄弟模块（panel_kit）注册：三种加载方式均无包上下文，按文件路径显式注册后再顶层绝对导入 ----
+# 不把 panel 自身目录插进 sys.path：那会让 `import panel` 命中 panel.py 文件本身，
+# 破坏既有 `from panel import panel`（panel 作为命名空间包，tests/test_qr_expired_028_qa.py）。
+if "panel_kit" not in sys.modules:
+    _PANEL_KIT_DIR = Path(__file__).resolve().parent / "panel_kit"
+    _panel_kit_spec = importlib.util.spec_from_file_location(
+        "panel_kit", _PANEL_KIT_DIR / "__init__.py",
+        submodule_search_locations=[str(_PANEL_KIT_DIR)],
+    )
+    _panel_kit_module = importlib.util.module_from_spec(_panel_kit_spec)
+    sys.modules["panel_kit"] = _panel_kit_module
+    _panel_kit_spec.loader.exec_module(_panel_kit_module)
+    del _PANEL_KIT_DIR, _panel_kit_module, _panel_kit_spec
+
+from panel_kit.auth import basic_credentials, bearer_token, cookie_matches  # noqa: E402
+from panel_kit.routes import ROUTES  # noqa: E402
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
 DATA = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
@@ -2928,19 +2946,20 @@ class Handler(BaseHTTPRequestHandler):
         cookie = self.headers.get("Cookie") or ""
         for part in cookie.split(";"):
             key, _, value = part.strip().partition("=")
-            if key == COOKIE_NAME and hmac.compare_digest(value, token):
+            if key == COOKIE_NAME and cookie_matches(value, token):
                 return True
         auth = self.headers.get("Authorization") or ""
-        if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), token):
+        bearer = bearer_token(auth)
+        if bearer is not None and hmac.compare_digest(bearer, token):
             return True
-        if auth.startswith("Basic "):
-            try:
-                raw = base64.b64decode(auth[6:]).decode("utf-8", "replace")
-                user, _, password = raw.partition(":")
+        try:
+            credentials = basic_credentials(auth)
+            if credentials is not None:
+                user, password = credentials
                 if user == USERNAME and hmac.compare_digest(password, current_password()):
                     return True
-            except Exception:
-                pass
+        except Exception:
+            pass
         return False
 
     def send_bytes(self, status, data, content_type="text/plain; charset=utf-8", headers=None):
