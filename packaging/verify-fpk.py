@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import io
@@ -37,11 +38,28 @@ ALLOWED = ["Nosafari", "moesnow", "March7thAssistant", "基座", "m7a-naruto-fno
 WRITE_CALL = re.compile(r"write_bytes|open\([^)]*[\"']w[bx]|\.save\(|shutil\.(copy|move)")
 
 
+QR_FILE_DEF = re.compile(r"QR_FILE\s*=\s*[^\n]*")
+
+
+def _qr_file_assignments(name: str, text: str, problems: list[str]) -> None:
+    """只把 AST 里 `QR_FILE = ...` 赋值语句的源码段当定义（docstring/注释里的说明文字不算），
+    再交给原正则 QR_FILE_DEF 判定；正则本身一字不改。与 G3「行首定义」口径一致且更严（任意缩进的真定义都查）。"""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return  # 非法 Python 不在这里报，由 G5/编译门禁负责
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "QR_FILE" for t in targets):
+                seg = ast.get_source_segment(text, node) or ""
+                if "PRIVATE" not in seg:
+                    problems.append(f"{name}:{node.lineno}: QR_FILE 未指向 private：{seg.splitlines()[0][:80]}")
+
+
 def _check_py(name: str, text: str, problems: list[str]) -> None:
     """与 scripts/check_qr_disk_write.py G3 同口径：QR_FILE 定义须指向 PRIVATE；qrcode/LOGS-png 行 + 写调用同行即红。"""
-    qr_defs = re.findall(r"QR_FILE\s*=\s*[^\n]*", text)
-    if any("PRIVATE" not in d for d in qr_defs):
-        problems.append(f"{name}: QR_FILE 未指向 private：{qr_defs}")
+    _qr_file_assignments(name, text, problems)
     for i, line in enumerate(text.splitlines(), 1):
         if ("qrcode_login.png" in line or re.search(r"LOGS[^\"']*\.png", line)) and WRITE_CALL.search(line):
             problems.append(f"{name}:{i}: qrcode/LOGS 图片落盘写入")
@@ -144,6 +162,8 @@ def _build_fpk(path: Path, *, py_extra: dict[str, str] | None = None, web_extra:
         ocr_rel: ocr_bytes,
         "panel/VERSION": version,
         "panel/panel.py": "QR_FILE = PRIVATE / 'qrcode_login.png'\n",
+        # 与基线 engine/start_cloud.py:135 同形：docstring 说明文字含「QR_FILE = DATA/private/...」，不是定义
+        "engine/start_cloud.py": '"""QR 落点：由外部传入（面板 QR_FILE = DATA/private/qrcode_login.png，0700）；\n"""\n',
         "panel/templates/index.html": "<html>ok</html>\n",
         "panel/templates/login.html": "<html>ok</html>\n",
         **py_extra, **web_extra,
@@ -178,6 +198,9 @@ def self_test() -> int:
         ("正对照：最小合法包", {}, {}, "9.9.9", True),
         ("坏包 1：panel_kit/qr.py 写 qrcode_login.png",
          {"panel/panel_kit/qr.py": "LOGS = DATA / 'logs'\n(LOGS / 'qrcode_login.png').write_bytes(b'x')\n"},
+         {}, "9.9.9", False),
+        ("坏包 1b：engine/qr.py 缩进处真定义 QR_FILE = LOGS / ...",
+         {"engine/qr.py": "def setup():\n    LOGS = DATA / 'logs'\n    QR_FILE = LOGS / 'qrcode_login.png'\n"},
          {}, "9.9.9", False),
         ("坏包 2：static/js/x.js 含残留词", {}, {"panel/static/js/x.js": "// 清体力\n"}, "9.9.9", False),
         ("坏包 3：VERSION 不符", {}, {}, "0.0.1", False),
