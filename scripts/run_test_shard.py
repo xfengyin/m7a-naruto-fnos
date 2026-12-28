@@ -31,6 +31,12 @@ PANEL_IMPORTS = {"panel", "scheduler", "gen_schema_runtime"}
 ENGINE_PATHS = ("app/engine", "engine/")
 PANEL_PATHS = ("app/panel", "panel.py", "scheduler.py", "gen_schema_runtime")
 MARKER_EXPR = {"panel": "not mfa and not dom", "engine": "mfa or dom"}
+# ci.yml 的 MFA 作业已点名执行的测试文件（需要 maafw/Pillow 的用例都由该作业跑），
+# 分片不再重复收集它们（0.7 跳过清单残留修复：test_geometry_click_024_qa.py 的 3 例需 Pillow，
+# 仅 MFA 作业装了 Pillow；引擎分片继续收集会再报 3 条 skip）。
+MFA_JOB_FILES = {
+    TESTS / "test_geometry_click_024_qa.py",
+}
 
 
 def signals(path: Path) -> tuple[set[str], set[str]]:
@@ -63,6 +69,8 @@ def classify() -> dict[str, dict]:
     files = sorted(set(TESTS.rglob("test_*.py")) | set(TESTS.rglob("*_test.py")))
     table = {}
     for f in files:
+        if f in MFA_JOB_FILES:
+            continue  # 由 MFA 作业执行，不参与分片
         eng, pan = signals(f)
         if eng and pan:
             if any('"panel.py"' in s for s in pan):
@@ -109,6 +117,8 @@ def main() -> int:
              "| 文件 | 归类依据 |", "|---|---|"]
     lines += [f"| {f.relative_to(ROOT).as_posix()} | {why}{('：' + '，'.join(sig)) if sig else ''} |"
               for f, (side, why, sig) in table.items() if side == shard]
+    if MFA_JOB_FILES:
+        lines += ["", "不参与分片（由 MFA 作业点名执行）：" + "、".join(sorted(f.relative_to(ROOT).as_posix() for f in MFA_JOB_FILES))]
     summary = "\n".join(lines)
     print(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

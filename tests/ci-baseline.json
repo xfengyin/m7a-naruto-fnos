@@ -1,35 +1,30 @@
 {
-  "_comment": "CI 作业时长阈值（秒）。依据：最近三次全绿 run #149 / #150 / #151 各 job 的最大耗时；阈值 = max(1.5 × 依据值, 依据值 + 30s)，向上取整到 5s。#150 的 Test 482s 是 PR-0 合并前 15 秒触发的合并引用（无 sleep 桩），不作依据，Test 的依据取 #149/#151（144s / 136s）。分片后的两个 Test 作业与 Coverage Gate 依据分片后的 run #156 / #157。更新阈值须另开带 ci-baseline 标签的 PR（测试计划 §5.2 R4）。",
+  "_comment": "CI 作业时长阈值（秒）。依据：切片 0.6/0.7 全部合并后最新全绿 run #172（id 52271971501，head fea10a0，workflow_dispatch on integration/0.1.20，COVERAGE_ON=true 与 refactor/* PR 同口径）各 job 实测最大耗时；阈值 = ceil5(max(1.5 × 依据值, 依据值 + 30s))。算式：Lint 16→max(24,46)=46→50；Panel Static 6→max(9,36)=36→40；Build FPK 22→max(33,52)=52→55；Driver Smoke 22→max(33,52)=52→55；Test (panel 分片) 115→max(172.5,145)=172.5→175；Test (engine 分片) 145→max(217.5,175)=217.5→220；MFA 36→max(54,66)=66→70；Deps Smoke 23→max(34.5,53)=53→55；Coverage Gate 9→max(13.5,39)=39→40。更新阈值须另开带 ci-baseline 标签的 PR（测试计划 §5.2 R4）。",
   "rule": "threshold_s = ceil5(max(1.5 * basis_s, basis_s + 30))",
   "basis_runs": [
-    149,
-    150,
-    151,
-    156,
-    157
+    172
   ],
   "observed_max_s": {
-    "Lint (py/bash + 门禁 G3/G5)": 9,
+    "Lint (py/bash + 门禁 G3/G5)": 16,
     "Panel Static Check (G4)": 6,
-    "Build FPK (L0 壳包)": 19,
-    "Driver Smoke (G11 chromedriver 配对)": 29,
-    "Test (pytest)": 144,
-    "MFA (three-task offline replay)": 35,
-    "Deps Smoke (requirements + maafw + mail replay)": 30,
-    "CI Summary": 4,
-    "Test (panel 分片, pytest)": 45,
-    "Test (engine 分片, pytest)": 133,
+    "Build FPK (L0 壳包)": 22,
+    "Driver Smoke (G11 chromedriver 配对)": 22,
+    "MFA (three-task offline replay)": 36,
+    "Deps Smoke (requirements + maafw + mail replay)": 23,
+    "CI Summary": 9,
+    "Test (panel 分片, pytest)": 115,
+    "Test (engine 分片, pytest)": 145,
     "Coverage Gate (门面组只升不降)": 9
   },
   "thresholds_s": {
-    "Lint (py/bash + 门禁 G3/G5)": 40,
+    "Lint (py/bash + 门禁 G3/G5)": 50,
     "Panel Static Check (G4)": 40,
-    "Build FPK (L0 壳包)": 50,
-    "Driver Smoke (G11 chromedriver 配对)": 60,
-    "Test (panel 分片, pytest)": 75,
-    "Test (engine 分片, pytest)": 200,
-    "MFA (three-task offline replay)": 65,
-    "Deps Smoke (requirements + maafw + mail replay)": 60,
+    "Build FPK (L0 壳包)": 55,
+    "Driver Smoke (G11 chromedriver 配对)": 55,
+    "Test (panel 分片, pytest)": 175,
+    "Test (engine 分片, pytest)": 220,
+    "MFA (three-task offline replay)": 70,
+    "Deps Smoke (requirements + maafw + mail replay)": 55,
     "Coverage Gate (门面组只升不降)": 40
   }
 }
