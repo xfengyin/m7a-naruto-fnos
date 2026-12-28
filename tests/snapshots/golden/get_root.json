@@ -1,0 +1,20 @@
+{
+  "_note": "GET / 在空数据目录下的真实响应；Date/Server 的值不冻结，Server 只冻结前缀",
+  "status": 200,
+  "sha256": "b2468de3af6c40409c81bf00cb96ec9e648ec235230fca57c5145c14c04b321a",
+  "length": 96830,
+  "header_names": [
+    "Server",
+    "Date",
+    "Content-Type",
+    "Content-Length",
+    "Cache-Control"
+  ],
+  "headers": {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": "96830",
+    "Cache-Control": "no-store"
+  },
+  "server_prefix": "naruto-daily/3.0",
+  "body_file": "get_root_body.html"
+}
