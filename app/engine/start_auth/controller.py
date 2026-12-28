@@ -488,8 +488,6 @@ class LoginGate:
         host, buttons, frames = diag_summary(value)
         self._log('[login] 页面诊断: host=%s 按钮候选=%d iframe=%d' % (host, buttons, frames))
 
-    @staticmethod
-
     def _qr_clip_attempt(self, *, security_only=False):
         """一次二维码区域探测：返回 (state, clip, saw_oauth)。
 

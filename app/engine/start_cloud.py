@@ -201,13 +201,13 @@ class StartCloudController:
     def _qr_rect(value):
         return LoginGate._qr_rect(value)
 
-    def check_oauth_status(self) -> str | None:
+    def check_oauth_status(self):
         return LoginGate.check_oauth_status(self)
 
-    def _qr_clip(self, *, security_only: bool = False) -> Path | None:
+    def _qr_clip(self, *, security_only=False):
         return LoginGate._qr_clip(self, security_only=security_only)
 
-    def save_qr(self, png: bytes) -> bool:
+    def save_qr(self, png: bytes) -> None:
         """写出二维码到 DATA/private/（0700）并落有效标记。"""
         return LoginGate.save_qr(self, png)
 
@@ -227,7 +227,7 @@ class StartCloudController:
         return LoginGate._safe_page(self, failure, oauth=oauth)
 
 
-    def _qr_clip_attempt(self, *, security_only: bool = False) -> tuple[Path | None, str | None]:
+    def _qr_clip_attempt(self, *, security_only=False):
         return LoginGate._qr_clip_attempt(self, security_only=security_only)
 
     def _login_ready_for_action(self) -> bool:
