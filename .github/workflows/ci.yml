@@ -380,15 +380,17 @@ jobs:
           pattern: covdata-*
           merge-multiple: true
       # [report] include_namespace_packages：app/panel 没有 __init__.py，不加这项 coverage 找未执行文件时会
-      # 跳过它（scheduler.py / gen_schema_runtime.py 就不会出现在报告里）。
+      # 跳过它（scheduler.py / gen_schema_runtime.py 就不会出现在报告里）。未执行文件计 0 的 touch 发生在
+      # combine 的收尾阶段，所以 combine 本身也必须带 rcfile，只在 xml 时带是无效的。
       - name: combine → coverage.xml（source = app，未被执行的文件计 0）
         run: |
           set -euo pipefail
           ls -l covdata-*
           printf '[run]\nsource = app\nbranch = True\n[report]\ninclude_namespace_packages = True\n' > /tmp/coverage.rc
+          export COVERAGE_RCFILE=/tmp/coverage.rc
           python -m coverage combine covdata-panel covdata-engine covdata-mfa
-          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage xml -o coverage.xml
-          COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage report | tee coverage-report.txt
+          python -m coverage xml -o coverage.xml
+          python -m coverage report | tee coverage-report.txt
           cat coverage-report.txt >> "$GITHUB_STEP_SUMMARY"
       - name: 门禁：按门面组对比基线（无基线或手动要求时改为生成基线）
         run: |
