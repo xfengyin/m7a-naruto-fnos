@@ -1241,7 +1241,8 @@ class StartCloudController:
                 return 'blocked', queue
             now = time.monotonic()
             # 0.1.29：安全快检与画面就绪仍每轮都做；只有**位次采样**受 30s 节流。
-            result = tracker.tick(now, deadline - now, self._queue_state)
+            # 超时出口留给 while 条件 + 循环外 _notify_progress：门面不传剩余预算（remaining_s=None，不判 TIMEOUT）。
+            result = tracker.tick(now, sample=self._queue_state)
             self.queue_waited_s = result.queue_waited_s
             if result.sampled and self.login_block:
                 self.last_enter['reason'] = self.login_block
@@ -1274,8 +1275,6 @@ class StartCloudController:
                     self._notify_progress()
             if result.decision is queue_sm.Decision.STALLED:
                 return 'stalled', queue
-            if result.decision is queue_sm.Decision.TIMEOUT:
-                return 'timeout', queue
             time.sleep(1)
         self._notify_progress()
         return 'timeout', queue

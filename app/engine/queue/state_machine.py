@@ -76,8 +76,14 @@ class QueueTracker:
         self._last_sample: float | None = None
         self._queue: dict[str, Any] | None = None
 
-    def tick(self, now: float, remaining_s: float,
+    def tick(self, now: float, remaining_s: float | None = None,
              sample: Callable[[], dict[str, Any] | None] | None = None) -> TickResult:
+        """一拍判定。
+
+        remaining_s=None 表示调用方自行管理超时（门面 _wait_ready 的 while + 循环外 notify）：
+        本拍不产出 TIMEOUT、不追加超时 Notify，只做采样/停滞/进度三态事件。
+        传入数值且 <= 0 时返回 TIMEOUT 并发 Notify（P-12 / C35 单测直接覆盖）。
+        """
         waited = int(now - self._started)
         events: list[Event] = []
         sampled = False
@@ -91,28 +97,8 @@ class QueueTracker:
             if q is not None:
                 self._queue = q
                 sampled_queue = q
-                pos = q.get('position')
-                sampled_pos = pos
-                if pos is not None:
-                    self._seen_valid_position = True
-                    self._lost_count = 0
-                    if pos == self._last_position:
-                        self._stall_count += 1
-                    else:
-                        self._stall_count = 0
-                    self._last_position = pos
-                    if (self._seen_valid_position and pos > 1
-                            and self._stall_count >= self._samples):
-                        stalled = True
-                        events.append(LogStalled(kind='unchanged', count=self._stall_count, position=pos))
-                else:
-                    if self._seen_valid_position:
-                        self._lost_count += 1
-                        if self._lost_count >= self._samples:
-                            stalled = True
-                            events.append(LogStalled(kind='lost', count=self._lost_count))
-                    else:
-                        self._lost_count = 0
+                sampled_pos = q.get('position')
+                stalled = self._apply_sample(sampled_pos, events)
         if stalled:
             events.append(Notify())
             return TickResult(Decision.STALLED, waited, sampled_pos, sampled_queue, sampled, True, events)
@@ -121,7 +107,31 @@ class QueueTracker:
             events.append(LogProgress(pos, waited, bool(self._queue)))
             self._last_report = now
             events.append(Notify())
-        if remaining_s <= 0:
+        if remaining_s is not None and remaining_s <= 0:
             events.append(Notify())
             return TickResult(Decision.TIMEOUT, waited, sampled_pos, sampled_queue, sampled, False, events)
         return TickResult(Decision.WAIT, waited, sampled_pos, sampled_queue, sampled, False, events)
+
+    def _apply_sample(self, pos: int | None, events: list[Event]) -> bool:
+        """位次采样计数与停滞判定（原 tick 内联分支逐字搬入）；返回是否判定停滞。"""
+        if pos is not None:
+            self._seen_valid_position = True
+            self._lost_count = 0
+            if pos == self._last_position:
+                self._stall_count += 1
+            else:
+                self._stall_count = 0
+            self._last_position = pos
+            if (self._seen_valid_position and pos > 1
+                    and self._stall_count >= self._samples):
+                events.append(LogStalled(kind='unchanged', count=self._stall_count, position=pos))
+                return True
+            return False
+        if self._seen_valid_position:
+            self._lost_count += 1
+            if self._lost_count >= self._samples:
+                events.append(LogStalled(kind='lost', count=self._lost_count))
+                return True
+            return False
+        self._lost_count = 0
+        return False
