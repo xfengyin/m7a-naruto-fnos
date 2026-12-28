@@ -39,11 +39,14 @@ def parse_xml(path: Path) -> dict[str, tuple[int, int]]:
     return per_file
 
 
-def lookup(per_file: dict[str, tuple[int, int]], rel: str) -> tuple[int, int] | None:
+def lookup(per_file: dict[str, tuple[int, int]], rel: str):
+    """rel 是分组文件里的仓库相对路径（app/panel/panel.py）；coverage xml 的 filename 是相对
+    <source> 目录的（source = app 时为 panel/panel.py），也可能是绝对路径，所以双向按后缀匹配。
+    返回 (covered, total, 匹配到的 xml 键) 或 None。"""
     if rel in per_file:
-        return per_file[rel]
-    hits = [v for k, v in per_file.items() if k.endswith("/" + rel)]
-    return hits[0] if len(hits) == 1 else None
+        return per_file[rel][0], per_file[rel][1], rel
+    hits = [k for k in per_file if k.endswith("/" + rel) or ("/" + rel).endswith("/" + k)]
+    return (per_file[hits[0]][0], per_file[hits[0]][1], hits[0]) if len(hits) == 1 else None
 
 
 def measure(xml: Path) -> dict:
@@ -52,6 +55,7 @@ def measure(xml: Path) -> dict:
     rows = {}
     all_cov = all_tot = 0
     missing = []
+    matched = set()
     for name, g in groups.items():
         cov = tot = 0
         for rel in g["files"]:
@@ -59,14 +63,14 @@ def measure(xml: Path) -> dict:
             if hit is None:
                 missing.append(f"{name}:{rel}")
                 continue
+            matched.add(hit[2])
             cov += hit[0]
             tot += hit[1]
         rows[name] = {"covered": cov, "total": tot, "pct": 100.0 * cov / tot if tot else 0.0}
         all_cov += cov
         all_tot += tot
-    # xml 里出现在 app/ 下却不在任何组的文件（理论上为空：生成器已按目录全覆盖）
-    grouped = {rel for g in groups.values() for rel in g["files"]}
-    stray = sorted(k for k in per_file if k.startswith("app/") and k not in grouped)
+    # xml 里（source = app，所以都在 app/ 下）却没匹配到任何组的文件：生成器已按目录全覆盖，理论上为空
+    stray = sorted(k for k in per_file if k not in matched)
     rows["total"] = {"covered": all_cov, "total": all_tot, "pct": 100.0 * all_cov / all_tot if all_tot else 0.0}
     return {"rows": rows, "missing": missing, "stray": stray}
 
@@ -96,6 +100,9 @@ def main() -> int:
     res = measure(xml)
     print(fmt_table(res))
     rows = res["rows"]
+    if res["missing"]:
+        print("FAIL 组内文件在 coverage.xml 里缺失（未被测量）：" + ", ".join(res["missing"]))
+        return 1
     if a.write_baseline:
         out = {
             "_comment": (
@@ -118,9 +125,6 @@ def main() -> int:
         return 1
     base = json.loads(baseline_path.read_text(encoding="utf-8"))
     rc = 0
-    if res["missing"]:
-        print("FAIL 组内文件在 coverage.xml 里缺失（未被测量）：" + ", ".join(res["missing"]))
-        rc = 1
     if res["stray"]:
         msg = "app/ 下有未归组文件：" + ", ".join(res["stray"])
         print(("FAIL " if a.fail_on_stray else "NOTE ") + msg)

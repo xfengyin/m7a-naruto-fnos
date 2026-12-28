@@ -1,7 +1,13 @@
 {
-  "_comment": "CI 作业时长阈值（秒）。依据：最近三次全绿 run #149 / #150 / #151 各 job 的最大耗时；阈值 = max(1.5 × 依据值, 依据值 + 30s)，向上取整到 5s。#150 的 Test 482s 是 PR-0 合并前 15 秒触发的合并引用（无 sleep 桩），不作依据，Test 的依据取 #149/#151（144s / 136s）。分片后的两个 Test 作业与 Coverage Gate 没有历史数据，初值见 initial。更新阈值须另开带 ci-baseline 标签的 PR（测试计划 §5.2 R4）。",
+  "_comment": "CI 作业时长阈值（秒）。依据：最近三次全绿 run #149 / #150 / #151 各 job 的最大耗时；阈值 = max(1.5 × 依据值, 依据值 + 30s)，向上取整到 5s。#150 的 Test 482s 是 PR-0 合并前 15 秒触发的合并引用（无 sleep 桩），不作依据，Test 的依据取 #149/#151（144s / 136s）。分片后的两个 Test 作业与 Coverage Gate 依据分片后的 run #156 / #157。更新阈值须另开带 ci-baseline 标签的 PR（测试计划 §5.2 R4）。",
   "rule": "threshold_s = ceil5(max(1.5 * basis_s, basis_s + 30))",
-  "basis_runs": [149, 150, 151],
+  "basis_runs": [
+    149,
+    150,
+    151,
+    156,
+    157
+  ],
   "observed_max_s": {
     "Lint (py/bash + 门禁 G3/G5)": 9,
     "Panel Static Check (G4)": 6,
@@ -10,22 +16,20 @@
     "Test (pytest)": 144,
     "MFA (three-task offline replay)": 35,
     "Deps Smoke (requirements + maafw + mail replay)": 30,
-    "CI Summary": 4
+    "CI Summary": 4,
+    "Test (panel 分片, pytest)": 45,
+    "Test (engine 分片, pytest)": 133,
+    "Coverage Gate (门面组只升不降)": 9
   },
   "thresholds_s": {
     "Lint (py/bash + 门禁 G3/G5)": 40,
     "Panel Static Check (G4)": 40,
     "Build FPK (L0 壳包)": 50,
     "Driver Smoke (G11 chromedriver 配对)": 60,
-    "Test (panel 分片, pytest)": 220,
-    "Test (engine 分片, pytest)": 220,
+    "Test (panel 分片, pytest)": 75,
+    "Test (engine 分片, pytest)": 200,
     "MFA (three-task offline replay)": 65,
     "Deps Smoke (requirements + maafw + mail replay)": 60,
-    "Coverage Gate (门面组只升不降)": 60
-  },
-  "initial": {
-    "Test (panel 分片, pytest)": "取分片前 Test 整体阈值 220s（任何一片都不应比分片前整体更慢）；首个分片 run 后按实测收紧",
-    "Test (engine 分片, pytest)": "取分片前 Test 整体阈值 220s（任何一片都不应比分片前整体更慢）；首个分片 run 后按实测收紧",
-    "Coverage Gate (门面组只升不降)": "无历史；按 combine + xml + 对比约 10s 加环境准备估 60s，首个 run 后按实测收紧"
+    "Coverage Gate (门面组只升不降)": 40
   }
 }

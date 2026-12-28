@@ -379,13 +379,13 @@ jobs:
         with:
           pattern: covdata-*
           merge-multiple: true
-      # relative_files 只是 [run] 配置项而非 xml/report 的命令行选项；xml 里是绝对路径，
-      # check_coverage_floor.py 按路径后缀匹配分组文件里的相对路径。
+      # include_namespace_packages：app/panel 没有 __init__.py，不加这项 coverage 找未执行文件时会跳过它
+      # （scheduler.py / gen_schema_runtime.py 就不会出现在报告里）。
       - name: combine → coverage.xml（source = app，未被执行的文件计 0）
         run: |
           set -euo pipefail
           ls -l covdata-*
-          printf '[run]\nsource = app\nbranch = True\n' > /tmp/coverage.rc
+          printf '[run]\nsource = app\nbranch = True\ninclude_namespace_packages = True\n' > /tmp/coverage.rc
           python -m coverage combine covdata-panel covdata-engine covdata-mfa
           COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage xml -o coverage.xml
           COVERAGE_RCFILE=/tmp/coverage.rc python -m coverage report | tee coverage-report.txt
