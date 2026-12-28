@@ -1,0 +1,9 @@
+{
+  "/api/account": 2,
+  "/api/install/log": 2,
+  "/api/run": 2,
+  "/api/schedule": 1,
+  "/api/status": 2,
+  "/api/tasks": 1,
+  "/api/tasks/diagnostics": 1
+}
