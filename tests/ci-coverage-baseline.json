@@ -1,0 +1,25 @@
+{
+  "_comment": "覆盖率基线（CI 实测，按门面组，行覆盖）。由 scripts/check_coverage_floor.py --write-baseline 生成；门禁口径：每组与 total 相对本文件只升不降。切片 0.7 要求在 0.4/0.5/0.6 全部合并后重新生成一次再合并。",
+  "generated_by": "scripts/check_coverage_floor.py",
+  "metric": "line coverage %，向下取整到 0.01",
+  "source": "run 161 (52207427805) head 5171d2b7799acd2bc460c4314977c29532895c14 2026-12-28T02:12:38Z",
+  "groups": {
+    "panel": 35.57,
+    "engine": 71.69
+  },
+  "total": 56.49,
+  "lines": {
+    "panel": [
+      1025,
+      2881
+    ],
+    "engine": [
+      2844,
+      3967
+    ],
+    "total": [
+      3869,
+      6848
+    ]
+  }
+}
