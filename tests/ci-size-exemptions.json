@@ -1,0 +1,40 @@
+{
+  "_comment": "规模阈值豁免清单；用户 2026-12-28 按方案 1 确认（保留旧锚点层）。改动须另开带 ci-baseline 标签的 PR 并经用户确认",
+  "thresholds": {
+    "file_lines": 800,
+    "func_lines": 80,
+    "cc": 15
+  },
+  "functions": [
+    {
+      "file": "app/engine/task/collect.py",
+      "func": "collect_anchor",
+      "reason": "旧锚点层（NARUTO_TASK_ENGINE=legacy）；用户 2026-12-28 按方案 1 确认豁免并保留"
+    },
+    {
+      "file": "app/engine/task/collect_batch.py",
+      "func": "_detect_kicked",
+      "reason": "旧锚点层；同上"
+    },
+    {
+      "file": "app/engine/task/collect_batch.py",
+      "func": "main",
+      "reason": "旧锚点层；同上"
+    },
+    {
+      "file": "app/engine/task/backfill.py",
+      "func": "measure",
+      "reason": "旧锚点层；同上"
+    },
+    {
+      "file": "app/engine/task/backfill.py",
+      "func": "main",
+      "reason": "旧锚点层；同上"
+    },
+    {
+      "file": "app/engine/task/flow.py",
+      "func": "run_round",
+      "reason": "旧锚点层；同上"
+    }
+  ]
+}
