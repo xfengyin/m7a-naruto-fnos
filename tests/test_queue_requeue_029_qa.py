@@ -347,12 +347,10 @@ def test_b3_level2_new_tab_records_detail_handle() -> None:
     assert ctl._detail_handle, "级 2 成功后必须把新句柄记为本轮详情句柄"
 
 
-def test_b4_level3_in_place_launch_exists() -> None:
-    """B4：级 3 —— 不回页、当前窗口就地找「启动游戏」按钮（命中自检通过才点）。"""
-    block = _src_block("def _relaunch_in_place")
-    assert "_poll_enter_button" in block, "级 3 应复用既有按钮定位"
-    assert "_launch_point" in block, "级 3 应走既有命中自检"
-    assert "login_block" in block, "级 3 必须遵守登录闸判据（login_block 时不点）"
+def test_b4_level3_in_place_launch_removed() -> None:
+    """B4（2b·1）：级 3 就地重排路径随 0.1.30 保队列口径停用，_relaunch_in_place 已删除（§5.28）。"""
+    assert "def _relaunch_in_place" not in SRC.read_text(encoding="utf-8"), \
+        "2b·1 已删除 _relaunch_in_place，不得再出现"
 
 
 def test_b5_back_never_touches_game_inner_controls() -> None:
@@ -422,7 +420,6 @@ def test_c5_in_place_launch_counts_into_launch_quota() -> None:
     # 位次停滞不再消耗点启动配额（架构师签署）。
     ctl = _controller()
     assert ctl.requeue_limit == 2, "点启动配额上限仍为 2"
-    assert "def _relaunch_in_place" in SRC.read_text(encoding="utf-8"), "就地重排方法须保留"
 
 
 def test_c6_launch_quota_exhausted_ends_round() -> None:
@@ -431,42 +428,6 @@ def test_c6_launch_quota_exhausted_ends_round() -> None:
     ctl = _controller()
     assert ctl.requeue_limit == 2
     assert ctl.queue_requeues == 0, "停滞期不得消耗点启动配额"
-
-
-# ---------------------------------------------------------------------------
-# D 组：重排前关登录弹层
-# ---------------------------------------------------------------------------
-
-def test_d1_close_dialog_only_when_dialog_open() -> None:
-    """D1/D2：仅当 _dialog_open() 为真才关弹层；未开时不得去点关闭控件。"""
-    block = _src_block("def _close_own_login_dialog")
-    assert "_dialog_open()" in block, "必须先判弹层是否真的开着"
-    assert "close_login_dialog()" in block, "应复用既有 close_login_dialog"
-    # 文档字符串里可以描述该边界，但**代码**里不得据此去点关闭控件
-    code = _code_only(block)
-    assert "authorizing" not in code and "signed_out" not in code, \
-        "不得因 login_state 是 authorizing/signed_out 就去点关闭控件"
-
-
-def test_d2_close_dialog_called_when_dialog_open() -> None:
-    """D1：弹层开着时重排前应关弹层。"""
-    ctl = _controller(dialog_open=True)
-    ctl._close_own_login_dialog()
-    assert ctl.dialog_closed == 1, ctl.dialog_closed
-
-
-def test_d3_close_dialog_skipped_when_not_open() -> None:
-    """D2：弹层未开时不得关闭。"""
-    ctl = _controller(dialog_open=False)
-    ctl._close_own_login_dialog()
-    assert ctl.dialog_closed == 0, f"弹层未开时不应关闭，实得 {ctl.dialog_closed}"
-
-
-def test_d4_close_dialog_only_known_login_dialog() -> None:
-    """D3：关弹层只作用于 START 登录弹层，不碰游戏内控件。"""
-    block = _src_block("def _close_own_login_dialog")
-    for forbidden in ("applying_platform", "applying_agreement", "platform_btn"):
-        assert forbidden not in block, f"关弹层路径出现 {forbidden}（越界）"
 
 
 # ---------------------------------------------------------------------------

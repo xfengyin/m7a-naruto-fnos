@@ -469,19 +469,6 @@ class StartCloudController:
                     return False
                 if not (self.queue_requeues or self.queue_requeue_failures or self.queue_stalled):
                     return False
-                remaining = round_deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                state2, queue2 = self._wait_ready(remaining)
-                if state2 == 'ready':
-                    return True
-                if state2 == 'blocked':
-                    return False
-                if queue2:
-                    self.last_enter["reason"] = "queue_requeue_failed"
-                else:
-                    self.last_enter["reason"] = "ready_timeout"
-                return False
             remaining = round_deadline - time.monotonic()
             if remaining <= 0:
                 state, queue = 'timeout', None
@@ -570,40 +557,6 @@ class StartCloudController:
                 self._log("[enter] 队列已失效且 START 会话已退出，交还第一道门重新登录")
                 return 'session_expired'
         return 'clear'
-
-    def _close_own_login_dialog(self) -> None:
-        """0.1.29：重排前幂等关掉**我们自己的** START 登录弹层。
-
-        仅当 _dialog_open() 为真（弹层确实还在）时才执行；不因 login_state 是
-        authorizing/signed_out 就去点关闭控件（那是猜着关东西）。
-        close_login_dialog() 内部只对已确认根节点内可见且中心命中的关闭控件点一次，
-        不碰游戏内任何控件。
-        """
-        try:
-            if not self._dialog_open():
-                return
-            if self.close_login_dialog():
-                self._log("[enter] 重排前已关闭 START 登录弹层")
-        except Exception:  # noqa: BLE001 - 关弹层失败不得影响重排主流程
-            return
-
-    def _relaunch_in_place(self, timeout: int) -> bool:
-        """0.1.29 级 3：不回页，在当前窗口就地找「启动游戏」按钮并点（命中自检须通过）。"""
-        try:
-            rect = self._poll_enter_button(min(timeout, 60))
-        except Exception:  # noqa: BLE001
-            return False
-        if self.login_block or not rect:
-            return False
-        point = self._launch_point(rect)
-        if point is None:
-            return False
-        try:
-            self._dispatch_click(*point)
-        except Exception:  # noqa: BLE001
-            return False
-        self._log("[enter] 就地重排：已点启动控件")
-        return True
 
     def _launch_once(self, timeout: int, handles_before: set[str],
                      detail_handle: str | None) -> bool:

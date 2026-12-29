@@ -271,17 +271,3 @@ def test_next_action_has_requeue_failed() -> None:
     assert "queue_requeue_failed" in panel_mod.NEXT_ACTION
 
 
-# ---------------------------------------------------------------- 关弹层
-
-def test_close_own_login_dialog_only_when_open(tmp_path: Path) -> None:
-    """仅当 _dialog_open() 为真时才关弹层（不猜着关东西）。"""
-    ctl = _ctl_with_driver(tmp_path, _FakeDriver())
-    calls = []
-    ctl._dialog_open = lambda: False
-    ctl.close_login_dialog = lambda: calls.append(1) or True
-    ctl._close_own_login_dialog()
-    assert calls == [], "无弹层时不得点关闭控件"
-
-    ctl._dialog_open = lambda: True
-    ctl._close_own_login_dialog()
-    assert calls == [1], "有弹层时应幂等关闭一次"
