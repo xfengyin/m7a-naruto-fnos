@@ -25,6 +25,7 @@
   P-2（③）panel_kit/** 禁止裸引用 26 个被打桩名字（一律 host.<name>）
   P-3（⑤）Popen/run/urlopen/killpg 必须属性访问形态（便于测试按模块属性打桩）
   P-4（⑦）路由表不得出现 /static
+  P-5（②）panel_kit/** 模块级禁止 os.environ/os.getenv/open(/路径派生（数据目录等由入口传入）
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -106,6 +107,23 @@ _PANEL_ATTR_CALLS = {
     "urlopen": "urllib.request.urlopen",
     "killpg": "os.killpg",
 }
+
+#: P-5（方案面板规则 ②）：panel_kit/** 模块级禁止的路径派生调用名。
+_PANEL_MODULE_PATH_CALLS = frozenset({
+    "Path", "PurePath", "PosixPath", "resolve", "join", "dirname", "abspath",
+    "realpath", "expanduser", "normpath",
+})
+
+
+def _module_level_nodes(tree: ast.Module):
+    """遍历模块级语句里的节点（不进入函数/类体）：规则②只看导入期行为。"""
+    stack = list(tree.body)
+    while stack:
+        node = stack.pop()
+        yield node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
 
 #: P-2（方案面板规则 ③）的兜底名单：`tests/ci-stub-names.json` 缺失时使用（自测副本树不复制 tests/）。
 #: 真实树以该 JSON 为准（单一事实源），`tests/test_refactor_3a_host_contract.py` 断言两者一致。
@@ -320,6 +338,25 @@ def findings(root: Path) -> list[str]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/static" in node.value:
                 out.append(f"{rel(root, routes_py)}:{node.lineno}: 路由表出现 /static（{node.value}）")
 
+    # P-5（②）：panel_kit/** 模块级禁止 os.environ/os.getenv/open(/路径派生
+    # （方案 §2.8 硬规则 ②；数据目录等由入口经 host 传入，兄弟模块导入期零 I/O、零环境读取）
+    for py in kit_files:
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        for node in _module_level_nodes(tree):
+            if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv") \
+                    and isinstance(node.value, ast.Name) and node.value.id == "os":
+                out.append(f"{rel(root, py)}:{node.lineno}: 模块级读取环境变量 os.{node.attr}")
+            elif isinstance(node, ast.Name) and node.id == "__file__":
+                out.append(f"{rel(root, py)}:{node.lineno}: 模块级用 __file__ 派生路径")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id == "open":
+                out.append(f"{rel(root, py)}:{node.lineno}: 模块级调用 open()（导入期 I/O）")
+            elif isinstance(node, ast.Call):
+                fn = node.func
+                called = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                if called in _PANEL_MODULE_PATH_CALLS:
+                    out.append(f"{rel(root, py)}:{node.lineno}: 模块级路径派生 {called}()")
+
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in sorted(app.rglob("*.py")):
         mod = module_of(py, app)
@@ -465,6 +502,23 @@ def main() -> int:
              lambda t: _inject_lines(t, "panel/panel.py", ["urlopen('http://127.0.0.1/')"])),
             ("P-4 路由表出现 /static",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py", ['_static_route_probe = "/static/x"'])),
+            # ---- 阶段 3a 收尾：面板规则 ②（§5.35 / 3a-6）----
+            ("P-5 模块级 os.environ",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["import os", '_env_probe = os.environ.get("X")'])),
+            ("P-5 模块级 os.getenv",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["import os", '_env_probe = os.getenv("X")'])),
+            ("P-5 模块级 open()",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ['_open_probe = open("/tmp/__x__")'])),
+            ("P-5 模块级 __file__ 派生路径",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from pathlib import Path",
+                                      "_path_probe = Path(__file__).resolve().parent"])),
+            ("P-5 模块级 os.path.join 路径派生",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["import os.path", '_path_probe = os.path.join("a", "b")'])),
             # P-2：26 个打桩名逐个注入一条裸引用（方案 §2.8 规则 ③，逐名负控）
             *[(f"P-2 裸引用打桩名 {name}",
                (lambda t, n=name: _inject_lines(t, "panel/panel_kit/routes.py", [f"_bare_probe = {n}"])))
