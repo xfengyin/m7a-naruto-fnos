@@ -70,7 +70,7 @@ from panel_kit.idempotency import (  # noqa: E402
 )
 # ---- 阶段 3b 再导出（导入形态，禁 `def` 委托壳，§5.48 第 1 条）----
 # services/install.py：31 个安装函数 + INSTALL_STEPS/STEP_FUNCS；
-# services/tasks.py：6 个任务函数 + TASKS/DIAGNOSTIC_TASKS/TASK_RUNNER_FLAGS + _task_proc。
+# services/tasks.py：6 个任务函数 + TASKS/DIAGNOSTIC_TASKS/TASK_RUNNER_FLAGS（`_task_proc` 状态不外导）。
 # 必须早于 TASK_NAME/DIAGNOSTIC_NAME/RUN_NAME 的派生（依赖 TASKS/DIAGNOSTIC_TASKS）。
 from panel_kit.services.install import (  # noqa: E402
     INSTALL_STEPS, STEP_FUNCS, build_env, cleanup_browser, default_install_state,
@@ -82,8 +82,28 @@ from panel_kit.services.install import (  # noqa: E402
     step_engine, step_finalize, step_ocr, step_runtime, _npmmirror_cf_versions,
 )
 from panel_kit.services.tasks import (  # noqa: E402
-    DIAGNOSTIC_TASKS, TASKS, TASK_RUNNER_FLAGS, _task_proc,
+    DIAGNOSTIC_TASKS, TASKS, TASK_RUNNER_FLAGS,
     poll_task, process_alive, save_task, start_task, stop_task, task_snapshot,
+)
+# services/accounts_state.py：28 个账号/游戏登录状态函数 + START_STATUS_TEXT/GAME_STATUS_TEXT；
+# services/backup.py：3 个备份/卸载函数；services/scheduler.py：4 个调度函数。
+# §5.50 第 4 条：可变模块状态（`global` 变量）不做导入式再导出——故 `_task_proc`/`_install_thread`
+# 这类状态只在所属模块内存在，`panel.py` 不再导出行（M1：旧的 `_task_proc` 再导出是恒 None 的快照，已删）。
+from panel_kit.services.accounts_state import (  # noqa: E402
+    GAME_STATUS_TEXT, START_STATUS_TEXT, account_clear, account_relogin, account_state,
+    active_start_profile_dir, authorize_game_click, character_names, clean_lines,
+    clear_game_login_state, game_login_can_click, list_accounts, load_game_auth,
+    load_game_state, load_start_session, prelogin, revoke_game_click, save_account,
+    set_preferred_platform, switch_account,
+    # 私有辅助：模块内以 `host.<name>` 调用，故必须在入口 globals 里（P-6）；测试也直接
+    # 调 panel._write_game_state（tests/test_state_writeback_020_qa.py、test_diagnostics_contract_020.py）。
+    _copy_profile, _default_game_auth, _default_game_state, _game_auth_path,
+    _game_state_path, _profile_has_login, _profile_ignore, _relink_profile,
+    _write_game_auth, _write_game_state,
+)
+from panel_kit.services.backup import backup_config, backup_data, uninstall_all  # noqa: E402
+from panel_kit.services.scheduler import (  # noqa: E402
+    load_schedule, scheduler_loop, scheduler_tick, scheduler_tick_locked,
 )
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
@@ -328,18 +348,7 @@ GAME_PLATFORMS = ("ios_wechat", "android_wechat", "ios_qq", "android_qq")
 GAME_AUTH_CONSENT_VERSION = "game-login-v1"
 
 
-def active_start_profile_dir():
-    """runner / panel 共用的实际 START profile 路径（环境变量优先）。"""
-    value = os.environ.get("NARUTO_PROFILE_DIR")
-    return Path(value) if value else DATA / "private" / "profiles" / "s2-webpc-6"
 
-
-def _game_auth_path():
-    return DATA / "game_login_auth.json"
-
-
-def _game_state_path():
-    return DATA / "game_login_state.json"
 
 
 _WRITE_LOCK = threading.Lock()
@@ -382,470 +391,45 @@ def record_request_result(request_id, result, status=200):
             _save_request_log(log)
 
 
-def _default_game_state():
-    return {
-        "authenticated": False,
-        "next_entry_requires_reverify": False,
-        "checked_at": None,
-        "main_screen_confirmed_by": None,
-        "reason": None,
-    }
 
 
-def load_game_state():
-    state = _default_game_state()
-    raw = read_json(_game_state_path(), None)
-    if isinstance(raw, dict):
-        for key in state:
-            if key in raw:
-                state[key] = raw[key]
-    return state
 
 
-def _write_game_state(state):
-    path = _game_state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    os.chmod(path, 0o600)
 
 
-def clear_game_login_state():
-    state = load_game_state()
-    state.update({
-        "authenticated": False,
-        "next_entry_requires_reverify": True,
-        "checked_at": now_text(),
-        "main_screen_confirmed_by": None,
-        "reason": "cleared_local_game_confirmation",
-    })
-    _write_game_state(state)
-    return True, None
 
 
-def _default_game_auth():
-    return {
-        "preferred_platform": None,
-        "click_authorized": False,
-        "authorized_platform": None,
-        "consent_version": None,
-        "authorized_at": None,
-    }
 
 
-def load_game_auth():
-    data = _default_game_auth()
-    raw = read_json(_game_auth_path(), None)
-    if isinstance(raw, dict):
-        for key in data:
-            if key in raw:
-                data[key] = raw[key]
-    if data.get("preferred_platform") not in GAME_PLATFORMS:
-        data["preferred_platform"] = None
-    if data.get("authorized_platform") not in GAME_PLATFORMS:
-        data["authorized_platform"] = None
-    if (data.get("click_authorized") is not True
-            or not data.get("authorized_platform")
-            or data.get("authorized_platform") != data.get("preferred_platform")):
-        data["click_authorized"] = False
-        if data.get("authorized_platform") != data.get("preferred_platform"):
-            data["authorized_platform"] = None
-            data["consent_version"] = None
-            data["authorized_at"] = None
-    return data
-
-
-def _write_game_auth(data):
-    path = _game_auth_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    os.chmod(path, 0o600)
-
-
-def set_preferred_platform(platform):
-    if platform not in GAME_PLATFORMS:
-        return False, "非法平台"
-    data = load_game_auth()
-    data["preferred_platform"] = platform
-    if data.get("authorized_platform") != platform or not data.get("click_authorized"):
-        data["click_authorized"] = False
-        data["authorized_platform"] = None
-        data["consent_version"] = None
-        data["authorized_at"] = None
-    _write_game_auth(data)
-    return True, None
-
-
-def authorize_game_click(platform, agree_protocol):
-    if platform not in GAME_PLATFORMS:
-        return False, "非法平台"
-    if agree_protocol is not True:
-        return False, "未明确确认协议授权"
-    data = load_game_auth()
-    data.update({
-        "preferred_platform": platform,
-        "click_authorized": True,
-        "authorized_platform": platform,
-        "consent_version": GAME_AUTH_CONSENT_VERSION,
-        "authorized_at": now_text(),
-    })
-    _write_game_auth(data)
-    return True, None
-
-
-def revoke_game_click():
-    data = load_game_auth()
-    data.update({
-        "click_authorized": False,
-        "authorized_platform": None,
-        "consent_version": None,
-        "authorized_at": None,
-    })
-    _write_game_auth(data)
-    return True, None
-
-
-def game_login_can_click(platform):
-    data = load_game_auth()
-    return (platform in GAME_PLATFORMS
-            and data.get("click_authorized") is True
-            and data.get("preferred_platform") == platform
-            and data.get("authorized_platform") == platform)
-
-
-def _profile_has_login():
-    profile = active_start_profile_dir()
-    if not profile.exists():
-        return False
-    candidates = []
-    for pattern in ("Default/Cookies", "*/Default/Cookies", "Default/Network/Cookies", "*/Default/Network/Cookies"):
-        candidates.extend(profile.glob(pattern))
-    for target in candidates:
-        try:
-            if target.is_file() and target.stat().st_size > 100:
-                return True
-        except Exception:
-            pass
-    return False
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def clean_lines(path, count):
-    return [ANSI_RE.sub("", line) for line in tail_lines(path, count)]
-
 
 START_SESSION_PATH = DATA / "start_session_state.json"
-START_STATUS_TEXT = {
-    "logged_in": "已登录",
-    "signed_out": "未登录",
-    "checking": "校验中",
-    "authorizing": "待扫码",
-    "blocked": "阻断",
-    "unknown": "待核验",
-}
-GAME_STATUS_TEXT = {
-    "authenticated": "已登录",
-    "blocked": "阻断",
-    "unknown": "待核验",
-}
 
 
-def load_start_session():
-    """真实页面会话快照（由引擎探测写入）；缺失即 unknown，不按 profile 存在推断。"""
-    state = {"status": "unknown", "reused": False, "reason": None, "checked_at": None}
-    raw = read_json(START_SESSION_PATH, None)
-    if isinstance(raw, dict) and raw.get("status") in START_STATUS_TEXT:
-        for key in state:
-            if key in raw:
-                state[key] = raw[key]
-    return state
 
-
-def account_state():
-    profile = active_start_profile_dir()
-    auth = load_game_auth()
-    game_state = load_game_state()
-    session = load_start_session()
-    task = task_snapshot()
-    active = task.get("status") == "running"
-    run = latest_run() or {}
-    start_status = "checking" if active else session["status"]
-    reused = bool(session.get("reused")) and start_status == "logged_in"
-    if reused:
-        start_text = "已登录（会话复用）"
-    else:
-        start_text = START_STATUS_TEXT.get(start_status, "待核验")
-    game_status = "authenticated" if game_state.get("authenticated") is True else "unknown"
-    if game_state.get("reason") and game_status != "authenticated":
-        game_status = "blocked" if game_state.get("reason") == "security_check" else "unknown"
-    # 本轮被挡的真实原因优先（来自 logs/runs/<id>.json），其次才是持久化的游戏状态原因。
-    blocked_reason = run_blocked_reason(run)
-    if blocked_reason is None and next_action(game_state.get("reason")):
-        blocked_reason = game_state.get("reason")
-    return {
-        "mode": "single",
-        "start": {
-            "status": start_status,
-            "reused": reused,
-            "status_text": start_text,
-            "account_label": None,
-            "method": "qr",
-            "profile_present": profile.is_dir(),
-            "checked_at": session.get("checked_at"),
-            "reason": session.get("reason"),
-            "can_login": not active,
-            "can_relogin": not active,
-            "can_clear": not active,
-        },
-        "game": {
-            "status": game_status,
-            "reused": bool(game_state.get("authenticated") is True),
-            "status_text": GAME_STATUS_TEXT.get(game_status, "待核验"),
-            "account_label": None,
-            "platform": None,
-            "last_platform": auth.get("preferred_platform"),
-            "authorization": {
-                "click_authorized": bool(auth.get("click_authorized")),
-                "authorized_platform": auth.get("authorized_platform"),
-                "consent_version": auth.get("consent_version"),
-                "authorized_at": auth.get("authorized_at"),
-            },
-            "main_screen_confirmed_by": game_state.get("main_screen_confirmed_by"),
-            "checked_at": game_state.get("checked_at"),
-            "reason": game_state.get("reason"),
-            "can_login": not active,
-            "can_reselect_platform": not active,
-            "can_authorize": not active,
-            "can_revoke_authorization": bool(auth.get("click_authorized")),
-            "can_relogin": not active,
-            "can_clear": not active,
-            "next_entry_requires_reverify": bool(game_state.get("next_entry_requires_reverify")),
-            # 顺序契约：只有半自动登录判定主界面稳定才会 authenticated=true；
-            # 未确认时直接告诉前端下一步该跑什么，不让用户自己猜顺序。
-            "needs_manual_login": game_state.get("authenticated") is not True,
-            "next_task": None if game_state.get("authenticated") is True else "game_manual",
-        },
-        "run": {
-            "active": active,
-            "run_id": run.get("id"),
-            "stage": run.get("stage"),
-            "substage": run.get("substage"),
-            "blocked_reason": blocked_reason,
-            "next_action": next_action(blocked_reason),
-            "manual_hint": (next_action(blocked_reason) or {}).get("hint"),
-        },
-    }
-
-
-def account_relogin():
-    if not installed():
-        return False, "资源还没装好"
-    stop_task()
-    if not invalidate_qr():
-        return False, "旧二维码未能作废"
-    profile = active_start_profile_dir()
-    if profile.exists() or profile.is_symlink():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = DATA / ("profile.bak." + stamp)
-        try:
-            profile.rename(backup)
-        except OSError as exc:
-            return False, "旧登录态备份失败：%s" % exc
-    try:
-        profile.mkdir(parents=True, exist_ok=True)
-        os.chmod(profile, 0o700)
-    except OSError as exc:
-        return False, "登录目录准备失败：%s" % exc
-    return start_task("login")
-
-
-def account_clear():
-    stop_task()
-    if not invalidate_qr():
-        return False, "旧二维码未能作废"
-    # 换了 START 账号：本机游戏登录确认必须同步作废，不能继续显示旧的游戏已登录。
-    clear_game_login_state()
-    try:
-        (DATA / "start_session_state.json").unlink(missing_ok=True)
-    except OSError:
-        pass
-    profile = active_start_profile_dir()
-    if profile.exists():
-        try:
-            shutil.rmtree(profile)
-        except OSError as exc:
-            return False, "清除登录态失败：%s" % exc
-    if profile.exists():
-        return False, "清除登录态失败：目录仍存在"
-    try:
-        profile.mkdir(parents=True, exist_ok=True)
-        os.chmod(profile, 0o700)
-    except OSError as exc:
-        return False, "清除后重置登录目录失败：%s" % exc
-    return True, None
 
 
 CHARACTER_NAMES = SRC / "assets/config/character_names.json" if SRC.is_dir() else None
 ACCOUNTS = DATA / "accounts"
 
 
-def character_names():
-    data = read_json(CHARACTER_NAMES, {})
-    return data if isinstance(data, dict) else {}
 
 
-def list_accounts():
-    if not ACCOUNTS.is_dir():
-        return []
-    return sorted(p.name for p in ACCOUNTS.iterdir() if p.is_dir())
 
 
-def _profile_ignore(path, names):
-    skip = set()
-    for name in names:
-        if name in ("SingletonLock", "SingletonSocket", "SingletonCookie") or name.endswith(".lock"):
-            skip.add(name)
-            continue
-        try:
-            st = os.lstat(os.path.join(path, name))
-            if stat.S_ISSOCK(st.st_mode) or stat.S_ISFIFO(st.st_mode):
-                skip.add(name)
-        except Exception:
-            skip.add(name)
-    return skip
 
 
-def _copy_profile(source, dest):
-    shutil.copytree(source, dest, ignore=_profile_ignore, symlinks=True)
 
-
-def save_account(name):
-    if not _profile_has_login():
-        return False, "当前没有登录态，先扫码登录再保存"
-    safe = re.sub(r"[^\w\u4e00-\u9fff-]", "_", (name or "").strip())
-    if not safe:
-        return False, "名字不能为空"
-    dest = ACCOUNTS / safe
-    ACCOUNTS.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
-    _copy_profile(BROWSER, dest)
-    return True, None
-
-
-def _relink_profile():
-    profile = SRC / "3rdparty/WebBrowser/UserProfile" if SRC.is_dir() else None
-    if profile is None:
-        return
-    try:
-        if profile.is_symlink() or profile.exists():
-            if profile.is_symlink() or profile.is_file():
-                profile.unlink()
-            else:
-                shutil.rmtree(profile, ignore_errors=True)
-        if os.name == "posix":
-            os.symlink(BROWSER, profile)
-    except Exception:
-        pass
-
-
-def switch_account(name):
-    source = ACCOUNTS / (name or "")
-    if not source.is_dir():
-        return False, "存档不存在"
-    stop_task()
-    if not invalidate_qr():
-        return False, "旧二维码未能作废"
-    if BROWSER.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        BROWSER.rename(DATA / ("browser.bak." + stamp))
-    shutil.copytree(source, BROWSER, ignore=_profile_ignore, symlinks=True)
-    _relink_profile()
-    return start_task("game")
-
-
-def prelogin():
-    return start_task("login")
-
-
-def backup_data():
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dest = DATA / ("backup-" + stamp)
-    dest.mkdir(parents=True, exist_ok=True)
-    if CONFIG.is_file():
-        shutil.copy2(CONFIG, dest / "config.yaml")
-    if LOGS.is_dir():
-        shutil.copytree(LOGS, dest / "logs", ignore=shutil.ignore_patterns("runs"), dirs_exist_ok=True)
-    return True, str(dest)
 
 
 # ---------------------------------------------------------------- schedule
 
-def load_schedule():
-    data = read_json(SCHEDULE, None)
-    if not isinstance(data, list):
-        return [{"time": "04:00", "task": "main", "enabled": True}]
-    return data
 
 
-def scheduler_tick():
-    if not installed():
-        return
-    schedule = load_schedule()
-    state = read_json(SCHEDULE_STATE, {})
-    now = datetime.now()
-    minute_key = now.strftime("%Y-%m-%d %H:%M")
-    changed = False
-    for index, job in enumerate(schedule):
-        if not isinstance(job, dict) or not job.get("enabled", True):
-            continue
-        if str(job.get("time") or "") != now.strftime("%H:%M"):
-            continue
-        fire_key = "%s@%s" % (minute_key, index)
-        if state.get(fire_key):
-            continue
-        ok, error = start_task(job.get("task"))
-        state[fire_key] = "fired" if ok else ("skipped: %s" % error)
-        changed = True
-    if changed:
-        today = now.strftime("%Y-%m-%d")
-        write_json(SCHEDULE_STATE, {k: v for k, v in state.items() if k[:10] >= today})
-
-
-def scheduler_tick_locked():
-    lock_path = DATA / "scheduler.lock"
-    try:
-        import fcntl
-        with open(lock_path, "a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            scheduler_tick()
-    except BlockingIOError:
-        return
-    except Exception:
-        try:
-            scheduler_tick()
-        except Exception:
-            pass
-
-
-def scheduler_loop():
-    while True:
-        try:
-            poll_task()
-        except Exception as exc:
-            print("poll error:", exc, flush=True)
-        try:
-            scheduler_tick_locked()
-        except Exception as exc:
-            print("schedule error:", exc, flush=True)
-        time.sleep(15)
 
 
 # ---------------------------------------------------------------- config
@@ -1012,14 +596,6 @@ def config_form():
     teams = {key: get_team(text, key) for key, _ in TEAM_KEYS}
     return {"scalars": scalars, "teams": teams}
 
-
-def backup_config():
-    if CONFIG.is_file():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        try:
-            CONFIG.with_name(CONFIG.name + ".bak." + stamp).write_bytes(CONFIG.read_bytes())
-        except Exception:
-            pass
 
 
 SCHEMA_RUNTIME = DATA / "schema.json"
@@ -1724,42 +1300,6 @@ def weekly_status(text):
     done = sum(1 for _, ts in active if ts >= start)
     return {"done": done, "total": len(active), "week_start": start}
 
-
-def uninstall_all(dry_run=True):
-    names = ["src", "python", "browser", "ocr", "logs", "config.yaml", "accounts",
-             "update", "schema.json", "install_state.json", "task_state.json",
-             "schedule_state.json", "schedule.json", "panel.log", "scheduler.log"]
-    targets = []
-    for name in names:
-        path = DATA / name
-        if path.exists() or path.is_symlink():
-            targets.append(path)
-    targets.extend(DATA.glob("backup-*"))
-    targets.extend(DATA.glob("config.yaml.bak*"))
-    if dry_run:
-        return {"ok": True, "dry_run": True, "items": [str(path) for path in targets]}
-    try:
-        stop_task()
-    except Exception:
-        pass
-    invalidate_qr()
-    try:
-        result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
-        lines = [line for line in (result.stdout or "").splitlines() if "panel/scheduler.py" not in line]
-        subprocess.run(["crontab", "-"], input="\n".join(lines) + "\n", text=True, timeout=10)
-    except Exception:
-        pass
-    removed = []
-    for path in targets:
-        try:
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
-            removed.append(str(path))
-        except Exception:
-            continue
-    return {"ok": True, "removed": removed}
 
 
 FPK_REPO = ENGINE_REPO  # 本仓发版 FPK（基座版权归属见 LICENSE）

@@ -429,8 +429,13 @@ def test_start_clear_handler_must_link_game_state_clear() -> None:
     end = source.index("def post_api_account_game_preferred_platform(")
     block = source[start:end]
     assert "account_clear" in block
-    clear_fn = source[source.index("def account_clear():"):]
-    clear_fn = clear_fn[:clear_fn.index("\nCHARACTER_NAMES")]
+    # 阶段 3b：`account_clear` 已搬到 services/accounts_state.py（R-同全局共置），联动检查跟到所属模块；
+    # 两处锚点都断言唯一，避免搬移/复制后静默取到错块。
+    accounts_source = (PANEL_PATH.parent / "panel_kit" / "services" / "accounts_state.py").read_text(encoding="utf-8")
+    assert accounts_source.count("def account_clear():") == 1
+    assert accounts_source.count("\ndef character_names(") == 1
+    clear_fn = accounts_source[accounts_source.index("def account_clear():"):]
+    clear_fn = clear_fn[:clear_fn.index("\ndef character_names(")]
     if "clear_game_login_state" not in block and "clear_game_login_state" not in clear_fn:
         pytest.fail("BLOCKED: 清 START 未联动 clear_game_login_state()，"
                     "清 START 后本机游戏登录确认仍为 authenticated=true")
