@@ -57,6 +57,7 @@ if "panel_kit" not in sys.modules:
 
 from panel_kit.auth import basic_credentials, bearer_token, cookie_matches  # noqa: E402
 from panel_kit.routes import ROUTES  # noqa: E402
+import panel_kit  # noqa: E402  （host 桥：`panel_kit.bind_host(globals())` 见模块末尾）
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
 DATA = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
@@ -3648,6 +3649,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_text(409, error)
             return
         self.send_text(404, "not found")
+
+
+# ---- host 桥（阶段 3a / §5.34 第 1 条）：把本模块命名空间交给兄弟模块晚绑定读取 ----
+# 传 globals()（字典）而不是 sys.modules[__name__]：按路径 exec_module 的加载方式不会注册
+# sys.modules，取 sys.modules[__name__] 会 KeyError（18 个测试文件即是这种加载方式）。
+panel_kit.bind_host(globals())
 
 
 def main():
