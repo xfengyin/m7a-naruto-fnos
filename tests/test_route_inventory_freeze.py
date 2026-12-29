@@ -1,7 +1,9 @@
-"""红线「不新增任何 HTTP 路由」的自动守卫（§5.39 M2）。
+"""红线「不新增任何 HTTP 路由」的守卫补充（§5.39 M2 / §5.40 M3）。
 
-背景：这条红线此前**只靠人工评审**——测试文件头写了「65 条不增不减」但没有 assert，
-`panel_char_kit.ROUTES_GOLDEN` 也没有任何用例引用。本文件把红线变成会红的 CI 断言。
+背景：红线 8 原本由 `tests/snapshots/test_snapshot_routes.py` 的
+`assert len(routes) == META["count"] == 65` 在 CI **panel 片**守着（`run_test_shard.py --list` 可核）。
+本文件的增量是：3 条内存变异负控 + 明示 GET 表 / POST AST 两个来源 + 顶层可见性；
+不是「首次加守卫」，既有快照守卫仍然存在并生效。
 
 口径：
 - 路由清单由 `freeze_kit.extract_routes` 统一提取，**两个来源都计入**：
