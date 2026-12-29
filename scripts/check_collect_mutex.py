@@ -10,7 +10,7 @@ collect 写 collecting.lock（pid）+ panel collecting_active()（锁+pid 存活
   1. 全树存在 _acquire_collecting_lock()（体内引用 "collecting.lock"）与 _release_collecting_lock()；
   2. 全树存在 collecting_active()（体内引用 DATA / "collecting.lock"）；
   3. 全树每个 start_task() 体内都调用 collecting_active()，且其 AST 行号早于同体内任何 cleanup_browser() 调用；
-  4. app/** 整树任意 .py 含 `"collecting": collecting_active()`（/api/status 暴露项）。
+  4. app/** 整树任意 .py 含 STATUS_KEY（/api/status 暴露项；3b-5 起打桩名走 `host.`）。
 
 阶段 0 · 0.3 去路径化：按 ast.FunctionDef 在 app/**/*.py 全树按名定位（原钉 collect.py / panel.py + text.split 禁用）。
 顺序断言改用 AST lineno（原用 index 字符串位置）。
@@ -31,7 +31,7 @@ from _gate_kit import (Requirement, Tree, body_has, calls_in, emit, iter_py, loc
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "COLLECT-MUTEX"
 LOCK = "collecting.lock"
-STATUS_KEY = '"collecting": collecting_active()'
+STATUS_KEY = '"collecting": host.collecting_active()'  # 3b-5：/api/status 搬到 views/system.py，打桩名走 host.
 
 
 def _acq_ok(py: Path, fn: ast.FunctionDef) -> bool:

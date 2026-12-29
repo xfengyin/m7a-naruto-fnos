@@ -35,15 +35,15 @@ def _default_game_state():
         "reason": None,
     }
 def load_game_state():
-    state = host._default_game_state()
-    raw = host.read_json(host._game_state_path(), None)
+    state = _default_game_state()
+    raw = host.read_json(_game_state_path(), None)
     if isinstance(raw, dict):
         for key in state:
             if key in raw:
                 state[key] = raw[key]
     return state
 def _write_game_state(state):
-    path = host._game_state_path()
+    path = _game_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -70,8 +70,8 @@ def _default_game_auth():
         "authorized_at": None,
     }
 def load_game_auth():
-    data = host._default_game_auth()
-    raw = host.read_json(host._game_auth_path(), None)
+    data = _default_game_auth()
+    raw = host.read_json(_game_auth_path(), None)
     if isinstance(raw, dict):
         for key in data:
             if key in raw:
@@ -90,7 +90,7 @@ def load_game_auth():
             data["authorized_at"] = None
     return data
 def _write_game_auth(data):
-    path = host._game_auth_path()
+    path = _game_auth_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -107,7 +107,7 @@ def set_preferred_platform(platform):
         data["authorized_platform"] = None
         data["consent_version"] = None
         data["authorized_at"] = None
-    host._write_game_auth(data)
+    _write_game_auth(data)
     return True, None
 def authorize_game_click(platform, agree_protocol):
     if platform not in host.GAME_PLATFORMS:
@@ -122,7 +122,7 @@ def authorize_game_click(platform, agree_protocol):
         "consent_version": host.GAME_AUTH_CONSENT_VERSION,
         "authorized_at": host.now_text(),
     })
-    host._write_game_auth(data)
+    _write_game_auth(data)
     return True, None
 def revoke_game_click():
     data = host.load_game_auth()
@@ -132,7 +132,7 @@ def revoke_game_click():
         "consent_version": None,
         "authorized_at": None,
     })
-    host._write_game_auth(data)
+    _write_game_auth(data)
     return True, None
 def game_login_can_click(platform):
     data = host.load_game_auth()
@@ -317,7 +317,7 @@ def _profile_ignore(path, names):
             skip.add(name)
     return skip
 def _copy_profile(source, dest):
-    shutil.copytree(source, dest, ignore=host._profile_ignore, symlinks=True)
+    shutil.copytree(source, dest, ignore=_profile_ignore, symlinks=True)
 def save_account(name):
     if not host._profile_has_login():
         return False, "当前没有登录态，先扫码登录再保存"
@@ -328,7 +328,7 @@ def save_account(name):
     host.ACCOUNTS.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
-    host._copy_profile(host.BROWSER, dest)
+    _copy_profile(host.BROWSER, dest)
     return True, None
 def _relink_profile():
     profile = host.SRC / "3rdparty/WebBrowser/UserProfile" if host.SRC.is_dir() else None
@@ -354,8 +354,8 @@ def switch_account(name):
     if host.BROWSER.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         host.BROWSER.rename(host.DATA / ("browser.bak." + stamp))
-    shutil.copytree(source, host.BROWSER, ignore=host._profile_ignore, symlinks=True)
-    host._relink_profile()
+    shutil.copytree(source, host.BROWSER, ignore=_profile_ignore, symlinks=True)
+    _relink_profile()
     return host.start_task("game")
 def prelogin():
     return host.start_task("login")

@@ -29,6 +29,8 @@
         类的方法体属函数级不判，`str.join` 不算路径派生，`from os.path import join` 裸调用算路径派生
         （§5.44 第 3 条 M1/M2、§5.47 第 2 条 M3/M4）
   P-6（B4′）panel_kit/** 内每个 `host.<name>` 必须是 panel.py 的模块级全局（已再导出）
+  P-7（§5.52 第 6 条 O1）`host.X` 的 X ⊆（26 桩 ∪ patch 名单 ∪ host 依赖常量/必留函数 ∪ 桥自身 API）；
+        且 X 不得是 `panel_kit` 内定义的私有辅助（防「自证式循环导出」）
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -455,6 +457,27 @@ def findings(root: Path) -> list[str]:
                     and node.attr not in host_own:
                 out.append(f"{rel(root, py)}:{node.lineno}: host.{node.attr} 未在 panel.py 再导出")
 
+    # P-7（§5.52 第 6 条 O1）：只允许「26 桩 ∪ patch 名单 ∪ 入口常量/必留函数 ∪ 桥自身 API」走 host。
+    # 名单来自 tests/ci-stub-names.json（26 桩，patch 名单与之同集合）与 panel.py 的模块级绑定，
+    # 避免把 panel_kit 内部私有辅助写成 host.X、再靠再导出自证（自证式循环导出）。
+    patched = set(_load_panel_stub_names(root))
+    kit_private = set()
+    for kp in kit_files:
+        kn = ast.parse(kp.read_text(encoding="utf-8"))
+        kit_private |= {n.name for n in kn.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    bridge = _host_own_names(app / "panel" / "panel_kit" / "host.py")
+    for py in kit_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                    and node.value.id == "host":
+                x = node.attr
+                if x in patched or x in globals_of_panel or x in bridge:
+                    continue
+                if x in kit_private:
+                    out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 是 panel_kit 私有辅助（自证式循环导出，应裸名）")
+                else:
+                    out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 不在 26 桩/patch/host 依赖白名单内")
+
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in sorted(app.rglob("*.py")):
         mod = module_of(py, app)
@@ -625,6 +648,13 @@ def main() -> int:
             ("P-6 host 名未再导出",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
                                      ["from panel_kit import host", "_missing = host.not_exported_probe"])),
+            # §5.52 第 6 条 O1：新造自证式循环导出 / 白名单外 host.X 都必须红
+            ("P-7 自证式循环（host 私有辅助）",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from panel_kit import host", "_o1 = host._default_game_auth"])),
+            ("P-7 白名单外 host.X",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from panel_kit import host", "_o1 = host.not_in_allowlist_probe"])),
             # §5.47 第 2 条 M3/M4：嵌套类体、`from os.path import join` 裸调用都必须被规则②判到
             ("P-5 嵌套类体 os.environ",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
