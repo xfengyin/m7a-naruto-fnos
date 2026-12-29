@@ -291,7 +291,7 @@ def main() -> int:
         print(f"FACADE-PARITY: FAIL（{len(msgs)} 处门面差异；方法 {cur['method_count']}/{base['method_count']}，"
               f"探针 {cur['probe_count']}/{base['probe_count']}）")
         return 1
-    actual = attr_surface(tree)
+    actual = attr_surface(tree, ROOT)
     print(f"FACADE-PARITY: PASS（{cur['method_count']} 个方法、{cur['probe_count']} 个 JS 探针与基线全等；"
           f"属性面 {len(actual & EXPECTED_ATTRS)}/{len(EXPECTED_ATTRS)} 且写后语义 W-1..W-5 通过）")
     return 0

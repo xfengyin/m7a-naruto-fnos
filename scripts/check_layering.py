@@ -14,8 +14,7 @@
 规则（全部 AST 定位，不钉行号——CHIEF-rulings §1.3）：
   L-1 browser.page 不得 import 任何 engine.*
   L-2 browser 包不得 import 任何 engine.*
-  L-3 controller 不得 import engine.start_cloud
-  L-4 qr_files  不得 import engine.start_cloud
+  L-3 / L-4 闸门层（layer_of == 3，由 _LAYERS 派生）不得 import engine.start_cloud
   L-5 纯函数层不得 import engine.start_cloud / engine.start_auth.controller
   L-6 不得跨 ≥2 层「向上」依赖（层号增大方向）
   L-7 app/panel/** 不得 import engine.start_auth.controller
@@ -202,14 +201,16 @@ def findings(root: Path) -> list[str]:
             for tgt, node in import_targets(py, app):
                 out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 {tgt}（L1 协议层须零引擎依赖）")
 
-    # L-3 / L-4：闸门层不得依赖门面（否则循环导入）
-    for name in ("engine.start_auth.controller", "engine.start_auth.qr_files"):
-        for py in sorted(app.rglob("*.py")):
-            if module_of(py, app) != name:
-                continue
-            for tgt, node in import_targets(py, app):
-                if tgt == "engine.start_cloud":
-                    out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 engine.start_cloud（会成环）")
+    # L-3 / L-4：闸门层全体不得依赖门面（否则循环导入）。
+    # §5.32 第 3 条：目标由 _LAYERS 经 layer_of 派生，不再手写元组，
+    # 新增 L3 模块（如 enter_game.launch / back_nav）自动纳入。
+    for py in sorted(app.rglob("*.py")):
+        name = module_of(py, app)
+        if layer_of(name) != 3:
+            continue
+        for tgt, node in import_targets(py, app):
+            if tgt == "engine.start_cloud":
+                out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 engine.start_cloud（会成环）")
 
     # L-5：纯函数层不得依赖门面/闸门
     for py in sorted(app.rglob("*.py")):
@@ -338,6 +339,11 @@ def main() -> int:
              lambda t: _inject_import(t, "panel/panel.py", "from engine.start_auth.controller import LoginGate")),
             ("L-8 controller 导入期写盘",
              lambda t: _inject_top_io(t, "engine/start_auth/controller.py")),
+            # ---- 阶段 2b 收口（§5.32 第 3 条）：L3 派生覆盖的 2 条负控 ----
+            ("L-3/L-4 派生覆盖（from engine import start_cloud @ launch）",
+             lambda t: _inject_import(t, "engine/enter_game/launch.py", "from engine import start_cloud")),
+            ("L-3/L-4 派生覆盖（from engine.start_cloud import START_URL @ back_nav）",
+             lambda t: _inject_import(t, "engine/enter_game/back_nav.py", "from engine.start_cloud import START_URL")),
             # ---- 阶段 2b-0（§5.27 第 2/3 条）新增负控 ----
             ("F1 相对导入绕过 L-3（from .. import start_cloud @ controller）",
              lambda t: _inject_import(t, "engine/start_auth/controller.py", "from .. import start_cloud")),
