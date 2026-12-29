@@ -4,18 +4,31 @@
 （APPDEST 在 sys.path 上，scheduler.py 同款机制）。
 """
 
-from engine.start_cloud import (  # noqa: F401
+from engine.browser.page import (  # 阶段 2b-2a：浏览器生命周期与安全参数
+    BROWSER_ENV,
+    BROWSER_FLAGS,
+    ENGINE_MARKER,
     ForbiddenFlagError,
     GAME_ENTRY_URL,
+    GAME_PATH,
+    LaunchGate,
+    PROFILE_ENV,
     START_URL,
-    StartCloudController,
     assert_no_bypass,
     resolve_browser,
 )
+from engine.start_cloud import (  # noqa: F401
+    StartCloudController,
+)
 
 __all__ = [
-    "ForbiddenFlagError",
+    "BROWSER_ENV",
+    "BROWSER_FLAGS",
+    "ENGINE_MARKER",
     "GAME_ENTRY_URL",
+    "GAME_PATH",
+    "LaunchGate",
+    "PROFILE_ENV",
     "START_URL",
     "StartCloudController",
     "assert_no_bypass",

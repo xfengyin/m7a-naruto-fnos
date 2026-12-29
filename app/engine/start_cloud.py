@@ -34,6 +34,21 @@ from engine.audit.reasons import TARGET_FAILURES
 from engine.queue import state_machine as queue_sm
 from engine.queue.text import (button_diag_summary, canvas_state, diag_summary,
                              is_detail_url, queue_position)
+from engine.browser.page import (  # 阶段 2b-2a：浏览器生命周期与安全参数
+    LaunchGate,
+    BROWSER_ENV,
+    BROWSER_FLAGS,
+    ENGINE_MARKER,
+    FORBIDDEN_MARKERS,
+    ForbiddenFlagError,
+    GAME_ENTRY_URL,
+    GAME_PATH,
+    PROFILE_ENV,
+    START_URL,
+    assert_no_bypass,
+    resolve_browser,
+    _pick_free_port,
+)
 from engine.start_auth import probes, session_state
 from engine.start_auth.controller import LoginGate
 from engine.start_auth.qr_files import (QR_VALID_SUFFIX, invalidate_qr_file,
@@ -43,74 +58,13 @@ from engine.start_auth.session_state import (build_session_snapshot, load_cookie
                                             marker_payload, qr_valid_marker,
                                             save_cookies, session_status)
 
-START_URL = "https://start.qq.com/webgame/gamedetail/700724"
-GAME_ENTRY_URL = "https://start.qq.com/game/arm-game/"
-GAME_PATH = "/game/"  # 进游戏页 URL 判据（arm-game 同标签/新 tab 都含此路径）
-
-# 面板 _debug_port() 按 cmdline 含 "naruto" + --remote-debugging-port= 找引擎浏览器抓帧。
-ENGINE_MARKER = "--naruto-daily-engine"
-BROWSER_ENV = "NARUTO_BROWSER"
-PROFILE_ENV = "NARUTO_PROFILE_DIR"
-
-# 浏览器启动参数（安全白名单：不含任何绕过检测项；与旧方案 flags 红线同思路）。
-BROWSER_FLAGS = (
-    "--headless=new",
-    "--disable-gpu",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-dev-shm-usage",
-    "--disable-extensions",
-    "--disable-infobars",
-    "--mute-audio",
-    "--window-size=1280,720",
-    "--lang=zh-CN",
-)
-
-FORBIDDEN_MARKERS = (
-    "automationcontrolled",
-    "excludeswitches",
-    "enable-automation",
-    "stealth",
-    "disable-web-security",
-    "user-agent=",
-)
-
-
-class ForbiddenFlagError(ValueError):
-    """浏览器参数里出现绕过/不安全项。"""
-
-
-def assert_no_bypass(argv: list[str]) -> None:
-    for arg in argv:
-        low = str(arg).lower()
-        for marker in FORBIDDEN_MARKERS:
-            if marker in low:
-                raise ForbiddenFlagError(f"禁止的浏览器参数：{arg}")
-
-
-def resolve_browser() -> str | None:
-    """浏览器：环境变量优先，其次系统 chromium/chromium-browser/chrome。"""
-    env = os.environ.get(BROWSER_ENV)
-    if env and Path(env).is_file() and os.access(env, os.X_OK):
-        return env
-    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
-
-
-def _pick_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
-class StartCloudController:
+class StartCloudController(LaunchGate):
     """START 云游戏控制器（火影协议层）：起浏览器、出码、轮询登录、进游戏、抓帧。
 
     QR 落点：由外部传入（面板 QR_FILE = DATA/private/qrcode_login.png，0700）；
     本类绝不写 LOGS/ 或任何日志目录（取证红线）。
+    阶段 2b-2a：browser_args / launch / relaunch 方法体已搬入 LaunchGate（L1）；
+    此处保留同签名委托壳，parity 方法面不变。
     """
 
     def __init__(self, *, data_dir: Path, qr_file: Path, browser: str | None = None,
@@ -242,54 +196,11 @@ class StartCloudController:
 
     def browser_args(self, *, headless: bool = True) -> list[str]:
         """安全参数：白名单 + 引擎标记 + 调试端口 + profile（面板靠它抓帧）。"""
-        argv = list(BROWSER_FLAGS)
-        argv += [
-            ENGINE_MARKER,
-            f"--user-data-dir={self.profile_dir}",
-            f"--remote-debugging-port={self.debug_port}",
-            f"--app={START_URL}",
-        ]
-        if os.environ.get("NARUTO_NO_SANDBOX") != "0":
-            # FNOS 环境无 SUID chrome-sandbox 且禁 user namespaces：不加秒退（旧方案真机实证）。
-            argv.append("--no-sandbox")
-        if headless:
-            argv.append("--headless=new")
-        # DPR 固定 1：getBoundingClientRect 是 CSS px，截图是设备 px，错位会让二维码裁剪落空
-        argv.append("--force-device-scale-factor=1")
-        assert_no_bypass(argv)
-        return argv
+        return LaunchGate.browser_args(self, headless=headless)
 
     def launch(self, *, headless: bool = True) -> None:
-        from selenium.webdriver.chrome.options import Options
-        from selenium.webdriver.chrome.service import Service
-        from selenium import webdriver
-
-        if self.browser is None:
-            raise RuntimeError("找不到浏览器：设置 NARUTO_BROWSER 或安装系统 chromium")
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.profile_dir, 0o700)
-        # 0.1.11：清掉本 profile 的残留锁（快速重试/前一轮崩溃残留），避免启动即失败
-        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-            lock = self.profile_dir / name
-            try:
-                if lock.exists() or lock.is_symlink():
-                    lock.unlink()
-            except OSError:
-                pass
-        options = Options()
-        browser_bin = os.environ.get("NARUTO_BROWSER") or self.browser
-        options.binary_location = browser_bin
-        for flag in self.browser_args(headless=headless):
-            options.add_argument(flag)
-        # chromedriver：NARUTO_DRIVER（step_browser 已从 npmmirror 下载并写入 browser_env.json）；
-        # 缺省交 selenium-manager（可能联网失败——0.1.9 起生产必带 NARUTO_DRIVER）
-        driver_path = os.environ.get("NARUTO_DRIVER") or None
-        service = Service(executable_path=driver_path, log_output=subprocess.DEVNULL)
-        try:
-            self.driver = webdriver.Chrome(service=service, options=options)
-        except Exception:
-            raise RuntimeError('浏览器启动失败') from None
-        self._launched = True
+        """启动浏览器并挂起 driver（selenium 在 LaunchGate 内惰性导入）。"""
+        LaunchGate.launch(self, headless=headless)
 
     def driver_alive(self) -> bool:
         """浏览器连接是否存活（死连接不再每 2 秒假报「未找到登录按钮」）。"""
@@ -303,21 +214,7 @@ class StartCloudController:
 
     def relaunch(self, *, headless: bool = True) -> bool:
         """浏览器进程退出后重启（0.1.13：避免对死连接无限轮询刷屏）。"""
-        try:
-            if self.driver is not None:
-                self.driver.quit()
-        except Exception:  # noqa: BLE001 - 死连接 quit 可能报错，忽略
-            pass
-        self.driver = None
-        self._dialog_root = None
-        self._launched = False
-        try:
-            self.launch(headless=headless)
-            self._log('[login] 浏览器已重启')
-            return True
-        except Exception:  # noqa: BLE001
-            self._log("[login] 浏览器重启失败")
-            return False
+        return LaunchGate.relaunch(self, headless=headless)
 
     # ---- 登录与二维码 ----
 
