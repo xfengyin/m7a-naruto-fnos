@@ -95,6 +95,28 @@ class Tree:
         return f"{rel(self.root, py)}:{fn.lineno}"
 
 
+def locate_definition(root: Path, name: str, *subdirs: str) -> tuple[Path, ast.FunctionDef]:
+    """AST 全树按函数名定位（阶段 3b-0 / B2）：返回首个 (文件, FunctionDef)，找不到 fail-loud。
+
+    自测夹具不再钉 `app/panel/panel.py`；函数搬到 `panel_kit/**` 或 `engine/**` 后仍可定位。
+    """
+    cands = Tree(root, iter_py(root, *subdirs) if subdirs else None).functions(name)
+    if not cands:
+        raise AssertionError(f"全树找不到 {name} 定义，自测夹具失效")
+    return cands[0]
+
+
+def locate_assignment(root: Path, name: str, *subdirs: str) -> tuple[Path, ast.Assign]:
+    """AST 全树按赋值目标名定位（B2）：用于 `BIND = ...` 一类模块级常量。"""
+    files = iter_py(root, *subdirs) if subdirs else iter_py(root)
+    for py in files:
+        mod, _ = Tree(root, files).parsed(py)
+        for node in ast.walk(mod):
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return py, node
+    raise AssertionError(f"全树找不到 {name} 赋值，自测夹具失效")
+
+
 def body_src(py: Path, fn: ast.AST) -> str:
     """函数体源码（ast.get_source_segment 在 3.8+ 可用；失败时回退到行切片）。"""
     text = read(py)

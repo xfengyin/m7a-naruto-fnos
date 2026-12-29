@@ -25,7 +25,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gate_kit import Requirement, Tree, body_has, calls_in, emit, iter_py, read, rel, run_selftest, strings_in  # noqa: E402
+from _gate_kit import (Requirement, Tree, body_has, calls_in, emit, iter_py, locate_definition,
+                       read, rel, run_selftest, strings_in)  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "COLLECT-MUTEX"
@@ -115,7 +116,7 @@ def _inject_nockeck(tmp: Path) -> None:
 
 
 def _inject_nostatus(tmp: Path) -> None:
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, _fn = locate_definition(tmp, "get_api_status", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
     assert STATUS_KEY in src, "真实树不含 status 暴露项，自测夹具失效"
     panel.write_text(src.replace(STATUS_KEY, '"collecting": False'), encoding="utf-8")

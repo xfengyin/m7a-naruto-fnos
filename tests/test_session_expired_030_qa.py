@@ -26,15 +26,15 @@ from engine.start_cloud import StartCloudController as Controller
 
 SRC = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
 RUNNER = Path(__file__).resolve().parents[1] / "app" / "engine" / "task" / "runner.py"
-# 阶段 3a：NEXT_ACTION 搬到 panel_kit/actions.py（§5.36 第 1 条），源码断言按其归属文件查找。
-PANEL_SRC = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
-ACTIONS_SRC = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel_kit" / "actions.py"
+# 阶段 3b-0（§5.46 第 5 条 B6）：源码断言改为递归拼 app/panel/**/*.py，后续搬移免维护。
+PANEL_DIR = Path(__file__).resolve().parents[1] / "app" / "panel"
+PANEL_SRC = PANEL_DIR / "panel.py"
 
 
 def _panel_text() -> str:
-    """面板入口 + 动作表模块全文拼接（NEXT_ACTION 已随阶段 3a 搬入 actions.py）。"""
-    return (PANEL_SRC.read_text(encoding="utf-8") + "\n"
-            + ACTIONS_SRC.read_text(encoding="utf-8"))
+    """入口 panel.py 优先，其后按路径顺序拼全部 app/panel/**/*.py。"""
+    files = [PANEL_SRC] + sorted(p for p in PANEL_DIR.rglob("*.py") if p != PANEL_SRC)
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
 
 def _code_only(block: str) -> str:

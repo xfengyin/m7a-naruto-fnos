@@ -25,8 +25,10 @@
   P-2（③）panel_kit/** 禁止裸引用 26 个被打桩名字（一律 host.<name>）
   P-3（⑤）Popen/run/urlopen/killpg 必须属性访问形态（便于测试按模块属性打桩）
   P-4（⑦）路由表不得出现 /static
-  P-5（②）panel_kit/** 导入期（模块级 + 类体）禁止 os.environ/os.getenv/open(/路径派生；
-        类的方法体属函数级不判，`str.join` 不算路径派生（§5.44 第 3 条 M1/M2）
+  P-5（②）panel_kit/** 导入期（模块级 + 类体，含嵌套类体）禁止 os.environ/os.getenv/open(/路径派生；
+        类的方法体属函数级不判，`str.join` 不算路径派生，`from os.path import join` 裸调用算路径派生
+        （§5.44 第 3 条 M1/M2、§5.47 第 2 条 M3/M4）
+  P-6（B4′）panel_kit/** 内每个 `host.<name>` 必须是 panel.py 的模块级全局（已再导出）
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -129,6 +131,17 @@ def _is_path_join(fn: ast.Attribute) -> bool:
     return isinstance(value, ast.Name) and value.id in ("os", "posixpath", "ntpath")
 
 
+def _path_join_imports(tree: ast.Module) -> set[str]:
+    """`from os.path / posixpath / ntpath import join [as X]` 引入的裸名（§5.47 M4）。"""
+    out: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and (node.module or "") in ("os.path", "posixpath", "ntpath"):
+            for alias in node.names:
+                if alias.name == "join":
+                    out.add(alias.asname or "join")
+    return out
+
+
 def _module_level_nodes(tree: ast.Module):
     """遍历导入期执行到的节点：模块级语句 + 类体内的直接语句；函数/方法体不进入。
 
@@ -141,10 +154,29 @@ def _module_level_nodes(tree: ast.Module):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if isinstance(node, ast.ClassDef):
+            # §5.47 M3：类中类的类体同样在导入期执行，内层 ClassDef 必须继续压栈递归；
+            # 只排除方法定义（函数级，合法）。
             stack.extend(child for child in node.body
-                         if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+                         if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)))
             continue
         stack.extend(ast.iter_child_nodes(node))
+
+
+def _panel_globals(panel_py: Path) -> set[str]:
+    """panel.py 的模块级全局名字集合（赋值、定义、导入）——P-6 的判定基准。"""
+    out: set[str] = set()
+    for node in ast.parse(panel_py.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, ast.Assign):
+            out.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            out.add(node.target.id)
+        elif isinstance(node, ast.Import):
+            out.update(a.asname or a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            out.update(a.asname or a.name for a in node.names)
+    return out
 
 #: P-2（方案面板规则 ③）的兜底名单：`tests/ci-stub-names.json` 缺失时使用（自测副本树不复制 tests/）。
 #: 真实树以该 JSON 为准（单一事实源），`tests/test_refactor_3a_host_contract.py` 断言两者一致。
@@ -361,9 +393,11 @@ def findings(root: Path) -> list[str]:
 
     # P-5（②）：panel_kit/** 导入期禁止 os.environ/os.getenv/open(/路径派生
     # （方案 §2.8 硬规则 ②；数据目录等由入口经 host 传入，兄弟模块导入期零 I/O、零环境读取；
-    #  类体在导入期执行故纳入，类的方法体属函数级不判；`str.join` 不算路径派生）
+    #  类体（含嵌套类体）在导入期执行故纳入，类的方法体属函数级不判；
+    #  `str.join` 不算路径派生；`from os.path import join` 后的裸 join() 算路径派生）
     for py in kit_files:
         tree = ast.parse(py.read_text(encoding="utf-8"))
+        path_join_aliases = _path_join_imports(tree)
         for node in _module_level_nodes(tree):
             if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv") \
                     and isinstance(node.value, ast.Name) and node.value.id == "os":
@@ -376,8 +410,20 @@ def findings(root: Path) -> list[str]:
             elif isinstance(node, ast.Call):
                 fn = node.func
                 called = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
-                if called in _PANEL_MODULE_PATH_CALLS or (isinstance(fn, ast.Attribute) and _is_path_join(fn)):
+                if isinstance(fn, ast.Name) and fn.id in path_join_aliases:
+                    # §5.47 M4：`from os.path import join` 后裸调用 join(...) 也是路径派生
+                    out.append(f"{rel(root, py)}:{node.lineno}: 模块级路径派生 {fn.id}()（from os.path import）")
+                elif called in _PANEL_MODULE_PATH_CALLS or (isinstance(fn, ast.Attribute) and _is_path_join(fn)):
                     out.append(f"{rel(root, py)}:{node.lineno}: 模块级路径派生 {called}()")
+
+    # P-6（B4′）：`host.X` 晚绑定读取的是入口命名空间；忘了在 panel.py 再导出会运行时 AttributeError。
+    panel_py = app / "panel" / "panel.py"
+    globals_of_panel = _panel_globals(panel_py) if panel_py.is_file() else set()
+    for py in kit_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                    and node.value.id == "host" and node.attr not in globals_of_panel:
+                out.append(f"{rel(root, py)}:{node.lineno}: host.{node.attr} 未在 panel.py 再导出")
 
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in sorted(app.rglob("*.py")):
@@ -545,28 +591,46 @@ def main() -> int:
             ("P-5 类体 os.environ",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
                                      ["import os", "class _Probe:", '    _env = os.environ.get("X")'])),
+            # §5.46 第 5 条 B4′：新 host.X 若在 panel.py 没有再导出，必须红
+            ("P-6 host 名未再导出",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from panel_kit import host", "_missing = host.not_exported_probe"])),
+            # §5.47 第 2 条 M3/M4：嵌套类体、`from os.path import join` 裸调用都必须被规则②判到
+            ("P-5 嵌套类体 os.environ",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["import os", "class _Outer:",
+                                      "    class _Inner:", '        _env = os.environ.get("X")'])),
+            ("P-5 from os.path import join 后裸调用",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from os.path import join", '_p = join("a", "b")'])),
             # P-2：26 个打桩名逐个注入一条裸引用（方案 §2.8 规则 ③，逐名负控）
             *[(f"P-2 裸引用打桩名 {name}",
                (lambda t, n=name: _inject_lines(t, "panel/panel_kit/routes.py", [f"_bare_probe = {n}"])))
               for name in sorted(PANEL_STUB_NAMES)],
         ]
         rc = run_selftest(LABEL, ROOT, findings, positives)
-        # §5.44 第 3 条 M2：零误报对照——`str.join` 不是路径派生，注入后不得产生 findings。
+        # 零误报对照：§5.44 第 3 条 M2（`str.join` 不是路径派生）、
+        # §5.46 第 5 条 B4′（合法 host.<name> 全部在 panel.py globals 内）。
         import shutil
         import tempfile
 
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            for name in ("app",):
-                shutil.copytree(ROOT / name, tmp / name,
+        no_hit_cases = [
+            ("模块级 str.join", lambda t: _inject_lines(
+                t, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])),
+            ("合法 host.<name> 全在 panel.py globals", lambda t: None),
+        ]
+        for label, inject in no_hit_cases:
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                shutil.copytree(ROOT / "app", tmp / "app",
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            _inject_lines(tmp, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])
-            hits = findings(tmp)
-        if hits:
-            print(f"{LABEL}: SELF-TEST FAIL（零误报对照：模块级 str.join 被误报 {hits[0]}）")
-            rc = 1
-        else:
-            print(f"{LABEL}: SELF-TEST PASS（零误报对照：模块级 str.join 0 条）")
+                inject(tmp)
+                hits = findings(tmp)
+            if hits:
+                print(f"{LABEL}: SELF-TEST FAIL（零误报对照：{label} 被误报 {hits[0]}）")
+                rc = 1
+            else:
+                print(f"{LABEL}: SELF-TEST PASS（零误报对照：{label} 0 条）")
         return rc
     return emit(LABEL, findings(ROOT), anchors(ROOT),
                 "分层方向正确、无反向依赖与跨层依赖、L1–L3 导入期零 I/O",

@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gate_kit import Tree, body_has, emit, rel, run_selftest  # noqa: E402
+from _gate_kit import Tree, body_has, emit, locate_assignment, locate_definition, rel, run_selftest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "BIND-DEFAULT"
@@ -105,9 +105,9 @@ def _inject_cmd_false(tmp: Path) -> None:
 
 
 def _inject_lan_false(tmp: Path) -> None:
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, _fn = locate_definition(tmp, "allow_lan", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
-    assert GET_DEFAULT_TRUE in src, "真实树 panel.py 不含预期默认值，自测夹具失效"
+    assert GET_DEFAULT_TRUE in src, "真实树 allow_lan 所在文件不含预期默认值，自测夹具失效"
     f = tmp / "app" / "panel" / "panel_kit" / "net.py"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(
@@ -118,10 +118,10 @@ def _inject_lan_false(tmp: Path) -> None:
 
 
 def _inject_bind_nolan(tmp: Path) -> None:
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, _node = locate_assignment(tmp, "BIND", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
     old = '("0.0.0.0" if allow_lan() else "127.0.0.1")'
-    assert old in src, "真实树 panel.py 不含预期 BIND 表达式，自测夹具失效"
+    assert old in src, "真实树 BIND 所在文件不含预期表达式，自测夹具失效"
     panel.write_text(src.replace(old, "'127.0.0.1'"), encoding="utf-8")
 
 
