@@ -30,6 +30,9 @@
         "app/engine/audit/reasons.py",
         "app/engine/browser/__init__.py",
         "app/engine/browser/page.py",
+        "app/engine/enter_game/__init__.py",
+        "app/engine/enter_game/back_nav.py",
+        "app/engine/enter_game/launch.py",
         "app/engine/game_login.py",
         "app/engine/game_login_cdp.py",
         "app/engine/mfa/__init__.py",
@@ -62,7 +65,7 @@
         "app/engine/task/pipelines.py",
         "app/engine/task/runner.py"
       ],
-      "file_count": 37
+      "file_count": 40
     }
   },
   "ungrouped": []

@@ -6,8 +6,8 @@
   L2 engine.audit.* / engine.queue.* /
      engine.start_auth.{probes,qr_geometry,session_state,qr_files}
                                             纯函数与文件原子操作层（不依赖门面/闸门）
-  L3 engine.start_auth.controller          登录闸层
-  L4 engine.start_cloud                    门面层（浏览器生命周期 + 进游戏 + 闸门委托壳）
+  L3 engine.start_auth.controller / engine.enter_game.*  闸门层（登录闸 / 进游戏 / 回页）
+  L4 engine.start_cloud                    门面层（闸门委托壳 + 状态初始化）
   L5 engine.task.* / engine.mfa.* / engine.mfa_gate /
      engine.game_login*                     任务与执行层
 
@@ -64,6 +64,7 @@ _LAYERS: dict[str, int] = {
     "engine.start_auth": 2, "engine.start_auth.probes": 2, "engine.start_auth.qr_geometry": 2,
     "engine.start_auth.session_state": 2, "engine.start_auth.qr_files": 2,
     "engine.start_auth.controller": 3,
+    "engine.enter_game": 3, "engine.enter_game.launch": 3, "engine.enter_game.back_nav": 3,
     "engine.start_cloud": 4,
     "engine.task": 5, "engine.task.anchors": 5, "engine.task.detector": 5, "engine.task.flow": 5,
     "engine.task.pipeline": 5, "engine.task.pipelines": 5, "engine.task.collect": 5,

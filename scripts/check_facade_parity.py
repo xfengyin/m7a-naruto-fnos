@@ -117,17 +117,45 @@ EXPECTED_ATTRS: frozenset[str] = frozenset({
 })
 
 
+def _impl_classes(tree: ast.Module) -> list[ast.ClassDef]:
+    """控制器对象的实现类集合：目标类 + 它在本仓/引擎树里的直接基类（阶段 2b 的 mixin）。
+
+    属性面守的是「控制器对象暴露的属性」，而 2b 把方法体搬进 LaunchGate /
+    EnterGameGate / BackNavGate 后，`self.<attr> = ...` 的写入点也随之搬走；
+    只扫目标类会把搬走的写入误判成「属性缺失」。故按类名解析直接基类，
+    在本文件与 app/engine 全树里查找同名 ClassDef 一并计入（找不到的基类忽略，
+    例如 object/Protocol）。
+    """
+    root = _find_class(tree)
+    bases = [b.id for b in root.bases if isinstance(b, ast.Name)]
+    out = [root]
+    if not bases:
+        return out
+    seen = set(bases)
+    candidates: list[ast.Module] = [tree]
+    for py in sorted((ROOT / "app" / "engine").rglob("*.py")):
+        try:
+            candidates.append(ast.parse(py.read_text(encoding="utf-8")))
+        except SyntaxError:
+            continue
+    for mod in candidates:
+        for n in mod.body:
+            if isinstance(n, ast.ClassDef) and n.name in seen:
+                out.append(n)
+    return out
+
+
 def attr_surface(tree: ast.Module) -> set[str]:
-    """类内 self.<name> 的写入目标并集（Assign targets + AnnAssign target）。"""
-    cls = _find_class(tree)
+    """控制器对象（含 mixin 实现类）内 self.<name> 的写入目标并集。"""
     out: set[str] = set()
-    for n in ast.walk(cls):
-        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" \
-                and isinstance(n.ctx, ast.Store):
-            out.add(n.attr)
-        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Attribute) \
-                and isinstance(n.target.value, ast.Name) and n.target.value.id == "self":
-            out.add(n.target.attr)
+    for cls in _impl_classes(tree):
+        for n in ast.walk(cls):
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" \
+                    and isinstance(n.ctx, ast.Store):
+                out.add(n.attr)
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Attribute) \
+                    and isinstance(n.target.value, ast.Name) and n.target.value.id == "self":
+                out.add(n.target.attr)
     return out
 
 

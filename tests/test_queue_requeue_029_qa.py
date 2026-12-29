@@ -202,13 +202,25 @@ def test_a8_stall_log_contains_interval_and_elapsed(clock: _FakeClock) -> None:
 
 
 SRC = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
+# 阶段 2a：登录闸方法体搬到 start_auth/controller.py
+SRC_GATE = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "controller.py"
+# 阶段 2b-2b：enter_game 家族搬到 enter_game/{launch,back_nav}.py
+SRC_LAUNCH = Path(__file__).resolve().parents[1] / "app" / "engine" / "enter_game" / "launch.py"
+SRC_BACKNAV = Path(__file__).resolve().parents[1] / "app" / "engine" / "enter_game" / "back_nav.py"
 
 
 def _src_block(start_marker: str) -> str:
-    text = SRC.read_text(encoding="utf-8")
-    start = text.index(start_marker)
-    end = text.index("\n    def ", start + 10)
-    return text[start:end]
+    """在所有实现文件中按标记取函数源码块；同名多候选时取最长者（真正实现，非委托壳）。"""
+    blocks = []
+    for path in (SRC, SRC_GATE, SRC_LAUNCH, SRC_BACKNAV):
+        text = path.read_text(encoding="utf-8")
+        if start_marker in text:
+            start = text.index(start_marker)
+            end = text.find("\n    def ", start + 10)
+            blocks.append(text[start:end if end != -1 else len(text)])
+    if not blocks:
+        raise AssertionError(f"候选文件均找不到 {start_marker}")
+    return max(blocks, key=len)
 
 
 def _code_only(block: str) -> str:
