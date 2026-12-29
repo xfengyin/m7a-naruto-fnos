@@ -231,33 +231,28 @@ def extract_routes(panel_src: str) -> list[list[str]]:
     tree = ast.parse(panel_src)
     rows = []
 
-    # 阶段 3a：模块级 `_GET_ROUTES = ((path, handler, needs_auth), ...)` 显式分发表（字面量）。
-    table = None
-    for node in tree.body:
-        target = None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
-                and isinstance(node.targets[0], ast.Name):
-            target = node.targets[0]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            target = node.target
-        if target is not None and target.id == "_GET_ROUTES" and node.value is not None:
-            try:
-                table = ast.literal_eval(node.value)
-            except (ValueError, SyntaxError):
-                table = None
-            break
-    if table is not None:
-        for index, entry in enumerate(table):
-            path = str(entry[0])
-            op = "startswith" if path.endswith("/") and path != "/" else "=="
-            rows.append((0, index, "GET", op, path))
-        # §5.39 M1：表存在时仍要扫 do_GET 的硬编码分支——表外路由必须 fail-loud。
-        # 否则手写的 `if path == "..."` 既不会被分发表冻结，也会从矩阵里静默消失
-        # （评委实测：基线注入后提取 66 条并被矩阵覆盖，表模式注入后仅 65 条、零覆盖）。
+    def literal_table(name):
+        """模块级 `NAME = ((path, handler, needs_auth), ...)` 字面量；不是字面量则 None。"""
+        for node in tree.body:
+            target = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                target = node.targets[0]
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target = node.target
+            if target is not None and target.id == name and node.value is not None:
+                try:
+                    return ast.literal_eval(node.value)
+                except (ValueError, SyntaxError):
+                    return None
+        return None
+
+    def extra_branches(method_name, table_name, table):
+        """§5.39 M1 / §5.41：表存在时仍要扫对应方法——表外硬编码路由必须 fail-loud。"""
         table_paths = {str(entry[0]) for entry in table}
         extras = []
         for fn in ast.walk(tree):
-            if isinstance(fn, ast.FunctionDef) and fn.name == "do_GET":
+            if isinstance(fn, ast.FunctionDef) and fn.name == method_name:
                 for node in ast.walk(fn):
                     if isinstance(node, ast.If):
                         found = route_of(node.test)
@@ -265,10 +260,26 @@ def extract_routes(panel_src: str) -> list[list[str]]:
                             extras.append("%s（第 %d 行）" % (found[1], node.lineno))
         if extras:
             raise AssertionError(
-                "do_GET 存在 _GET_ROUTES 之外的硬编码路由（须登记进分发表）：" + "、".join(sorted(set(extras))))
+                "%s 存在 %s 之外的硬编码路由（须登记进分发表）：%s"
+                % (method_name, table_name, "、".join(sorted(set(extras)))))
+
+    # 阶段 3a：显式分发表 `_GET_ROUTES` / `_POST_ROUTES`（字面量），GET/POST 对称处理。
+    tables = {}
+    for method_index, method, table_name, table_key in (
+            (0, "do_GET", "_GET_ROUTES", "get"),
+            (1, "do_POST", "_POST_ROUTES", "post")):
+        table = literal_table(table_name)
+        if table is None:
+            continue
+        tables[table_key] = table
+        for index, entry in enumerate(table):
+            path = str(entry[0])
+            op = "startswith" if path.endswith("/") and path != "/" else "=="
+            rows.append((method_index, index, method[3:], op, path))
+        extra_branches(method, table_name, table)
 
     for method_index, method in enumerate(("do_GET", "do_POST")):
-        if method == "do_GET" and table is not None:
+        if method[3:].lower() in tables:
             continue
         for fn in ast.walk(tree):
             if isinstance(fn, ast.FunctionDef) and fn.name == method:

@@ -424,8 +424,9 @@ def test_start_clear_handler_must_link_game_state_clear() -> None:
     两者都算满足，但不能都没有。
     """
     source = PANEL_PATH.read_text(encoding="utf-8")
-    start = source.index('if path == "/api/account/start/clear":')
-    end = source.index('if path == "/api/account/game/preferred-platform":')
+    # 阶段 3a：do_POST 的分支体已搬进同名 handler（§5.42），按 handler 定义定位。
+    start = source.index("def post_api_account_start_clear(")
+    end = source.index("def post_api_account_game_preferred_platform(")
     block = source[start:end]
     assert "account_clear" in block
     clear_fn = source[source.index("def account_clear():"):]

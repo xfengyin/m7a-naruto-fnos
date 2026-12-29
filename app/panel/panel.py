@@ -2954,6 +2954,507 @@ def get_logout(page, path):
     page.redirect("/login", cookie="%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % COOKIE_NAME)
     return
 
+# ---------------------------------------------------------------- POST 分派（阶段 3a / 清单 §4.1）
+
+# 显式分发表：顺序与源码逐条一致；`/login` 在鉴权闸之前（needs_auth=False）。
+# 与 panel_kit.routes.ROUTES 的 POST 段逐条相等（tests/test_route_inventory_freeze.py 守护）。
+_POST_ROUTES: tuple[tuple[str, str, bool], ...] = (
+    ("/login", "post_login", False),
+    ("/api/nav/click", "post_api_nav_click", True),
+    ("/api/backup", "post_api_backup", True),
+    ("/api/uninstall", "post_api_uninstall", True),
+    ("/api/network", "post_api_network", True),
+    ("/api/client_update/download", "post_api_client_update_download", True),
+    ("/api/upload/banner", "post_api_upload_banner", True),
+    ("/api/workflow/new", "post_api_workflow_new", True),
+    ("/api/workflow/delete", "post_api_workflow_delete", True),
+    ("/api/install/start", "post_api_install_start", True),
+    ("/api/account/relogin", "post_api_account_relogin", True),
+    ("/api/account/start/login", "post_api_account_start_login", True),
+    ("/api/account/start/clear", "post_api_account_start_clear", True),
+    ("/api/account/game/preferred-platform", "post_api_account_game_preferred_platform", True),
+    ("/api/account/game/authorization", "post_api_account_game_authorization", True),
+    ("/api/account/game/authorization/revoke", "post_api_account_game_authorization_revoke", True),
+    ("/api/account/game/login", "post_api_account_game_login", True),
+    ("/api/account/game/relogin", "post_api_account_game_relogin", True),
+    ("/api/account/game/clear", "post_api_account_game_clear", True),
+    ("/api/account/prelogin", "post_api_account_prelogin", True),
+    ("/api/accounts/save", "post_api_accounts_save", True),
+    ("/api/accounts/switch", "post_api_accounts_switch", True),
+    ("/api/account/clear", "post_api_account_clear", True),
+    ("/api/task/start", "post_api_task_start", True),
+    ("/api/task/stop", "post_api_task_stop", True),
+    ("/api/schedule", "post_api_schedule", True),
+    ("/api/values", "post_api_values", True),
+    ("/api/form", "post_api_form", True),
+    ("/api/config", "post_api_config", True),
+    ("/api/settings", "post_api_settings", True),
+    ("/api/settings/password", "post_api_settings_password", True),
+    ("/api/update", "post_api_update", True),
+)
+_POST_BY_PATH = {path: (handler, needs_auth) for path, handler, needs_auth in _POST_ROUTES}
+
+def post_login(page, path, _body):
+    body = page.read_body(8192) or ""
+    password = (parse_qs(body).get("password") or [""])[0]
+    expected = current_password()
+    if not expected:
+        page.redirect("/")
+        return
+    if hmac.compare_digest(password, expected):
+        cookie = "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" % (COOKIE_NAME, session_token())
+        page.redirect("/?t=" + session_token(), cookie=cookie)
+    else:
+        page.send_text(401, render_template("login.html", error="密码不正确"), "text/html; charset=utf-8")
+    return
+
+def post_api_nav_click(page, path, body):
+    if not manual_nav_enabled():
+        _nav_audit(-1, -1, "403_manual_nav_off")
+        page.send_json(403, {"ok": False, "error": "manual_nav 未开启（采集辅助默认关闭）"})
+        return
+    try:
+        payload = json.loads(body or "{}")
+        x = int(payload["x"])
+        y = int(payload["y"])
+    except (ValueError, KeyError, TypeError):
+        _nav_audit(-1, -1, "400_bad_args")
+        page.send_json(400, {"ok": False, "error": "参数非法：需要 {x, y} 整数像素坐标"})
+        return
+    if x < 0 or y < 0:
+        _nav_audit(x, y, "400_bad_args")
+        page.send_json(400, {"ok": False, "error": "参数非法：坐标不能为负"})
+        return
+    # 截图原始像素 → 游戏页 CSS 坐标：截图即整页 viewport（DPR=1），
+    # 图片 naturalWidth 与游戏视口一致时坐标直接透传（前端已按比例换算）。
+    port = _debug_port()
+    if not port:
+        _nav_audit(x, y, "503_no_cdp")
+        page.send_json(503, {"ok": False, "error": "未找到引擎浏览器（CDP 端口）"})
+        return
+    if not _ws_click(port, x, y):
+        _nav_audit(x, y, "502_no_target")
+        page.send_json(502, {"ok": False, "error": "未找到 start.qq.com 页面或转发失败"})
+        return
+    _nav_audit(x, y, "ok")
+    page.send_json(200, {"ok": True, "x": x, "y": y})
+    return
+
+def post_api_backup(page, path, body):
+    ok, result = backup_data()
+    if ok:
+        page.send_json(200, {"ok": True, "path": result})
+    else:
+        page.send_text(500, result)
+    return
+
+def post_api_uninstall(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        payload = {}
+    page.send_json(200, uninstall_all(dry_run=bool(payload.get("dry_run"))))
+    return
+
+def post_api_network(page, path, body):
+    try:
+        data = json.loads(body or "{}")
+        allow = bool(data.get("allow_lan", True))
+        (DATA / "network.json").write_text(json.dumps({"allow_lan": allow}, ensure_ascii=False), encoding="utf-8")
+        page.send_json(200, {"ok": True, "allow_lan": allow, "restart": True})
+    except Exception as exc:
+        page.send_text(500, "保存失败：%s" % exc)
+    return
+
+def post_api_client_update_download(page, path, body):
+    ok, result = download_client_update()
+    if ok:
+        page.send_json(200, {"ok": True, "path": result})
+    else:
+        page.send_text(409, result)
+    return
+
+def post_api_upload_banner(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+        raw = str(payload.get("data") or "")
+        if "," in raw:
+            raw = raw.split(",", 1)[1]
+        data = base64.b64decode(raw)
+    except Exception:
+        page.send_json(400, {"error": "invalid image"})
+        return
+    if not data or len(data) > 8 * 1024 * 1024:
+        page.send_json(400, {"error": "image too large"})
+        return
+    target = DATA / "banner.png"
+    target.write_bytes(data)
+    ok, error = apply_values({"values": {"banner_path": str(target)}})
+    if ok:
+        page.send_json(200, {"ok": True, "path": str(target)})
+    else:
+        page.send_json(500, {"error": error})
+    return
+
+def post_api_workflow_new(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        payload = {}
+    name = str(payload.get("name") or "").strip()
+    if not re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name):
+        page.send_json(400, {"error": "invalid name"})
+        return
+    WORKFLOWS.mkdir(parents=True, exist_ok=True)
+    target = WORKFLOWS / (name + ".json")
+    if target.exists():
+        page.send_json(409, {"error": "exists"})
+        return
+    target.write_text(json.dumps({"name": name, "steps": []}, ensure_ascii=False, indent=2), encoding="utf-8")
+    page.send_json(200, {"ok": True, "name": name})
+    return
+
+def post_api_workflow_delete(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        payload = {}
+    name = str(payload.get("name") or "").strip()
+    target = WORKFLOWS / (name + ".json")
+    if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
+        target.unlink()
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_json(404, {"error": "not found"})
+    return
+
+def post_api_install_start(page, path, body):
+    force = False
+    try:
+        force = bool(json.loads(body or "{}").get("force"))
+    except Exception:
+        pass
+    ok, error = start_install(force)
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(409, error)
+    return
+
+def post_api_account_relogin(page, path, body):
+    ok, error = account_relogin()
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_account_start_login(page, path, body):
+    payload = _json_body(body)
+    mode = str(payload.get("mode") or "login")
+    if mode not in ("login", "relogin"):
+        page.send_json(400, {"ok": False, "error": "invalid_mode"})
+        return
+
+    def _do_start():
+        with _action_lock("start_login"):
+            ok, error = account_relogin() if mode == "relogin" else prelogin()
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("start_login", payload.get("request_id"),
+                                    {"mode": mode}, _do_start)
+    page.send_json(status, result)
+    return
+
+def post_api_account_start_clear(page, path, body):
+    payload = _json_body(body)
+
+    def _do_clear():
+        with _action_lock("start_clear"):
+            ok, error = account_clear()
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("start_clear", payload.get("request_id"), {}, _do_clear)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_preferred_platform(page, path, body):
+    payload = _json_body(body)
+    platform = str(payload.get("platform") or "")
+
+    def _do_platform():
+        with _action_lock("game_preferred_platform"):
+            ok, error = set_preferred_platform(platform)
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("game_preferred_platform", payload.get("request_id"),
+                                    {"platform": platform}, _do_platform)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_authorization(page, path, body):
+    data = _json_body(body)
+    agree = data.get("agree_protocol") is True
+
+    def _do_authorize():
+        with _action_lock("game_authorize"):
+            ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("game_authorize", data.get("request_id"),
+                                    {"platform": data.get("platform"),
+                                     "agree_protocol": agree}, _do_authorize)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_authorization_revoke(page, path, body):
+    payload = _json_body(body)
+
+    def _do_revoke():
+        with _action_lock("game_revoke"):
+            revoke_game_click()
+        return 200, {"ok": True}
+
+    status, result = run_idempotent("game_revoke", payload.get("request_id"), {}, _do_revoke)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_login(page, path, body):
+    payload = _json_body(body)
+
+    def _do_game_login():
+        with _action_lock("game_login"):
+            if task_snapshot().get("status") == "running":
+                return 409, {"ok": False, "error": "task_running"}
+            if not _profile_has_login():
+                return 409, {"ok": False, "error": "start_login_required"}
+            ok, error = start_task("game")
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("game_login", payload.get("request_id"), {},
+                                    _do_game_login)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_relogin(page, path, body):
+    payload = _json_body(body)
+
+    def _do_game_relogin():
+        with _action_lock("game_relogin"):
+            stop_task()
+            state = load_game_state()
+            state.update({
+                "authenticated": False,
+                "next_entry_requires_reverify": False,
+                "checked_at": None,
+                "main_screen_confirmed_by": None,
+                "reason": "relogin_requested",
+            })
+            _write_game_state(state)
+            ok, error = start_task("game")
+        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
+
+    status, result = run_idempotent("game_relogin", payload.get("request_id"), {},
+                                    _do_game_relogin)
+    page.send_json(status, result)
+    return
+
+def post_api_account_game_clear(page, path, body):
+    payload = _json_body(body)
+
+    def _do_game_clear():
+        with _action_lock("game_clear"):
+            stop_task()
+            ok, error = clear_game_login_state()
+        if ok:
+            return 200, {"ok": True, "next_entry_requires_reverify": True}
+        return 400, {"ok": False, "error": error}
+
+    status, result = run_idempotent("game_clear", payload.get("request_id"), {},
+                                    _do_game_clear)
+    page.send_json(status, result)
+    return
+
+def post_api_account_prelogin(page, path, body):
+    ok, error = prelogin()
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_accounts_save(page, path, body):
+    try:
+        name = str((json.loads(body or "{}") or {}).get("name") or "")
+    except Exception:
+        name = ""
+    ok, error = save_account(name)
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_accounts_switch(page, path, body):
+    try:
+        name = str((json.loads(body or "{}") or {}).get("name") or "")
+    except Exception:
+        name = ""
+    ok, error = switch_account(name)
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_account_clear(page, path, body):
+    ok, error = account_clear()
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_task_start(page, path, body):
+    try:
+        task_id = (json.loads(body or "{}") or {}).get("task")
+    except Exception:
+        task_id = None
+    ok, error = start_task(task_id)
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_task_stop(page, path, body):
+    ok, error = stop_task()
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_schedule(page, path, body):
+    try:
+        schedule = json.loads(body or "[]")
+    except Exception:
+        page.send_text(400, "计划格式不正确")
+        return
+    if not isinstance(schedule, list):
+        page.send_text(400, "计划格式不正确")
+        return
+    cleaned = []
+    for job in schedule[:20]:
+        if not isinstance(job, dict):
+            continue
+        when = str(job.get("time") or "")
+        if not re.match(r"^\d{2}:\d{2}$", when):
+            continue
+        if job.get("task") not in TASK_NAME:
+            continue
+        cleaned.append({"time": when, "task": job["task"], "enabled": bool(job.get("enabled", True))})
+    write_json(SCHEDULE, cleaned)
+    page.send_json(200, {"ok": True, "schedule": cleaned})
+    return
+
+def post_api_values(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        page.send_text(400, "格式不正确")
+        return
+    ok, error = apply_values(payload or {})
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_form(page, path, body):
+    try:
+        payload = json.loads(body or "{}")
+    except Exception:
+        page.send_text(400, "表单格式不正确")
+        return
+    ok, error = apply_config_form(payload or {})
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(400, error)
+    return
+
+def post_api_config(page, path, body):
+    if not body or not body.strip():
+        page.send_text(400, "内容为空")
+        return
+    try:
+        backup_config()
+        tmp = CONFIG.with_name(CONFIG.name + ".tmp")
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, CONFIG)
+        page.send_json(200, {"ok": True})
+    except Exception as exc:
+        page.send_text(500, "保存失败：%s" % exc)
+    return
+
+def post_api_settings(page, path, body):
+    try:
+        data = json.loads(body or "{}")
+    except Exception:
+        page.send_text(400, "格式不正确")
+        return
+    settings = load_settings()
+    if "mirror" in data:
+        if data["mirror"] not in INDEX_MIRROR:
+            page.send_text(400, "无效的下载源")
+            return
+        settings["mirror"] = data["mirror"]
+    if "channel" in data:
+        if data["channel"] not in ("stable", "beta"):
+            page.send_text(400, "无效的更新通道")
+            return
+        settings["channel"] = data["channel"]
+    write_json(SETTINGS_FILE, settings)
+    page.send_json(200, {"ok": True})
+    return
+
+def post_api_settings_password(page, path, body):
+    try:
+        data = json.loads(body or "{}")
+    except Exception:
+        page.send_text(400, "格式不正确")
+        return
+    old = str(data.get("old") or "")
+    new = str(data.get("new") or "")
+    if not hmac.compare_digest(old, current_password()):
+        page.send_text(400, "原密码不正确")
+        return
+    try:
+        if new == "":
+            PASSWORD_FILE.unlink(missing_ok=True)
+            page.send_json(200, {"ok": True, "disabled": True})
+            return
+        if len(new) < 4:
+            page.send_text(400, "新密码至少 4 位")
+            return
+        PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PASSWORD_FILE.write_text(new, encoding="utf-8")
+        os.chmod(PASSWORD_FILE, 0o600)
+    except Exception as exc:
+        page.send_text(500, "保存失败：%s" % exc)
+        return
+    page.send_json(200, {"ok": True})
+    return
+
+def post_api_update(page, path, body):
+    ok, error = start_install(force=True, update_only=installed())
+    if ok:
+        page.send_json(200, {"ok": True})
+    else:
+        page.send_text(409, error)
+    return
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "naruto-daily/3.0"
 
@@ -3030,441 +3531,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path == "/login":
-            body = self.read_body(8192) or ""
-            password = (parse_qs(body).get("password") or [""])[0]
-            expected = current_password()
-            if not expected:
-                self.redirect("/")
-                return
-            if hmac.compare_digest(password, expected):
-                cookie = "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" % (COOKIE_NAME, session_token())
-                self.redirect("/?t=" + session_token(), cookie=cookie)
-            else:
-                self.send_text(401, render_template("login.html", error="密码不正确"), "text/html; charset=utf-8")
+        route = _POST_BY_PATH.get(path)
+        if route is not None and not route[1]:
+            globals()[route[0]](self, path, None)
             return
         if not self.is_authed():
             self.send_json(401, {"error": "unauthorized"})
             return
         body = self.read_body()
-
-        if path == "/api/nav/click":
-            if not manual_nav_enabled():
-                _nav_audit(-1, -1, "403_manual_nav_off")
-                self.send_json(403, {"ok": False, "error": "manual_nav 未开启（采集辅助默认关闭）"})
-                return
-            try:
-                payload = json.loads(body or "{}")
-                x = int(payload["x"])
-                y = int(payload["y"])
-            except (ValueError, KeyError, TypeError):
-                _nav_audit(-1, -1, "400_bad_args")
-                self.send_json(400, {"ok": False, "error": "参数非法：需要 {x, y} 整数像素坐标"})
-                return
-            if x < 0 or y < 0:
-                _nav_audit(x, y, "400_bad_args")
-                self.send_json(400, {"ok": False, "error": "参数非法：坐标不能为负"})
-                return
-            # 截图原始像素 → 游戏页 CSS 坐标：截图即整页 viewport（DPR=1），
-            # 图片 naturalWidth 与游戏视口一致时坐标直接透传（前端已按比例换算）。
-            port = _debug_port()
-            if not port:
-                _nav_audit(x, y, "503_no_cdp")
-                self.send_json(503, {"ok": False, "error": "未找到引擎浏览器（CDP 端口）"})
-                return
-            if not _ws_click(port, x, y):
-                _nav_audit(x, y, "502_no_target")
-                self.send_json(502, {"ok": False, "error": "未找到 start.qq.com 页面或转发失败"})
-                return
-            _nav_audit(x, y, "ok")
-            self.send_json(200, {"ok": True, "x": x, "y": y})
+        if route is None:
+            self.send_text(404, "not found")
             return
-        if path == "/api/backup":
-            ok, result = backup_data()
-            if ok:
-                self.send_json(200, {"ok": True, "path": result})
-            else:
-                self.send_text(500, result)
-            return
-        if path == "/api/uninstall":
-            try:
-                payload = json.loads(body or "{}")
-            except Exception:
-                payload = {}
-            self.send_json(200, uninstall_all(dry_run=bool(payload.get("dry_run"))))
-            return
-        if path == "/api/network":
-            try:
-                data = json.loads(body or "{}")
-                allow = bool(data.get("allow_lan", True))
-                (DATA / "network.json").write_text(json.dumps({"allow_lan": allow}, ensure_ascii=False), encoding="utf-8")
-                self.send_json(200, {"ok": True, "allow_lan": allow, "restart": True})
-            except Exception as exc:
-                self.send_text(500, "保存失败：%s" % exc)
-            return
-        if path == "/api/client_update/download":
-            ok, result = download_client_update()
-            if ok:
-                self.send_json(200, {"ok": True, "path": result})
-            else:
-                self.send_text(409, result)
-            return
-        if path == "/api/upload/banner":
-            try:
-                payload = json.loads(body or "{}")
-                raw = str(payload.get("data") or "")
-                if "," in raw:
-                    raw = raw.split(",", 1)[1]
-                data = base64.b64decode(raw)
-            except Exception:
-                self.send_json(400, {"error": "invalid image"})
-                return
-            if not data or len(data) > 8 * 1024 * 1024:
-                self.send_json(400, {"error": "image too large"})
-                return
-            target = DATA / "banner.png"
-            target.write_bytes(data)
-            ok, error = apply_values({"values": {"banner_path": str(target)}})
-            if ok:
-                self.send_json(200, {"ok": True, "path": str(target)})
-            else:
-                self.send_json(500, {"error": error})
-            return
-        if path == "/api/workflow/new":
-            try:
-                payload = json.loads(body or "{}")
-            except Exception:
-                payload = {}
-            name = str(payload.get("name") or "").strip()
-            if not re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name):
-                self.send_json(400, {"error": "invalid name"})
-                return
-            WORKFLOWS.mkdir(parents=True, exist_ok=True)
-            target = WORKFLOWS / (name + ".json")
-            if target.exists():
-                self.send_json(409, {"error": "exists"})
-                return
-            target.write_text(json.dumps({"name": name, "steps": []}, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.send_json(200, {"ok": True, "name": name})
-            return
-        if path == "/api/workflow/delete":
-            try:
-                payload = json.loads(body or "{}")
-            except Exception:
-                payload = {}
-            name = str(payload.get("name") or "").strip()
-            target = WORKFLOWS / (name + ".json")
-            if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
-                target.unlink()
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_json(404, {"error": "not found"})
-            return
-        if path == "/api/install/start":
-            force = False
-            try:
-                force = bool(json.loads(body or "{}").get("force"))
-            except Exception:
-                pass
-            ok, error = start_install(force)
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(409, error)
-            return
-        if path == "/api/account/relogin":
-            ok, error = account_relogin()
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/account/start/login":
-            payload = _json_body(body)
-            mode = str(payload.get("mode") or "login")
-            if mode not in ("login", "relogin"):
-                self.send_json(400, {"ok": False, "error": "invalid_mode"})
-                return
-
-            def _do_start():
-                with _action_lock("start_login"):
-                    ok, error = account_relogin() if mode == "relogin" else prelogin()
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("start_login", payload.get("request_id"),
-                                            {"mode": mode}, _do_start)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/start/clear":
-            payload = _json_body(body)
-
-            def _do_clear():
-                with _action_lock("start_clear"):
-                    ok, error = account_clear()
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("start_clear", payload.get("request_id"), {}, _do_clear)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/preferred-platform":
-            payload = _json_body(body)
-            platform = str(payload.get("platform") or "")
-
-            def _do_platform():
-                with _action_lock("game_preferred_platform"):
-                    ok, error = set_preferred_platform(platform)
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("game_preferred_platform", payload.get("request_id"),
-                                            {"platform": platform}, _do_platform)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/authorization":
-            data = _json_body(body)
-            agree = data.get("agree_protocol") is True
-
-            def _do_authorize():
-                with _action_lock("game_authorize"):
-                    ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("game_authorize", data.get("request_id"),
-                                            {"platform": data.get("platform"),
-                                             "agree_protocol": agree}, _do_authorize)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/authorization/revoke":
-            payload = _json_body(body)
-
-            def _do_revoke():
-                with _action_lock("game_revoke"):
-                    revoke_game_click()
-                return 200, {"ok": True}
-
-            status, result = run_idempotent("game_revoke", payload.get("request_id"), {}, _do_revoke)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/login":
-            payload = _json_body(body)
-
-            def _do_game_login():
-                with _action_lock("game_login"):
-                    if task_snapshot().get("status") == "running":
-                        return 409, {"ok": False, "error": "task_running"}
-                    if not _profile_has_login():
-                        return 409, {"ok": False, "error": "start_login_required"}
-                    ok, error = start_task("game")
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("game_login", payload.get("request_id"), {},
-                                            _do_game_login)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/relogin":
-            payload = _json_body(body)
-
-            def _do_game_relogin():
-                with _action_lock("game_relogin"):
-                    stop_task()
-                    state = load_game_state()
-                    state.update({
-                        "authenticated": False,
-                        "next_entry_requires_reverify": False,
-                        "checked_at": None,
-                        "main_screen_confirmed_by": None,
-                        "reason": "relogin_requested",
-                    })
-                    _write_game_state(state)
-                    ok, error = start_task("game")
-                return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-            status, result = run_idempotent("game_relogin", payload.get("request_id"), {},
-                                            _do_game_relogin)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/game/clear":
-            payload = _json_body(body)
-
-            def _do_game_clear():
-                with _action_lock("game_clear"):
-                    stop_task()
-                    ok, error = clear_game_login_state()
-                if ok:
-                    return 200, {"ok": True, "next_entry_requires_reverify": True}
-                return 400, {"ok": False, "error": error}
-
-            status, result = run_idempotent("game_clear", payload.get("request_id"), {},
-                                            _do_game_clear)
-            self.send_json(status, result)
-            return
-        if path == "/api/account/prelogin":
-            ok, error = prelogin()
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/accounts/save":
-            try:
-                name = str((json.loads(body or "{}") or {}).get("name") or "")
-            except Exception:
-                name = ""
-            ok, error = save_account(name)
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/accounts/switch":
-            try:
-                name = str((json.loads(body or "{}") or {}).get("name") or "")
-            except Exception:
-                name = ""
-            ok, error = switch_account(name)
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/account/clear":
-            ok, error = account_clear()
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/task/start":
-            try:
-                task_id = (json.loads(body or "{}") or {}).get("task")
-            except Exception:
-                task_id = None
-            ok, error = start_task(task_id)
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/task/stop":
-            ok, error = stop_task()
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/schedule":
-            try:
-                schedule = json.loads(body or "[]")
-            except Exception:
-                self.send_text(400, "计划格式不正确")
-                return
-            if not isinstance(schedule, list):
-                self.send_text(400, "计划格式不正确")
-                return
-            cleaned = []
-            for job in schedule[:20]:
-                if not isinstance(job, dict):
-                    continue
-                when = str(job.get("time") or "")
-                if not re.match(r"^\d{2}:\d{2}$", when):
-                    continue
-                if job.get("task") not in TASK_NAME:
-                    continue
-                cleaned.append({"time": when, "task": job["task"], "enabled": bool(job.get("enabled", True))})
-            write_json(SCHEDULE, cleaned)
-            self.send_json(200, {"ok": True, "schedule": cleaned})
-            return
-        if path == "/api/values":
-            try:
-                payload = json.loads(body or "{}")
-            except Exception:
-                self.send_text(400, "格式不正确")
-                return
-            ok, error = apply_values(payload or {})
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/form":
-            try:
-                payload = json.loads(body or "{}")
-            except Exception:
-                self.send_text(400, "表单格式不正确")
-                return
-            ok, error = apply_config_form(payload or {})
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(400, error)
-            return
-        if path == "/api/config":
-            if not body or not body.strip():
-                self.send_text(400, "内容为空")
-                return
-            try:
-                backup_config()
-                tmp = CONFIG.with_name(CONFIG.name + ".tmp")
-                tmp.write_text(body, encoding="utf-8")
-                os.replace(tmp, CONFIG)
-                self.send_json(200, {"ok": True})
-            except Exception as exc:
-                self.send_text(500, "保存失败：%s" % exc)
-            return
-        if path == "/api/settings":
-            try:
-                data = json.loads(body or "{}")
-            except Exception:
-                self.send_text(400, "格式不正确")
-                return
-            settings = load_settings()
-            if "mirror" in data:
-                if data["mirror"] not in INDEX_MIRROR:
-                    self.send_text(400, "无效的下载源")
-                    return
-                settings["mirror"] = data["mirror"]
-            if "channel" in data:
-                if data["channel"] not in ("stable", "beta"):
-                    self.send_text(400, "无效的更新通道")
-                    return
-                settings["channel"] = data["channel"]
-            write_json(SETTINGS_FILE, settings)
-            self.send_json(200, {"ok": True})
-            return
-        if path == "/api/settings/password":
-            try:
-                data = json.loads(body or "{}")
-            except Exception:
-                self.send_text(400, "格式不正确")
-                return
-            old = str(data.get("old") or "")
-            new = str(data.get("new") or "")
-            if not hmac.compare_digest(old, current_password()):
-                self.send_text(400, "原密码不正确")
-                return
-            try:
-                if new == "":
-                    PASSWORD_FILE.unlink(missing_ok=True)
-                    self.send_json(200, {"ok": True, "disabled": True})
-                    return
-                if len(new) < 4:
-                    self.send_text(400, "新密码至少 4 位")
-                    return
-                PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
-                PASSWORD_FILE.write_text(new, encoding="utf-8")
-                os.chmod(PASSWORD_FILE, 0o600)
-            except Exception as exc:
-                self.send_text(500, "保存失败：%s" % exc)
-                return
-            self.send_json(200, {"ok": True})
-            return
-        if path == "/api/update":
-            ok, error = start_install(force=True, update_only=installed())
-            if ok:
-                self.send_json(200, {"ok": True})
-            else:
-                self.send_text(409, error)
-            return
-        self.send_text(404, "not found")
+        globals()[route[0]](self, path, body)
 
 
 # ---- host 桥（阶段 3a / §5.34 第 1 条）：把本模块命名空间交给兄弟模块晚绑定读取 ----
