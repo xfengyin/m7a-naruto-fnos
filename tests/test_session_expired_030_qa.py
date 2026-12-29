@@ -26,6 +26,15 @@ from engine.start_cloud import StartCloudController as Controller
 
 SRC = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
 RUNNER = Path(__file__).resolve().parents[1] / "app" / "engine" / "task" / "runner.py"
+# 阶段 3a：NEXT_ACTION 搬到 panel_kit/actions.py（§5.36 第 1 条），源码断言按其归属文件查找。
+PANEL_SRC = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+ACTIONS_SRC = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel_kit" / "actions.py"
+
+
+def _panel_text() -> str:
+    """面板入口 + 动作表模块全文拼接（NEXT_ACTION 已随阶段 3a 搬入 actions.py）。"""
+    return (PANEL_SRC.read_text(encoding="utf-8") + "\n"
+            + ACTIONS_SRC.read_text(encoding="utf-8"))
 
 
 def _code_only(block: str) -> str:
@@ -150,7 +159,7 @@ def test_a4_substage_queue_session_expired_recorded() -> None:
     assert "queue_session_expired" in text, "运行记录缺 queue_session_expired"
     assert '"queue_session_expired"' in text, "运行记录字段集缺 queue_session_expired"
     # 前端文案映射
-    panel = (SRC.parents[1] / "panel" / "panel.py").read_text(encoding="utf-8")
+    panel = _panel_text()
     assert '"queue_session_expired"' in panel, "NEXT_ACTION 缺 queue_session_expired"
 
 
@@ -170,7 +179,7 @@ def test_b1_session_expired_is_independent_reason() -> None:
 
 def test_b2_next_action_start_session_expired_task_is_login() -> None:
     """B2：NEXT_ACTION['start_session_expired'] 的 task 必须是 login（交还第一道门）。"""
-    panel = (SRC.parents[1] / "panel" / "panel.py").read_text(encoding="utf-8")
+    panel = _panel_text()
     start = panel.index('"start_session_expired":')
     end = panel.index(",", panel.index('"label":', start))
     block = panel[start:end + 200]
@@ -284,6 +293,6 @@ def test_f4_qr_clip_js_unchanged() -> None:
 
 
 def test_f5_next_action_030_keys_present() -> None:
-    panel = (SRC.parents[1] / "panel" / "panel.py").read_text(encoding="utf-8")
+    panel = _panel_text()
     for key in ("start_session_expired", "queue_session_expired", "queue_requeue_failed"):
         assert f'"{key}"' in panel, f"NEXT_ACTION 缺 {key}"
