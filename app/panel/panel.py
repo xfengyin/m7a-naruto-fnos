@@ -58,6 +58,9 @@ if "panel_kit" not in sys.modules:
 from panel_kit.auth import basic_credentials, bearer_token, cookie_matches  # noqa: E402
 from panel_kit.routes import ROUTES  # noqa: E402
 import panel_kit  # noqa: E402  （host 桥：`panel_kit.bind_host(globals())` 见模块末尾）
+from panel_kit.http import (  # noqa: E402  阶段 3b：HTTP 传输层（原 panel.py 尾部 Handler + 分发表，再导出供旧读点）
+    Handler, MAX_BODY, _GET_NON_DISPATCH, _GET_ROUTES, _POST_BY_PATH, _POST_ROUTES, _match_get,
+)
 from panel_kit.actions import NEXT_ACTION, next_action, run_blocked_reason  # noqa: E402
 from panel_kit.qr_state import qr_display_path  # noqa: E402
 from panel_kit.render import index_url, render_template  # noqa: E402
@@ -165,7 +168,6 @@ def resolve_engine() -> Path:
     return engine
 
 MAX_LOG_LINES = 500
-MAX_BODY = 1024 * 1024
 
 INDEX_MIRROR = {
     "cn": "https://mirrors.aliyun.com/pypi/simple/",
@@ -2662,59 +2664,8 @@ def latest_log():
 TEMPLATES = PANEL_DIR / "templates"
 
 
-# ---------------------------------------------------------------- GET 分派（阶段 3a / 清单 §4.1）
-
-# 显式分发表：顺序与源码逐条一致（`/api/` 在第三位，只承担未登录 401 判定，不参与分派）。
-# 与 panel_kit.routes.ROUTES 的 GET 段逐条相等（tests/test_refactor_3a_get_dispatch.py 守护）。
-_GET_ROUTES: tuple[tuple[str, str, bool], ...] = (
-    ("/healthz", "get_healthz", False),
-    ("/login", "get_login", False),
-    ("/api/", "get_api", False),
-    ("/", "get_index", True),
-    ("/assets/avatar.png", "get_assets_avatar_png", True),
-    ("/assets/mascot.webp", "get_assets_mascot_webp", True),
-    ("/assets/poses/", "get_assets_poses", True),
-    ("/api/status", "get_api_status", True),
-    ("/api/settings", "get_api_settings", True),
-    ("/api/schema", "get_api_schema", True),
-    ("/api/account", "get_api_account", True),
-    ("/api/characters", "get_api_characters", True),
-    ("/api/accounts", "get_api_accounts", True),
-    ("/api/backup", "get_api_backup", True),
-    ("/api/run", "get_api_run", True),
-    ("/api/live", "get_api_live", True),
-    ("/api/check_update", "get_api_check_update", True),
-    ("/api/client_update/check", "get_api_client_update_check", True),
-    ("/api/network", "get_api_network", True),
-    ("/api/channels", "get_api_channels", True),
-    ("/api/workflows", "get_api_workflows", True),
-    ("/api/workflow", "get_api_workflow", True),
-    ("/api/values", "get_api_values", True),
-    ("/api/install/log", "get_api_install_log", True),
-    ("/api/tasks", "get_api_tasks", True),
-    ("/api/tasks/diagnostics", "get_api_tasks_diagnostics", True),
-    ("/api/logs", "get_api_logs", True),
-    ("/api/qrcode", "get_api_qrcode", True),
-    ("/api/qrcode.png", "get_api_qrcode_png", True),
-    ("/api/config", "get_api_config", True),
-    ("/api/form", "get_api_form", True),
-    ("/api/schedule", "get_api_schedule", True),
-    ("/logout", "get_logout", True),
-)
-_GET_NON_DISPATCH = frozenset({"/api/"})
-
-
-def _match_get(path: str) -> tuple[str, bool] | None:
-    """按源码顺序匹配 GET 路由：尾斜杠为前缀匹配（`/` 除外），`/api/` 跳过分派。"""
-    for route_path, handler, needs_auth in _GET_ROUTES:
-        if route_path in _GET_NON_DISPATCH:
-            continue
-        if route_path.endswith("/") and route_path != "/":
-            if path.startswith(route_path):
-                return handler, needs_auth
-        elif path == route_path:
-            return handler, needs_auth
-    return None
+# ---------------------------------------------------------------- GET 分派（阶段 3b / 清单 §2.4）
+# 分发表 `_GET_ROUTES` / `_GET_NON_DISPATCH` 与 `_match_get` 已搬到 `panel_kit/http.py`（再导出见文件头）。
 
 def get_healthz(page, path):
     page.send_text(200, "ok")
@@ -2954,45 +2905,8 @@ def get_logout(page, path):
     page.redirect("/login", cookie="%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % COOKIE_NAME)
     return
 
-# ---------------------------------------------------------------- POST 分派（阶段 3a / 清单 §4.1）
-
-# 显式分发表：顺序与源码逐条一致；`/login` 在鉴权闸之前（needs_auth=False）。
-# 与 panel_kit.routes.ROUTES 的 POST 段逐条相等（tests/test_route_inventory_freeze.py 守护）。
-_POST_ROUTES: tuple[tuple[str, str, bool], ...] = (
-    ("/login", "post_login", False),
-    ("/api/nav/click", "post_api_nav_click", True),
-    ("/api/backup", "post_api_backup", True),
-    ("/api/uninstall", "post_api_uninstall", True),
-    ("/api/network", "post_api_network", True),
-    ("/api/client_update/download", "post_api_client_update_download", True),
-    ("/api/upload/banner", "post_api_upload_banner", True),
-    ("/api/workflow/new", "post_api_workflow_new", True),
-    ("/api/workflow/delete", "post_api_workflow_delete", True),
-    ("/api/install/start", "post_api_install_start", True),
-    ("/api/account/relogin", "post_api_account_relogin", True),
-    ("/api/account/start/login", "post_api_account_start_login", True),
-    ("/api/account/start/clear", "post_api_account_start_clear", True),
-    ("/api/account/game/preferred-platform", "post_api_account_game_preferred_platform", True),
-    ("/api/account/game/authorization", "post_api_account_game_authorization", True),
-    ("/api/account/game/authorization/revoke", "post_api_account_game_authorization_revoke", True),
-    ("/api/account/game/login", "post_api_account_game_login", True),
-    ("/api/account/game/relogin", "post_api_account_game_relogin", True),
-    ("/api/account/game/clear", "post_api_account_game_clear", True),
-    ("/api/account/prelogin", "post_api_account_prelogin", True),
-    ("/api/accounts/save", "post_api_accounts_save", True),
-    ("/api/accounts/switch", "post_api_accounts_switch", True),
-    ("/api/account/clear", "post_api_account_clear", True),
-    ("/api/task/start", "post_api_task_start", True),
-    ("/api/task/stop", "post_api_task_stop", True),
-    ("/api/schedule", "post_api_schedule", True),
-    ("/api/values", "post_api_values", True),
-    ("/api/form", "post_api_form", True),
-    ("/api/config", "post_api_config", True),
-    ("/api/settings", "post_api_settings", True),
-    ("/api/settings/password", "post_api_settings_password", True),
-    ("/api/update", "post_api_update", True),
-)
-_POST_BY_PATH = {path: (handler, needs_auth) for path, handler, needs_auth in _POST_ROUTES}
+# ---------------------------------------------------------------- POST 分派（阶段 3b / 清单 §2.4）
+# 分发表 `_POST_ROUTES` / `_POST_BY_PATH` 已搬到 `panel_kit/http.py`（再导出见文件头），此处只留处理函数。
 
 def post_login(page, path, _body):
     body = page.read_body(8192) or ""
@@ -3455,94 +3369,8 @@ def post_api_update(page, path, body):
         page.send_text(409, error)
     return
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = "naruto-daily/3.0"
-
-    def log_message(self, fmt, *args):
-        pass
-
-    def is_authed(self):
-        if not current_password():
-            return True
-        token = session_token()
-        cookie = self.headers.get("Cookie") or ""
-        for part in cookie.split(";"):
-            key, _, value = part.strip().partition("=")
-            if key == COOKIE_NAME and cookie_matches(value, token):
-                return True
-        auth = self.headers.get("Authorization") or ""
-        bearer = bearer_token(auth)
-        if bearer is not None and hmac.compare_digest(bearer, token):
-            return True
-        try:
-            credentials = basic_credentials(auth)
-            if credentials is not None:
-                user, password = credentials
-                if user == USERNAME and hmac.compare_digest(password, current_password()):
-                    return True
-        except Exception:
-            pass
-        return False
-
-    def send_bytes(self, status, data, content_type="text/plain; charset=utf-8", headers=None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(data)
-
-    def send_text(self, status, body, content_type="text/plain; charset=utf-8", headers=None):
-        self.send_bytes(status, body.encode("utf-8"), content_type, headers)
-
-    def send_json(self, status, payload):
-        self.send_text(status, json.dumps(payload, ensure_ascii=False), "application/json; charset=utf-8")
-
-    def redirect(self, location, cookie=None):
-        self.send_response(302)
-        self.send_header("Location", location)
-        if cookie:
-            self.send_header("Set-Cookie", cookie)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def read_body(self, limit=MAX_BODY):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > limit:
-            return None
-        return self.rfile.read(length).decode("utf-8", "replace")
-
-    def do_GET(self):
-        path = urlparse(self.path).path
-        route = _match_get(path)
-        handler, needs_auth = route if route is not None else (None, True)
-        if needs_auth and not self.is_authed():
-            if path.startswith("/api/"):
-                self.send_json(401, {"error": "unauthorized"})
-            else:
-                self.redirect("/login")
-            return
-        if handler is None:
-            self.send_text(404, "not found")
-            return
-        globals()[handler](self, path)
-
-    def do_POST(self):
-        path = urlparse(self.path).path
-        route = _POST_BY_PATH.get(path)
-        if route is not None and not route[1]:
-            globals()[route[0]](self, path, None)
-            return
-        if not self.is_authed():
-            self.send_json(401, {"error": "unauthorized"})
-            return
-        body = self.read_body()
-        if route is None:
-            self.send_text(404, "not found")
-            return
-        globals()[route[0]](self, path, body)
+# ---- HTTP 层（阶段 3b / 清单 §2.4）：`Handler`、`_match_get`、`MAX_BODY` 与四张分发表常量
+# 已搬到 `panel_kit/http.py`；本模块仍在文件头 `from panel_kit.http import …` 再导出（导入形态，非委托壳）。
 
 
 # ---- host 桥（阶段 3a / §5.34 第 1 条）：把本模块命名空间交给兄弟模块晚绑定读取 ----

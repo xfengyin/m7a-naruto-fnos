@@ -11,6 +11,8 @@
 - 读取是晚绑定的：`host.now_text` 每次访问都回落到入口命名空间当前值，
   因此测试对 `panel.<name>` 的 monkeypatch 天然可见（无需重绑）。
 - 名字不存在时抛 `AttributeError`（不得抛 KeyError）。
+- 动态分派用 `resolve(name)`（阶段 3b / §5.46 第 4 条）：与 `getattr(host, name)` 同义，
+  供 `Handler.do_GET`/`do_POST` 按表里的 handler 名取入口函数，替代原 `globals()[name]`。
 - 本模块只有常量与纯函数，模块级零 I/O、零环境变量读取（方案 §2.3 规则 ② 的前置口径）。
 """
 from __future__ import annotations
@@ -34,6 +36,13 @@ def bind_host(namespace: MutableMapping[str, Any]) -> None:
 def bound() -> bool:
     """是否已绑定入口命名空间（自证用例与排查用）。"""
     return bool(_NS)
+
+def resolve(name: str) -> Any:
+    """按名字取入口命名空间的绑定（动态分派用，等价于 `getattr(host, name)`）：找不到抛 AttributeError。"""
+    try:
+        return _NS[name]
+    except KeyError:
+        raise AttributeError("panel_kit.host 未解析到入口名字：%s" % name) from None
 
 def __getattr__(name: str) -> Any:
     """模块属性回落到入口命名空间（晚绑定）；不存在抛 AttributeError。"""

@@ -134,7 +134,11 @@ def test_account_state_clears_manual_login_after_confirmation(tmp_path: Path, mo
 def test_diagnostics_endpoint_is_separate_and_zero_click(tmp_path: Path, monkeypatch) -> None:
     """诊断任务必须与 /api/tasks 分开暴露，且标注零点击、不进调度。"""
     panel = _load_panel(tmp_path, monkeypatch)
-    source = Path(panel.__file__).read_text(encoding="utf-8")
+    # 阶段 3b：分发表随 HTTP 层搬到 `panel_kit/http.py`，路由字面量不再只在 `panel.py`；
+    # 按 §91(B6) 的口径拼整棵面板树（`panel.py` 优先 + 其余按路径排序），只做「存在性」判定。
+    panel_file = Path(panel.__file__).resolve()
+    source = "\n".join([panel_file.read_text(encoding="utf-8")] +
+                        [py.read_text(encoding="utf-8") for py in sorted((panel_file.parent / "panel_kit").rglob("*.py"))])
     assert "/api/tasks/diagnostics" in source
     assert '"zero_click": True' in source
     assert '"schedulable": False' in source

@@ -14,12 +14,14 @@ import os
 import sys
 import threading
 import types
+from collections.abc import Sequence
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 APP_DIR = REPO / "app"
 PANEL_DIR = APP_DIR / "panel"
 PANEL_PY = PANEL_DIR / "panel.py"
+PANEL_KIT_DIR = PANEL_DIR / "panel_kit"
 START_CLOUD_PY = APP_DIR / "engine" / "start_cloud.py"
 STUB_NAMES_JSON = REPO / "tests" / "ci-stub-names.json"
 
@@ -51,6 +53,17 @@ def load_by_path(path: Path, module_name: str, env: dict | None = None):
                 os.environ[key] = value
     return module
 
+
+def panel_sources() -> list[str]:
+    """`app/panel/**/*.py` 全部源码，`panel.py` 优先、其余按路径排序（路由提取的扫描集合）。
+
+    阶段 3b 起 `Handler` 与分发表按模块搬出 `panel.py`（首个是 `panel_kit/http.py`），
+    路由与 `do_GET`/`do_POST` 可能落在任意面板模块；逐文件解析而不是拼成一份，
+    因为每份模块都带 `from __future__ import annotations`，拼接会违反文件级语法。
+    """
+    files = [PANEL_PY]
+    files += sorted(py for py in PANEL_KIT_DIR.rglob("*.py") if py != PANEL_PY)
+    return [py.read_text(encoding="utf-8") for py in files if py.is_file()]
 
 def load_panel(data_dir: Path):
     """加载 app/panel/panel.py，数据目录指向一个空临时目录（无密码 → is_authed 直接放行）。"""
@@ -195,8 +208,11 @@ def stub_names(path: Path = STUB_NAMES_JSON) -> list[str]:
 
 # ------------------------------------------------------------------ 提取函数（capture 与比对共用）
 
-def extract_routes(panel_src: str) -> list[list[str]]:
+def extract_routes(panel_src: str | Sequence[str]) -> list[list[str]]:
     """按源码顺序提取路由表：[method, "=="| "startswith", path]。
+
+    `panel_src` 可以是单份源码（旧口径）或 **多份源码**（阶段 3b：`panel_sources()`），
+    多份时逐份解析、合并结果，顺序仍按 `(方法序号, 表内序号/行号)` 排。
 
     两种来源（阶段 3a 起）：路由可写在 `do_GET`/`do_POST` 的 `if path == ...` 分支里（旧形态），
     也可写在模块级显式分发表 `_GET_ROUTES`（GET 段）里（3a 起的新形态）。两者可以共存：
@@ -228,12 +244,16 @@ def extract_routes(panel_src: str) -> list[list[str]]:
                     return found
         return None
 
-    tree = ast.parse(panel_src)
+    sources = [panel_src] if isinstance(panel_src, str) else list(panel_src)
+    trees = [ast.parse(source) for source in sources]
     rows = []
 
     def literal_table(name):
-        """模块级 `NAME = ((path, handler, needs_auth), ...)` 字面量；不是字面量则 None。"""
-        for node in tree.body:
+        """模块级 `NAME = ((path, handler, needs_auth), ...)` 字面量；不是字面量则 None。
+
+        多份源码时逐份查（阶段 3b：表可能已搬到 `panel_kit/http.py`）。
+        """
+        for node in (n for tree in trees for n in tree.body):
             target = None
             if isinstance(node, ast.Assign) and len(node.targets) == 1 \
                     and isinstance(node.targets[0], ast.Name):
@@ -251,7 +271,7 @@ def extract_routes(panel_src: str) -> list[list[str]]:
         """§5.39 M1 / §5.41：表存在时仍要扫对应方法——表外硬编码路由必须 fail-loud。"""
         table_paths = {str(entry[0]) for entry in table}
         extras = []
-        for fn in ast.walk(tree):
+        for fn in (n for tree in trees for n in ast.walk(tree)):
             if isinstance(fn, ast.FunctionDef) and fn.name == method_name:
                 for node in ast.walk(fn):
                     if isinstance(node, ast.If):
@@ -281,7 +301,7 @@ def extract_routes(panel_src: str) -> list[list[str]]:
     for method_index, method in enumerate(("do_GET", "do_POST")):
         if method[3:].lower() in tables:
             continue
-        for fn in ast.walk(tree):
+        for fn in (n for tree in trees for n in ast.walk(tree)):
             if isinstance(fn, ast.FunctionDef) and fn.name == method:
                 for node in ast.walk(fn):
                     if isinstance(node, ast.If):
@@ -292,6 +312,23 @@ def extract_routes(panel_src: str) -> list[list[str]]:
     rows.sort()
     return [[method, op, path] for _, _, method, op, path in rows]
 
+
+def find_class_method(sources, class_name: str, method_name: str):
+    """在多份源码里定位 `class <class_name>` 的 `<method_name>` 方法（AST FunctionDef）。
+
+    阶段 3b 起 `Handler` 已搬出 `panel.py`（`panel_kit/http.py`），"方法体 ≤ 40 行" 这类
+    结构守卫不能再钉单文件；找不到直接 AssertionError（fail-loud，不静默跳过）。
+    """
+    import ast
+
+    for source in sources:
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ClassDef) and node.name == class_name:
+                for child in node.body:
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                            and child.name == method_name:
+                        return child
+    raise AssertionError("未找到 %s.%s（扫描 %d 份源码）" % (class_name, method_name, len(sources)))
 
 def probe_hashes(start_cloud_module, start_cloud_src: str) -> dict:
     """StartCloudController 类级赋值中运行时值为 str 的常量（= 25 个 JS 探针）的名字与哈希。

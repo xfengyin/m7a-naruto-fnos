@@ -17,7 +17,7 @@ META = json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
 def _routes():
-    return fk.extract_routes(fk.PANEL_PY.read_text(encoding="utf-8"))
+    return fk.extract_routes(fk.panel_sources())
 
 
 def test_route_table_is_frozen():
