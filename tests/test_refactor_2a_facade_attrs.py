@@ -183,5 +183,7 @@ def test_c51_reset_fields_are_the_contract_set() -> None:
         if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) \
                 and n.value.id == "self" and isinstance(n.ctx, ast.Store):
             assigned.add(n.attr)
-    for name, _ in _RESET_FIELDS:
-        assert name in assigned, f"executor.ensure_start_login 不再重置 {name}"
+    expected = {name for name, _ in _RESET_FIELDS}
+    assert assigned == expected, (
+        f"executor.ensure_start_login 重置字段集合漂移："
+        f"缺失 {sorted(expected - assigned)} / 多出 {sorted(assigned - expected)}")

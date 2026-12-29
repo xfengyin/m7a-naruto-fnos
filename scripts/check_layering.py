@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""引擎分层门禁（阶段 2a）：engine 内部 import 方向与零 I/O 断言。
+"""引擎分层门禁（阶段 2a 起）：engine 内部 import 方向与零 I/O 断言。
 
 分层模型（层号小者不得依赖层号大者；同层允许）：
   L1 engine.browser*                        协议声明层（selenium 同名），零引擎依赖
@@ -22,9 +22,22 @@
   L-8 L1/L2/L3 模块顶层不得有文件/网络写操作（导入期零 I/O）
 
 豁免：
-  engine/__init__.py -> engine.start_cloud  （包级公开 re-export，既有 API）
+  engine/__init__.py -> engine.start_cloud / engine.browser(.page)
+    （F3：显式白名单 _ENGINE_INIT_EXEMPT，包级公开 re-export，既有 API；
+      2b-2a 落地 browser 生命周期后由其 PR 增补符号）
   同层互依（如 task.collect_batch -> task.collect）
   函数体内的延迟 import（与冻结守卫同口径）
+
+阶段 2b-0 修复（CHIEF-rulings §5.27 第 2/3 条）：
+  F1  import 覆盖面补齐——此前 `from engine import start_cloud`（包形式）、
+      `from .. import start_cloud`（相对）、`from engine.start_auth import controller`
+      （模块的 alias 是子模块）三种写法均不命中规则目标，整条绕过 L-3/L-4/L-7；
+      现记录「模块名 + 每个 alias 的展开名」，相对导入解析为绝对名。
+  F2  三个包 __init__（audit/queue/start_auth）纳入 L-5 扫描（此前被隐式排除）。
+  F3  engine/__init__.py 从「隐式整文件跳过」改为显式豁免白名单。
+  F6  _IO_CALLS 补 copy/copy2/move/rmtree/mkstemp/touch/dump
+      （§5.27 第 4 条事实纠正：原表无 get/post；run/system 保持——
+       subprocess.run 在导入期判违规是正确行为）。
 
 用法：python3 scripts/check_layering.py [--self-test]
 退出码：0 PASS；1 FAIL；2 SELF-ERROR
@@ -61,17 +74,22 @@ _LAYERS: dict[str, int] = {
     "engine.mfa_gate": 5, "engine.game_login": 5, "engine.game_login_cdp": 5,
 }
 
-#: 纯函数层全集（L-5 的扫描范围）
-PURE_LAYER = frozenset(
-    m for m, lv in _LAYERS.items()
-    if lv == 2 and m not in ("engine.audit", "engine.queue", "engine.start_auth")
-)
+#: 纯函数层全集（L-5 的扫描范围；F2：含三个包 __init__ —— 此前的排除是隐式漏检面）
+PURE_LAYER = frozenset(m for m, lv in _LAYERS.items() if lv == 2)
+
+#: F3：engine/__init__.py 的显式豁免符号（包级公开 re-export，既有 API）。
+#: 2b-2a 落地 browser 生命周期后由其 PR 增补 engine.browser 相关符号。
+_ENGINE_INIT_EXEMPT = frozenset({
+    "engine.start_cloud", "engine.browser", "engine.browser.page",
+})
 
 #: L-8：L1/L2/L3 模块顶层不得出现的调用名（写盘/联网/起进程）
 _IO_CALLS = frozenset({
     "open", "makedirs", "mkdir", "remove", "unlink", "rmdir", "rename", "replace",
     "write_text", "write_bytes", "read_text", "read_bytes", "urlopen", "socket",
     "Popen", "run", "system", "chmod", "chown", "truncate",
+    # F6：shutil / tempfile / json 的常见写盘形态
+    "copy", "copy2", "move", "rmtree", "mkstemp", "touch", "dump",
 })
 
 
@@ -93,12 +111,61 @@ def layer_of(mod: str) -> int | None:
     return best[1] if best else None
 
 
-def import_targets(py: Path) -> list[tuple[str, ast.AST]]:
-    """该文件的 engine 内部 import 目标（模块限定名 + 节点，用于报告行号）。"""
+def _package_of(py: Path, app: Path) -> str:
+    """相对 import 的解析基准：__init__.py 归并到包名，普通模块取父包。"""
+    mod = module_of(py, app)
+    if py.name == "__init__.py" or "." not in mod:
+        return mod
+    return mod.rsplit(".", 1)[0]
+
+
+def _resolve_relative(pkg: str, level: int, module: str | None) -> str | None:
+    """`from .mod import x` / `from .. import x` → 绝对模块名；越界返回 None。"""
+    parts = pkg.split(".") if pkg else []
+    up = level - 1
+    if up < 0 or up > len(parts):
+        return None
+    if up:
+        parts = parts[:len(parts) - up]
+    base = ".".join(parts)
+    if module:
+        return f"{base}.{module}" if base else module
+    return base or None
+
+
+def import_targets(py: Path, app: Path | None = None) -> list[tuple[str, ast.AST]]:
+    """该文件的 engine 内部 import 目标（模块限定名 + 节点，用于报告行号）。
+
+    F1（§5.27 第 2 条）：对 ImportFrom 记录「模块名 + alias 展开名」——
+    `from engine import start_cloud`、`from engine.start_auth import controller`
+    的目标是 **alias 展开后的子模块**。alias 只在展开名命中分层映射表（_LAYERS）
+    时记录：layer_of 的最长前缀回退会把 `engine.start_cloud.SomeSymbol` 也判成
+    L4，无差别展开会给符号型 alias 制造误报；只展开映射表内的子模块，既覆盖
+    全部违规形态（各层模块均已登记），又保证零误报。相对导入（level>0）先按
+    `from` 文件所在包解析为绝对名，再走同一套记录与展开。
+    """
+    app = app or APP
+    pkg = _package_of(py, app)
     out: list[tuple[str, ast.AST]] = []
     for n in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
-        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("engine"):
-            out.append((n.module, n))
+        if isinstance(n, ast.ImportFrom):
+            if n.level == 0:
+                if not (n.module and n.module.startswith("engine")):
+                    continue
+                out.append((n.module, n))
+                for a in n.names:
+                    expanded = f"{n.module}.{a.name}"
+                    if expanded in _LAYERS:
+                        out.append((expanded, n))
+            else:
+                full = _resolve_relative(pkg, n.level, n.module)
+                if not (full and full.startswith("engine")):
+                    continue
+                out.append((full, n))
+                for a in n.names:
+                    expanded = f"{full}.{a.name}"
+                    if expanded in _LAYERS:
+                        out.append((expanded, n))
         elif isinstance(n, ast.Import):
             for a in n.names:
                 if a.name.startswith("engine"):
@@ -131,7 +198,7 @@ def findings(root: Path) -> list[str]:
         for py in sorted(app.rglob("*.py")):
             if module_of(py, app) != name:
                 continue
-            for tgt, node in import_targets(py):
+            for tgt, node in import_targets(py, app):
                 out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 {tgt}（L1 协议层须零引擎依赖）")
 
     # L-3 / L-4：闸门层不得依赖门面（否则循环导入）
@@ -139,7 +206,7 @@ def findings(root: Path) -> list[str]:
         for py in sorted(app.rglob("*.py")):
             if module_of(py, app) != name:
                 continue
-            for tgt, node in import_targets(py):
+            for tgt, node in import_targets(py, app):
                 if tgt == "engine.start_cloud":
                     out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 engine.start_cloud（会成环）")
 
@@ -147,19 +214,22 @@ def findings(root: Path) -> list[str]:
     for py in sorted(app.rglob("*.py")):
         if module_of(py, app) not in PURE_LAYER:
             continue
-        for tgt, node in import_targets(py):
+        for tgt, node in import_targets(py, app):
             if tgt in ("engine.start_cloud", "engine.start_auth.controller"):
                 out.append(f"{rel(root, py)}:{node.lineno}: 纯函数层 {module_of(py, app)} 依赖 {tgt}（应为叶子）")
 
     # L-6：不得跨 ≥2 层向上依赖
     for py in sorted(app.rglob("*.py")):
         src_mod = module_of(py, app)
-        if not src_mod.startswith("engine."):
+        # F3：engine/__init__.py（模块名恰为 "engine"）纳入扫描，豁免走显式白名单
+        if src_mod != "engine" and not src_mod.startswith("engine."):
             continue
         la = layer_of(src_mod)
         if la is None:
             continue
-        for tgt, node in import_targets(py):
+        for tgt, node in import_targets(py, app):
+            if src_mod == "engine" and tgt in _ENGINE_INIT_EXEMPT:
+                continue
             lb = layer_of(tgt)
             if lb is None:
                 continue
@@ -168,7 +238,7 @@ def findings(root: Path) -> list[str]:
 
     # L-7：面板不得 import 闸门实现
     for py in sorted((app / "panel").rglob("*.py")):
-        for tgt, node in import_targets(py):
+        for tgt, node in import_targets(py, app):
             if tgt == "engine.start_auth.controller":
                 out.append(f"{rel(root, py)}:{node.lineno}: 面板反向依赖闸门实现（应用门面）")
 
@@ -243,6 +313,11 @@ def _inject_top_io(tmp: Path, rel_path: str) -> None:
     _inject_lines(tmp, rel_path, ["_open_probe = open('/tmp/__layering_probe__', 'w')"])
 
 
+def _inject_io_call(tmp: Path, rel_path: str, imports: list[str], call: str) -> None:
+    """F6 负控：在 L1–L3 模块顶层注入一条黑名单调用（含所需 import）。"""
+    _inject_lines(tmp, rel_path, imports + [call])
+
+
 def main() -> int:
     if "--self-test" in sys.argv:
         positives = [
@@ -262,6 +337,42 @@ def main() -> int:
              lambda t: _inject_import(t, "panel/panel.py", "from engine.start_auth.controller import LoginGate")),
             ("L-8 controller 导入期写盘",
              lambda t: _inject_top_io(t, "engine/start_auth/controller.py")),
+            # ---- 阶段 2b-0（§5.27 第 2/3 条）新增负控 ----
+            ("F1 相对导入绕过 L-3（from .. import start_cloud @ controller）",
+             lambda t: _inject_import(t, "engine/start_auth/controller.py", "from .. import start_cloud")),
+            ("F1 相对导入绕过 L-4（from .. import start_cloud @ qr_files）",
+             lambda t: _inject_import(t, "engine/start_auth/qr_files.py", "from .. import start_cloud")),
+            ("F1 包形式绕过 L-3（from engine import start_cloud @ controller）",
+             lambda t: _inject_import(t, "engine/start_auth/controller.py", "from engine import start_cloud")),
+            ("F1 包形式绕过 L-4（from engine import start_cloud @ qr_files）",
+             lambda t: _inject_import(t, "engine/start_auth/qr_files.py", "from engine import start_cloud")),
+            ("F1 子模块形式绕过 L-7（from engine.start_auth import controller @ panel）",
+             lambda t: _inject_import(t, "panel/panel.py", "from engine.start_auth import controller")),
+            ("F2 三包 __init__ 纳入 L-5（from .controller import LoginGate @ start_auth/__init__）",
+             lambda t: _inject_import(t, "engine/start_auth/__init__.py", "from .controller import LoginGate")),
+            ("F3 engine/__init__ 豁免外注入（跨层依赖 engine.task.runner）",
+             lambda t: _inject_import(t, "engine/__init__.py", "from engine.task.runner import main")),
+            ("F6 IO 黑名单新增（shutil.copy）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import shutil as _s"], "_p = _s.copy('/tmp/__a__', '/tmp/__b__')")),
+            ("F6 IO 黑名单新增（shutil.copy2）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import shutil as _s"], "_p = _s.copy2('/tmp/__a__', '/tmp/__b__')")),
+            ("F6 IO 黑名单新增（shutil.move）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import shutil as _s"], "_p = _s.move('/tmp/__a__', '/tmp/__b__')")),
+            ("F6 IO 黑名单新增（shutil.rmtree）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import shutil as _s"], "_p = _s.rmtree('/tmp/__x__')")),
+            ("F6 IO 黑名单新增（tempfile.mkstemp）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import tempfile as _t"], "_p = _t.mkstemp()")),
+            ("F6 IO 黑名单新增（Path.touch）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["from pathlib import Path as _P"], "_p = _P('/tmp/__x__').touch()")),
+            ("F6 IO 黑名单新增（json.dump）",
+             lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
+                                       ["import json as _j"], "_p = _j.dump({}, None)")),
         ]
         return run_selftest(LABEL, ROOT, findings, positives)
     return emit(LABEL, findings(ROOT), anchors(ROOT),

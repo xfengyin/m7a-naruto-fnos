@@ -84,10 +84,24 @@ def test_selenium_surface_is_superset_of_required() -> None:
 
 
 def test_no_shim_or_adapter_in_page_module() -> None:
-    """协议模块只允许 Protocol 声明：不得出现函数实现体或类继承 selenium。"""
+    """协议模块只允许 Protocol 声明：方法体必须是 `...`，不得继承 selenium。
+
+    F4（§5.27 第 3 条）：此前「禁函数实现体」实际未断言（注入 shim 仍绿）；
+    现逐一断言协议类内每个 FunctionDef 的 body 恰为 [Expr(Constant(Ellipsis))]，
+    基类判断同时覆盖 ast.Name 与 ast.Attribute（如 selenium.webdriver.Chrome）形态。
+    """
     tree = ast.parse(PAGE.read_text(encoding="utf-8"))
     for n in ast.walk(tree):
         if isinstance(n, ast.ClassDef):
             for b in n.bases:
-                assert not (isinstance(b, ast.Name) and b.id.endswith("WebDriver")), \
-                    "page.py 不得继承 selenium 类型（那是适配层）"
+                src = ast.unparse(b)
+                assert "selenium" not in src.lower() and not src.endswith("WebDriver"), \
+                    f"page.py 不得继承 selenium 类型（{src}，那是适配层）"
+            for m in n.body:
+                if isinstance(m, ast.FunctionDef):
+                    body = m.body
+                    is_ellipsis = (len(body) == 1 and isinstance(body[0], ast.Expr)
+                                  and isinstance(body[0].value, ast.Constant)
+                                  and body[0].value.value is Ellipsis)
+                    assert is_ellipsis, \
+                        f"page.py 协议方法 {m.name} 出现实现体（协议只允许 `...`，实现即适配层）"
