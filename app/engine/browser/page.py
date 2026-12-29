@@ -121,7 +121,6 @@ class LaunchGate:
         return argv
 
     def launch(self, *, headless: bool = True) -> None:
-        """启动浏览器并挂起 driver（selenium 在方法内惰性导入）。"""
         from selenium.webdriver.chrome.options import Options
         from selenium.webdriver.chrome.service import Service
         from selenium import webdriver

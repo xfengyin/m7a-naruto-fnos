@@ -199,7 +199,7 @@ class StartCloudController(LaunchGate):
         return LaunchGate.browser_args(self, headless=headless)
 
     def launch(self, *, headless: bool = True) -> None:
-        """启动浏览器并挂起 driver（selenium 在 LaunchGate 内惰性导入）。"""
+        """委托 LaunchGate.launch（阶段 2b-2a：方法体已搬入 browser.page）。"""
         LaunchGate.launch(self, headless=headless)
 
     def driver_alive(self) -> bool:
