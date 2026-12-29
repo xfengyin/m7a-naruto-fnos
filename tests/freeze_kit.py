@@ -251,6 +251,21 @@ def extract_routes(panel_src: str) -> list[list[str]]:
             path = str(entry[0])
             op = "startswith" if path.endswith("/") and path != "/" else "=="
             rows.append((0, index, "GET", op, path))
+        # §5.39 M1：表存在时仍要扫 do_GET 的硬编码分支——表外路由必须 fail-loud。
+        # 否则手写的 `if path == "..."` 既不会被分发表冻结，也会从矩阵里静默消失
+        # （评委实测：基线注入后提取 66 条并被矩阵覆盖，表模式注入后仅 65 条、零覆盖）。
+        table_paths = {str(entry[0]) for entry in table}
+        extras = []
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and fn.name == "do_GET":
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.If):
+                        found = route_of(node.test)
+                        if found and found[1] not in table_paths:
+                            extras.append("%s（第 %d 行）" % (found[1], node.lineno))
+        if extras:
+            raise AssertionError(
+                "do_GET 存在 _GET_ROUTES 之外的硬编码路由（须登记进分发表）：" + "、".join(sorted(set(extras))))
 
     for method_index, method in enumerate(("do_GET", "do_POST")):
         if method == "do_GET" and table is not None:
