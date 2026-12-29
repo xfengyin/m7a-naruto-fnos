@@ -108,10 +108,13 @@ def anchors(root: Path) -> list[str]:
 
 
 def _inject_no_sandbox(tmp: Path) -> None:
-    sc = tmp / "app" / "engine" / "start_cloud.py"
-    src = sc.read_text(encoding="utf-8")
-    assert "--no-sandbox" in src, "真实树 start_cloud.py 不含 --no-sandbox，自测夹具失效"
-    sc.write_text(src.replace("--no-sandbox", "--sandbox-x"), encoding="utf-8")
+    # 阶段 2b-2a：browser_args 已从 start_cloud.py 搬入 browser/page.py（LaunchGate），
+    # 对偶夹具改为与 findings 同口径的全树 AST 定位，不再硬编码文件。
+    hits = [(py, fn) for py, fn in Tree(tmp).functions("browser_args") if body_has(py, fn, "--no-sandbox")]
+    assert hits, "真实树 browser_args 不含 --no-sandbox，自测夹具失效"
+    for py, _fn in hits:
+        src = py.read_text(encoding="utf-8")
+        py.write_text(src.replace("--no-sandbox", "--sandbox-x"), encoding="utf-8")
 
 
 def _inject_saveqr_logs(tmp: Path) -> None:

@@ -88,11 +88,15 @@ def test_engine_has_no_googlechromelabs_reference() -> None:
 
 
 def test_launch_wires_driver_and_binary() -> None:
-    """start_cloud.launch 必须接 NARUTO_DRIVER（Service executable_path）与 binary_location=NARUTO_BROWSER。"""
-    source = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
-    text = source.read_text(encoding="utf-8")
-    assert 'options.binary_location = browser_bin' in text
-    assert 'browser_bin = os.environ.get("NARUTO_BROWSER")' in text
-    assert 'driver_path = os.environ.get("NARUTO_DRIVER")' in text
-    assert 'Service(executable_path=driver_path' in text
-    assert 'webdriver.Chrome(service=service, options=options)' in text
+    """start_cloud.launch 委托 LaunchGate.launch，必须接 NARUTO_DRIVER（Service executable_path）
+    与 binary_location=NARUTO_BROWSER。委托壳留在 start_cloud.py，线放 browser/page.py。"""
+    sc_source = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_cloud.py"
+    sc_text = sc_source.read_text(encoding="utf-8")
+    assert 'LaunchGate.launch(self' in sc_text, "start_cloud.launch 必须委托 LaunchGate.launch"
+    pg_source = Path(__file__).resolve().parents[1] / "app" / "engine" / "browser" / "page.py"
+    pg_text = pg_source.read_text(encoding="utf-8")
+    assert 'options.binary_location = browser_bin' in pg_text
+    assert 'browser_bin = os.environ.get("NARUTO_BROWSER")' in pg_text
+    assert 'driver_path = os.environ.get("NARUTO_DRIVER")' in pg_text
+    assert 'Service(executable_path=driver_path' in pg_text
+    assert 'webdriver.Chrome(service=service, options=options)' in pg_text
