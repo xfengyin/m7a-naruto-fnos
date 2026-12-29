@@ -196,8 +196,11 @@ def stub_names(path: Path = STUB_NAMES_JSON) -> list[str]:
 # ------------------------------------------------------------------ 提取函数（capture 与比对共用）
 
 def extract_routes(panel_src: str) -> list[list[str]]:
-    """按源码顺序提取 do_GET/do_POST 里的路由分支：[method, "=="| "startswith", path]。
+    """按源码顺序提取路由表：[method, "=="| "startswith", path]。
 
+    两种来源（阶段 3a 起）：路由可写在 `do_GET`/`do_POST` 的 `if path == ...` 分支里（旧形态），
+    也可写在模块级显式分发表 `_GET_ROUTES`（GET 段）里（3a 起的新形态）。两者可以共存：
+    `_GET_ROUTES` 存在时 GET 段取该表，`do_POST` 仍按分支扫描；不存在时退回纯分支扫描。
     与 tests 之外任何工具无关；不存行号（纯结构重构会移动行号，但路由集合与顺序不得变）。
     """
     import ast
@@ -227,7 +230,31 @@ def extract_routes(panel_src: str) -> list[list[str]]:
 
     tree = ast.parse(panel_src)
     rows = []
+
+    # 阶段 3a：模块级 `_GET_ROUTES = ((path, handler, needs_auth), ...)` 显式分发表（字面量）。
+    table = None
+    for node in tree.body:
+        target = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            target = node.targets[0]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target = node.target
+        if target is not None and target.id == "_GET_ROUTES" and node.value is not None:
+            try:
+                table = ast.literal_eval(node.value)
+            except (ValueError, SyntaxError):
+                table = None
+            break
+    if table is not None:
+        for index, entry in enumerate(table):
+            path = str(entry[0])
+            op = "startswith" if path.endswith("/") and path != "/" else "=="
+            rows.append((0, index, "GET", op, path))
+
     for method_index, method in enumerate(("do_GET", "do_POST")):
+        if method == "do_GET" and table is not None:
+            continue
         for fn in ast.walk(tree):
             if isinstance(fn, ast.FunctionDef) and fn.name == method:
                 for node in ast.walk(fn):
