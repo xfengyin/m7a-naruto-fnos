@@ -117,23 +117,26 @@ EXPECTED_ATTRS: frozenset[str] = frozenset({
 })
 
 
-def _impl_classes(tree: ast.Module) -> list[ast.ClassDef]:
+def _impl_classes(tree: ast.Module, root: Path = ROOT) -> list[ast.ClassDef]:
     """控制器对象的实现类集合：目标类 + 它在本仓/引擎树里的直接基类（阶段 2b 的 mixin）。
 
     属性面守的是「控制器对象暴露的属性」，而 2b 把方法体搬进 LaunchGate /
     EnterGameGate / BackNavGate 后，`self.<attr> = ...` 的写入点也随之搬走；
     只扫目标类会把搬走的写入误判成「属性缺失」。故按类名解析直接基类，
-    在本文件与 app/engine 全树里查找同名 ClassDef 一并计入（找不到的基类忽略，
+    在 root 的 app/engine 全树里查找同名 ClassDef 一并计入（找不到的基类忽略，
     例如 object/Protocol）。
+
+    root 必须与被分析的 tree 同源：自测分析副本树时若仍读真实仓库，
+    副本里的 mixin 注入会被漏检（§5.31 第 3 条 M1）。
     """
-    root = _find_class(tree)
-    bases = [b.id for b in root.bases if isinstance(b, ast.Name)]
-    out = [root]
+    cls = _find_class(tree)
+    bases = [b.id for b in cls.bases if isinstance(b, ast.Name)]
+    out = [cls]
     if not bases:
         return out
     seen = set(bases)
     candidates: list[ast.Module] = [tree]
-    for py in sorted((ROOT / "app" / "engine").rglob("*.py")):
+    for py in sorted((root / "app" / "engine").rglob("*.py")):
         try:
             candidates.append(ast.parse(py.read_text(encoding="utf-8")))
         except SyntaxError:
@@ -145,10 +148,10 @@ def _impl_classes(tree: ast.Module) -> list[ast.ClassDef]:
     return out
 
 
-def attr_surface(tree: ast.Module) -> set[str]:
+def attr_surface(tree: ast.Module, root: Path = ROOT) -> set[str]:
     """控制器对象（含 mixin 实现类）内 self.<name> 的写入目标并集。"""
     out: set[str] = set()
-    for cls in _impl_classes(tree):
+    for cls in _impl_classes(tree, root):
         for n in ast.walk(cls):
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" \
                     and isinstance(n.ctx, ast.Store):
@@ -159,10 +162,10 @@ def attr_surface(tree: ast.Module) -> set[str]:
     return out
 
 
-def attr_findings(tree: ast.Module) -> list[str]:
+def attr_findings(tree: ast.Module, root: Path = ROOT) -> list[str]:
     """属性面：缺失 / 多出 / login_block 的 property+setter 结构。"""
     msgs: list[str] = []
-    actual = attr_surface(tree)
+    actual = attr_surface(tree, root)
     for name in sorted(EXPECTED_ATTRS - actual):
         msgs.append(f"属性缺失: {name}")
     for name in sorted(actual - EXPECTED_ATTRS):
@@ -281,7 +284,7 @@ def main() -> int:
         return 1
     base = json.loads(OUT.read_text(encoding="utf-8"))
     tree = ast.parse((ENGINE / f"{MODULE}.py").read_text(encoding="utf-8"), filename=str(ENGINE / f"{MODULE}.py"))
-    msgs = _diff(cur, base) + attr_findings(tree) + runtime_findings(ROOT)
+    msgs = _diff(cur, base) + attr_findings(tree, ROOT) + runtime_findings(ROOT)
     for m in msgs:
         print(f"FACADE-PARITY: FINDING {m}")
     if msgs:
@@ -335,6 +338,12 @@ def self_test() -> int:
         assert old in text, f"注入锚点缺失: {rel_path}: {old!r}"
         py.write_text(text.replace(old, new, 1), encoding="utf-8")
 
+    def _inject_all(root: Path, rel_path: str, old: str, new: str) -> None:
+        py = root / "app" / rel_path
+        text = py.read_text(encoding="utf-8")
+        assert old in text, f"注入锚点缺失: {rel_path}: {old!r}"
+        py.write_text(text.replace(old, new), encoding="utf-8")
+
     injections = [
         ("属性丢失（删 progress_callback 初始化行）",
          lambda t: _inject(t, "engine/start_cloud.py",
@@ -358,6 +367,15 @@ def self_test() -> int:
          lambda t: _inject(t, "engine/start_cloud.py",
                            "        self.driver: Any = None  # selenium WebDriver，懒加载",
                            "        self._driver: Any = None  # selenium WebDriver，懒加载")),
+        # 阶段 2b 后属性写入几乎全在 mixin：注入必须落在副本树的 mixin 里，
+        # 否则 _impl_classes 读真实仓库会把副本注入吞掉（§5.31 第 3 条 M1）。
+        ("mixin 属性丢失（launch.py 的 _enter_polls 改名）",
+         lambda t: _inject_all(t, "engine/enter_game/launch.py",
+                               "self._enter_polls", "self._enter_polls_gone")),
+        ("mixin 属性多出（launch.py 新增实例属性）",
+         lambda t: _inject(t, "engine/enter_game/launch.py",
+                           "        self._enter_polls = 0\n",
+                           "        self._enter_polls = 0\n        self.brand_new_mixin_attr = 1\n")),
     ]
     with _tf.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -368,7 +386,7 @@ def self_test() -> int:
             inject(tmp)
             try:
                 tree_bad = ast.parse((tmp / "app" / "engine" / f"{MODULE}.py").read_text(encoding="utf-8"))
-                bad_msgs = attr_findings(tree_bad) + runtime_findings(tmp)
+                bad_msgs = attr_findings(tree_bad, tmp) + runtime_findings(tmp)
             except Exception as e:
                 bad_msgs = [f"{type(e).__name__}: {e}"]
             if bad_msgs:
