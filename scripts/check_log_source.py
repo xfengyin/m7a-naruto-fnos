@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gate_kit import Requirement, Tree, body_has, emit, run_selftest  # noqa: E402
+from _gate_kit import Requirement, Tree, body_has, emit, locate_definition, run_selftest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "LOG-SOURCE"
@@ -54,7 +54,7 @@ def _inject_new_bad(tmp: Path) -> None:
 
 def _inject_break_real(tmp: Path) -> None:
     """把真实 latest_log 的优先分支改掉 → 必红。"""
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, _fn = locate_definition(tmp, "latest_log", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
     assert TASK_LOG in src and RETURN in src, "真实树不含预期锚点，自测夹具失效"
     panel.write_text(src.replace(TASK_LOG, 'DATA / "nope.log"'), encoding="utf-8")

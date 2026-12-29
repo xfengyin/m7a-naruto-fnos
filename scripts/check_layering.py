@@ -27,6 +27,7 @@
   P-4（⑦）路由表不得出现 /static
   P-5（②）panel_kit/** 导入期（模块级 + 类体）禁止 os.environ/os.getenv/open(/路径派生；
         类的方法体属函数级不判，`str.join` 不算路径派生（§5.44 第 3 条 M1/M2）
+  P-6（B4′）panel_kit/** 内每个 `host.<name>` 必须是 panel.py 的模块级全局（已再导出）
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -145,6 +146,23 @@ def _module_level_nodes(tree: ast.Module):
                          if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
             continue
         stack.extend(ast.iter_child_nodes(node))
+
+
+def _panel_globals(panel_py: Path) -> set[str]:
+    """panel.py 的模块级全局名字集合（赋值、定义、导入）——P-6 的判定基准。"""
+    out: set[str] = set()
+    for node in ast.parse(panel_py.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, ast.Assign):
+            out.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            out.add(node.target.id)
+        elif isinstance(node, ast.Import):
+            out.update(a.asname or a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            out.update(a.asname or a.name for a in node.names)
+    return out
 
 #: P-2（方案面板规则 ③）的兜底名单：`tests/ci-stub-names.json` 缺失时使用（自测副本树不复制 tests/）。
 #: 真实树以该 JSON 为准（单一事实源），`tests/test_refactor_3a_host_contract.py` 断言两者一致。
@@ -379,6 +397,15 @@ def findings(root: Path) -> list[str]:
                 if called in _PANEL_MODULE_PATH_CALLS or (isinstance(fn, ast.Attribute) and _is_path_join(fn)):
                     out.append(f"{rel(root, py)}:{node.lineno}: 模块级路径派生 {called}()")
 
+    # P-6（B4′）：`host.X` 晚绑定读取的是入口命名空间；忘了在 panel.py 再导出会运行时 AttributeError。
+    panel_py = app / "panel" / "panel.py"
+    globals_of_panel = _panel_globals(panel_py) if panel_py.is_file() else set()
+    for py in kit_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                    and node.value.id == "host" and node.attr not in globals_of_panel:
+                out.append(f"{rel(root, py)}:{node.lineno}: host.{node.attr} 未在 panel.py 再导出")
+
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in sorted(app.rglob("*.py")):
         mod = module_of(py, app)
@@ -545,28 +572,38 @@ def main() -> int:
             ("P-5 类体 os.environ",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
                                      ["import os", "class _Probe:", '    _env = os.environ.get("X")'])),
+            # §5.46 第 5 条 B4′：新 host.X 若在 panel.py 没有再导出，必须红
+            ("P-6 host 名未再导出",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["from panel_kit import host", "_missing = host.not_exported_probe"])),
             # P-2：26 个打桩名逐个注入一条裸引用（方案 §2.8 规则 ③，逐名负控）
             *[(f"P-2 裸引用打桩名 {name}",
                (lambda t, n=name: _inject_lines(t, "panel/panel_kit/routes.py", [f"_bare_probe = {n}"])))
               for name in sorted(PANEL_STUB_NAMES)],
         ]
         rc = run_selftest(LABEL, ROOT, findings, positives)
-        # §5.44 第 3 条 M2：零误报对照——`str.join` 不是路径派生，注入后不得产生 findings。
+        # 零误报对照：§5.44 第 3 条 M2（`str.join` 不是路径派生）、
+        # §5.46 第 5 条 B4′（合法 host.<name> 全部在 panel.py globals 内）。
         import shutil
         import tempfile
 
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            for name in ("app",):
-                shutil.copytree(ROOT / name, tmp / name,
+        no_hit_cases = [
+            ("模块级 str.join", lambda t: _inject_lines(
+                t, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])),
+            ("合法 host.<name> 全在 panel.py globals", lambda t: None),
+        ]
+        for label, inject in no_hit_cases:
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                shutil.copytree(ROOT / "app", tmp / "app",
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            _inject_lines(tmp, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])
-            hits = findings(tmp)
-        if hits:
-            print(f"{LABEL}: SELF-TEST FAIL（零误报对照：模块级 str.join 被误报 {hits[0]}）")
-            rc = 1
-        else:
-            print(f"{LABEL}: SELF-TEST PASS（零误报对照：模块级 str.join 0 条）")
+                inject(tmp)
+                hits = findings(tmp)
+            if hits:
+                print(f"{LABEL}: SELF-TEST FAIL（零误报对照：{label} 被误报 {hits[0]}）")
+                rc = 1
+            else:
+                print(f"{LABEL}: SELF-TEST PASS（零误报对照：{label} 0 条）")
         return rc
     return emit(LABEL, findings(ROOT), anchors(ROOT),
                 "分层方向正确、无反向依赖与跨层依赖、L1–L3 导入期零 I/O",

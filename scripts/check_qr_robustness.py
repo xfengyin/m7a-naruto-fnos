@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _gate_kit import Requirement, Tree, body_has, emit, iter_py, read, run_selftest, strings_in  # noqa: E402
+from _gate_kit import (Requirement, Tree, body_has, body_src, emit, iter_py, locate_definition,
+                       read, run_selftest, strings_in)  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LABEL = "QR-ROBUSTNESS"
@@ -124,20 +125,18 @@ def _inject_saveqr_logs(tmp: Path) -> None:
 
 
 def _inject_popen_no_u(tmp: Path) -> None:
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, fn = locate_definition(tmp, "start_task", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
-    assert '"-u", ' in src, "真实树 panel.py 不含 \"-u\"，自测夹具失效"
+    assert '"-u", ' in body_src(panel, fn), "真实树 start_task 不含 \"-u\"，自测夹具失效"
     panel.write_text(src.replace('"-u", ', ''), encoding="utf-8")
 
 
 def _inject_cleanup_no_private(tmp: Path) -> None:
-    panel = tmp / "app" / "panel" / "panel.py"
+    panel, fn = locate_definition(tmp, "cleanup_browser", "app/panel", "app/engine")
     src = panel.read_text(encoding="utf-8")
-    i = src.index("def cleanup_browser")
-    j = src.index("\ndef ", i + 1)
-    body = src[i:j]
+    body = body_src(panel, fn)
     assert "private" in body, "真实树 cleanup_browser 不含 private，自测夹具失效"
-    panel.write_text(src[:i] + body.replace("private", "shared") + src[j:], encoding="utf-8")
+    panel.write_text(src.replace(body, body.replace("private", "shared"), 1), encoding="utf-8")
 
 
 def main() -> int:
