@@ -13,10 +13,11 @@
         "app/panel/panel.py",
         "app/panel/panel_kit/__init__.py",
         "app/panel/panel_kit/auth.py",
+        "app/panel/panel_kit/host.py",
         "app/panel/panel_kit/routes.py",
         "app/panel/scheduler.py"
       ],
-      "file_count": 6
+      "file_count": 7
     },
     "engine": {
       "label": "引擎组：登录闸、浏览器自动化、任务流水线、MFA、StartCloudController 门面",

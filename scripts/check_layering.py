@@ -20,6 +20,12 @@
   L-7 app/panel/** 不得 import engine.start_auth.controller
   L-8 L1/L2/L3 模块顶层不得有文件/网络写操作（导入期零 I/O）
 
+面板规则（阶段 3a / 技术方案 §2.8 硬规则，§5.34 第 3 条；编号沿用方案）：
+  P-1（①）app/panel/** 禁止相对导入（面板三种加载方式都无包上下文）
+  P-2（③）panel_kit/** 禁止裸引用 26 个被打桩名字（一律 host.<name>）
+  P-3（⑤）Popen/run/urlopen/killpg 必须属性访问形态（便于测试按模块属性打桩）
+  P-4（⑦）路由表不得出现 /static
+
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
     （F3：显式白名单 _ENGINE_INIT_EXEMPT，包级公开 re-export，既有 API；
@@ -91,6 +97,44 @@ _IO_CALLS = frozenset({
     # F6：shutil / tempfile / json 的常见写盘形态
     "copy", "copy2", "move", "rmtree", "mkstemp", "touch", "dump",
 })
+
+#: P-3（方案面板规则 ⑤）：进程/网络调用必须是属性访问形态（`subprocess.Popen` 等），
+#: 裸名调用无法被测试按模块属性打桩。
+_PANEL_ATTR_CALLS = {
+    "Popen": "subprocess.Popen",
+    "run": "subprocess.run",
+    "urlopen": "urllib.request.urlopen",
+    "killpg": "os.killpg",
+}
+
+#: P-2（方案面板规则 ③）的兜底名单：`tests/ci-stub-names.json` 缺失时使用（自测副本树不复制 tests/）。
+#: 真实树以该 JSON 为准（单一事实源），`tests/test_refactor_3a_host_contract.py` 断言两者一致。
+PANEL_STUB_NAMES = frozenset({
+    "TASK_NAME", "_debug_port", "_npmmirror_cf_versions", "_profile_has_login", "_ws_click",
+    "_ws_connect", "_ws_recv", "_ws_send", "append_log", "cleanup_browser", "collecting_active",
+    "detect_chromium_version", "download_chromedriver", "fetch_file", "installed", "invalidate_qr",
+    "latest_run", "now_text", "panel_version", "process_alive", "py_exe", "save_task",
+    "start_task", "stop_task", "task_snapshot", "write_json",
+})
+
+
+def _load_panel_stub_names(root: Path) -> frozenset[str]:
+    """读取被打桩名字名单：优先 root/tests/ci-stub-names.json（AST 生成），缺失时用兜底常量。"""
+    import json
+
+    path = root / "tests" / "ci-stub-names.json"
+    if not path.is_file():
+        return PANEL_STUB_NAMES
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return PANEL_STUB_NAMES
+    names = data if isinstance(data, list) else data.get("names") or data.get("stubs") or data.get("stub_names")
+    out = set()
+    for item in names or []:
+        out.add(item if isinstance(item, str) else item.get("name"))
+    out.discard(None)
+    return frozenset(out) or PANEL_STUB_NAMES
 
 
 def module_of(py: Path, app: Path | None = None) -> str:
@@ -244,6 +288,38 @@ def findings(root: Path) -> list[str]:
             if tgt == "engine.start_auth.controller":
                 out.append(f"{rel(root, py)}:{node.lineno}: 面板反向依赖闸门实现（应用门面）")
 
+    # ---- 面板规则（阶段 3a / 技术方案 §2.8 硬规则 ①③⑤⑦；§5.34 第 3 条）----
+    panel_files = sorted((app / "panel").rglob("*.py"))
+    kit_files = sorted((app / "panel" / "panel_kit").rglob("*.py"))
+
+    # P-1（①）：app/panel/** 禁止相对导入——面板三种加载方式都无包上下文
+    for py in panel_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and (node.level or 0) > 0:
+                out.append(f"{rel(root, py)}:{node.lineno}: 面板禁止相对导入（level={node.level}，无包上下文）")
+
+    # P-2（③）：panel_kit/** 禁止裸引用 26 个被打桩名字，一律 host.<name>
+    stub_names = _load_panel_stub_names(root)
+    for py in kit_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in stub_names:
+                out.append(f"{rel(root, py)}:{node.lineno}: 裸引用打桩名 {node.id}（应经 host.{node.id}）")
+
+    # P-3（⑤）：进程/网络调用必须属性访问形态（便于测试打桩，禁止裸名调用）
+    for py in panel_files:
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id in _PANEL_ATTR_CALLS:
+                out.append(f"{rel(root, py)}:{node.lineno}: {node.func.id}() 须属性访问形态"
+                           f"（如 {_PANEL_ATTR_CALLS[node.func.id]}）")
+
+    # P-4（⑦）：路由表不得出现 /static
+    routes_py = app / "panel" / "panel_kit" / "routes.py"
+    if routes_py.is_file():
+        for node in ast.walk(ast.parse(routes_py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/static" in node.value:
+                out.append(f"{rel(root, routes_py)}:{node.lineno}: 路由表出现 /static（{node.value}）")
+
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in sorted(app.rglob("*.py")):
         mod = module_of(py, app)
@@ -380,6 +456,19 @@ def main() -> int:
             ("F6 IO 黑名单新增（json.dump）",
              lambda t: _inject_io_call(t, "engine/start_auth/controller.py",
                                        ["import json as _j"], "_p = _j.dump({}, None)")),
+            # ---- 阶段 3a 面板规则 ①③⑤⑦（§5.34 第 3 条）----
+            ("P-1 面板相对导入（from . import auth @ panel_kit/routes.py）",
+             lambda t: _inject_import(t, "panel/panel_kit/routes.py", "from . import auth")),
+            ("P-3 裸名 Popen 调用（panel.py）",
+             lambda t: _inject_lines(t, "panel/panel.py", ["Popen(['/bin/true'])"])),
+            ("P-3 裸名 urlopen 调用（panel.py）",
+             lambda t: _inject_lines(t, "panel/panel.py", ["urlopen('http://127.0.0.1/')"])),
+            ("P-4 路由表出现 /static",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py", ['_static_route_probe = "/static/x"'])),
+            # P-2：26 个打桩名逐个注入一条裸引用（方案 §2.8 规则 ③，逐名负控）
+            *[(f"P-2 裸引用打桩名 {name}",
+               (lambda t, n=name: _inject_lines(t, "panel/panel_kit/routes.py", [f"_bare_probe = {n}"])))
+              for name in sorted(PANEL_STUB_NAMES)],
         ]
         return run_selftest(LABEL, ROOT, findings, positives)
     return emit(LABEL, findings(ROOT), anchors(ROOT),
