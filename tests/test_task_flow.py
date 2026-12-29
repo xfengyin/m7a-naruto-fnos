@@ -141,9 +141,11 @@ def test_main_registered_in_panel_tasks() -> None:
     import re
     from pathlib import Path
 
-    source = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    # 阶段 3b：TASKS 表搬到 services/tasks.py；块尾改用同文件的 DIAGNOSTIC_TASKS 作锚（TASK_NAME 仍在 panel.py）。
+    source = Path(__file__).resolve().parents[1] / "app" / "panel" / "panel_kit" / "services" / "tasks.py"
     text = source.read_text(encoding="utf-8")
-    block = text[text.index("TASKS = ["):text.index("TASK_NAME = {")]
+    assert text.count("TASKS = [") >= 1 and text.index("TASKS = [") < text.index("DIAGNOSTIC_TASKS = [")
+    block = text[text.index("TASKS = ["):text.index("DIAGNOSTIC_TASKS = [")]
     assert re.search(r'\(\s*"main"\s*,\s*"完整运行"', block), "TASKS 必须含 main（完整运行）"
     for tid in ("mail", "chest", "sign"):
         assert f'"{tid}"' in block

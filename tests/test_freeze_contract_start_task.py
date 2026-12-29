@@ -101,7 +101,10 @@ def test_start_task_save_task_payload(panel, monkeypatch):
         "task": "main", "name": "完整运行", "pid": FAKE_PID, "status": "running",
         "started_at": FIXED_NOW, "finished_at": None, "exit_code": None,
     }
-    assert panel._task_proc is stubs["Popen"].result
+    # 阶段 3b / R-同全局共置：`_task_proc` 与 start_task 同住 services/tasks.py；
+    # panel.py 里的同名再导出是导入期快照，运行时状态要读所属模块。
+    import panel_kit.services.tasks as tasks_service
+    assert tasks_service._task_proc is stubs["Popen"].result
 
 
 def test_start_task_refuses_when_qr_invalidation_fails(panel, monkeypatch):

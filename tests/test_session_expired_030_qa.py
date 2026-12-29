@@ -36,6 +36,16 @@ def _panel_text() -> str:
     files = [PANEL_SRC] + sorted(p for p in PANEL_DIR.rglob("*.py") if p != PANEL_SRC)
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
+def _unique_index(text: str, marker: str) -> int:
+    """B5（§5.49 第 5 条）：拼树后按标记取块前必须确认锚点唯一。
+
+    3b 把 `NEXT_ACTION` 相关串搬走或复制时，`index()` 会静默取到第一份（可能错块），
+    故先断言唯一再取；重复即 fail-loud，不猜哪一份是真身。
+    """
+    count = text.count(marker)
+    assert count == 1, "锚点 %r 在拼接源码中出现 %d 次（需唯一）" % (marker, count)
+    return text.index(marker)
+
 
 def _code_only(block: str) -> str:
     """剥掉 docstring 与注释，只留可执行代码。"""
@@ -180,12 +190,19 @@ def test_b1_session_expired_is_independent_reason() -> None:
 def test_b2_next_action_start_session_expired_task_is_login() -> None:
     """B2：NEXT_ACTION['start_session_expired'] 的 task 必须是 login（交还第一道门）。"""
     panel = _panel_text()
-    start = panel.index('"start_session_expired":')
+    start = _unique_index(panel, '"start_session_expired":')
     end = panel.index(",", panel.index('"label":', start))
     block = panel[start:end + 200]
     assert '"task": "login"' in block, block[:300]
     assert "扫码" in block, block[:300]
 
+
+def test_b5_panel_text_marker_must_be_unique() -> None:
+    """B5：拼树锚点唯一才取块；重复一份即 fail-loud（防搬移/复制后静默取错块）。"""
+    panel = _panel_text()
+    assert _unique_index(panel, '"start_session_expired":') >= 0
+    with pytest.raises(AssertionError, match="需唯一"):
+        _unique_index(panel + '\n"start_session_expired":\n', '"start_session_expired":')
 
 def test_b3_session_expired_recorded_in_runner() -> None:
     """B3：runner 侧不得把 start_session_expired 当普通 login_unconfirmed 吞掉。"""

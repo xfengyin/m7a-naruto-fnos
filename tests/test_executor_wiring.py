@@ -102,7 +102,8 @@ def test_start_task_env_activates_executor() -> None:
     import re
     from pathlib import Path as _P
 
-    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    # 阶段 3b：`start_task` 已搬到 services/tasks.py，源码断言跟到新位置
+    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel_kit" / "services" / "tasks.py"
     text = source.read_text(encoding="utf-8")
     assert re.search(r'env\[\"NARUTO_EXECUTOR\"\]\s*=\s*\"1\"', text), (
         "start_task env 必须设 NARUTO_EXECUTOR=1（否则真机走占位执行器，0.1.7 事故）"
@@ -194,7 +195,8 @@ def test_start_task_runner_uses_unbuffered_python() -> None:
     import re
     from pathlib import Path as _P
 
-    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel.py"
+    # 阶段 3b：`start_task` 已搬到 services/tasks.py，源码断言跟到新位置
+    source = _P(__file__).resolve().parents[1] / "app" / "panel" / "panel_kit" / "services" / "tasks.py"
     text = source.read_text(encoding="utf-8")
     assert re.search(r'py_exe\(\)\)\s*,\s*"-u"', text), "start_task 必须 -u 启动 runner"
 
