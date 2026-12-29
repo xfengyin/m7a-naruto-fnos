@@ -2662,6 +2662,298 @@ def latest_log():
 TEMPLATES = PANEL_DIR / "templates"
 
 
+# ---------------------------------------------------------------- GET 分派（阶段 3a / 清单 §4.1）
+
+# 显式分发表：顺序与源码逐条一致（`/api/` 在第三位，只承担未登录 401 判定，不参与分派）。
+# 与 panel_kit.routes.ROUTES 的 GET 段逐条相等（tests/test_refactor_3a_get_dispatch.py 守护）。
+_GET_ROUTES: tuple[tuple[str, str, bool], ...] = (
+    ("/healthz", "get_healthz", False),
+    ("/login", "get_login", False),
+    ("/api/", "get_api", False),
+    ("/", "get_index", True),
+    ("/assets/avatar.png", "get_assets_avatar_png", True),
+    ("/assets/mascot.webp", "get_assets_mascot_webp", True),
+    ("/assets/poses/", "get_assets_poses", True),
+    ("/api/status", "get_api_status", True),
+    ("/api/settings", "get_api_settings", True),
+    ("/api/schema", "get_api_schema", True),
+    ("/api/account", "get_api_account", True),
+    ("/api/characters", "get_api_characters", True),
+    ("/api/accounts", "get_api_accounts", True),
+    ("/api/backup", "get_api_backup", True),
+    ("/api/run", "get_api_run", True),
+    ("/api/live", "get_api_live", True),
+    ("/api/check_update", "get_api_check_update", True),
+    ("/api/client_update/check", "get_api_client_update_check", True),
+    ("/api/network", "get_api_network", True),
+    ("/api/channels", "get_api_channels", True),
+    ("/api/workflows", "get_api_workflows", True),
+    ("/api/workflow", "get_api_workflow", True),
+    ("/api/values", "get_api_values", True),
+    ("/api/install/log", "get_api_install_log", True),
+    ("/api/tasks", "get_api_tasks", True),
+    ("/api/tasks/diagnostics", "get_api_tasks_diagnostics", True),
+    ("/api/logs", "get_api_logs", True),
+    ("/api/qrcode", "get_api_qrcode", True),
+    ("/api/qrcode.png", "get_api_qrcode_png", True),
+    ("/api/config", "get_api_config", True),
+    ("/api/form", "get_api_form", True),
+    ("/api/schedule", "get_api_schedule", True),
+    ("/logout", "get_logout", True),
+)
+_GET_NON_DISPATCH = frozenset({"/api/"})
+
+
+def _match_get(path: str) -> tuple[str, bool] | None:
+    """按源码顺序匹配 GET 路由：尾斜杠为前缀匹配（`/` 除外），`/api/` 跳过分派。"""
+    for route_path, handler, needs_auth in _GET_ROUTES:
+        if route_path in _GET_NON_DISPATCH:
+            continue
+        if route_path.endswith("/") and route_path != "/":
+            if path.startswith(route_path):
+                return handler, needs_auth
+        elif path == route_path:
+            return handler, needs_auth
+    return None
+
+def get_healthz(page, path):
+    page.send_text(200, "ok")
+    return
+
+def get_login(page, path):
+    page.send_text(200, render_template("login.html", error=""), "text/html; charset=utf-8")
+    return
+
+def get_index(page, path):
+    html = render_template(
+        "index.html",
+        tasks=json.dumps(TASKS, ensure_ascii=False),
+        fields=json.dumps(FORM_FIELDS, ensure_ascii=False),
+        teams=json.dumps(TEAM_KEYS, ensure_ascii=False),
+    )
+    page.send_text(200, html, "text/html; charset=utf-8")
+    return
+
+def get_assets_avatar_png(page, path):
+    file = PANEL_DIR / "assets" / "avatar.png"
+    if file.is_file():
+        page.send_bytes(200, file.read_bytes(), "image/png")
+    else:
+        page.send_text(404, "not found")
+    return
+
+def get_assets_mascot_webp(page, path):
+    file = PANEL_DIR / "assets" / "mascot.webp"
+    if file.is_file():
+        page.send_bytes(200, file.read_bytes(), "image/webp")
+    else:
+        page.send_text(404, "not found")
+    return
+
+def get_assets_poses(page, path):
+    name = path.rsplit("/", 1)[-1]
+    if re.match(r"^[a-z_]+\.webp$", name):
+        file = PANEL_DIR / "assets" / "poses" / name
+        if file.is_file():
+            page.send_bytes(200, file.read_bytes(), "image/webp")
+            return
+    page.send_text(404, "not found")
+    return
+
+def get_api_status(page, path):
+    state = stale_install_check()
+    config_text = read_config_text()
+    overview = {
+        "power": overview_reading(config_text, "overview_power"),
+        "daily": overview_reading(config_text, "overview_daily_activity"),
+    }
+    page.send_json(200, {
+        "installed": installed(),
+        "install": state,
+        "task": task_snapshot(),
+        "overview": overview,
+        "weekly": weekly_status(config_text),
+        "data_dir": str(DATA),
+        "mirror": load_settings().get("mirror", MIRROR),
+        "channel": load_settings().get("channel", "stable"),
+        "source_label": state.get("source_label"),
+        "password_set": bool(current_password()),
+        "auth_enabled": bool(current_password()),
+        "panel_version": panel_version(),
+        "arch": platform.machine(),
+        "collecting": collecting_active(),
+        "source_version": (latest_run() or {}).get("version") or state.get("source_version") or "",
+    })
+    return
+
+def get_api_settings(page, path):
+    page.send_json(200, {
+        "mirror": load_settings().get("mirror", MIRROR),
+        "channel": load_settings().get("channel", "stable"),
+        "password_set": bool(current_password()),
+    })
+    return
+
+def get_api_schema(page, path):
+    page.send_json(200, load_schema())
+    return
+
+def get_api_account(page, path):
+    page.send_json(200, account_state())
+    return
+
+def get_api_characters(page, path):
+    page.send_json(200, character_names())
+    return
+
+def get_api_accounts(page, path):
+    page.send_json(200, {"accounts": list_accounts()})
+    return
+
+def get_api_backup(page, path):
+    ok, result = backup_data()
+    if ok:
+        page.send_json(200, {"ok": True, "path": result})
+    else:
+        page.send_text(500, result)
+    return
+
+def get_api_run(page, path):
+    run = latest_run()
+    page.send_json(200, {"exists": run is not None, "run": run})
+    return
+
+def get_api_live(page, path):
+    data = cdp_screenshot()
+    if data:
+        page.send_bytes(200, data, "image/jpeg")
+    else:
+        page.send_text(404, "no live view")
+    return
+
+def get_api_check_update(page, path):
+    page.send_json(200, check_update())
+    return
+
+def get_api_client_update_check(page, path):
+    page.send_json(200, check_client_update())
+    return
+
+def get_api_network(page, path):
+    page.send_json(200, {"allow_lan": allow_lan()})
+    return
+
+def get_api_channels(page, path):
+    page.send_json(200, channel_catalog_data())
+    return
+
+def get_api_workflows(page, path):
+    page.send_json(200, {"workflows": list_workflows()})
+    return
+
+def get_api_workflow(page, path):
+    name = (parse_qs(urlparse(page.path).query).get("name") or [""])[0]
+    target = WORKFLOWS / (name + ".json")
+    if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
+        page.send_json(200, json.loads(target.read_text(encoding="utf-8")))
+    else:
+        page.send_text(404, "not found")
+    return
+
+def get_api_values(page, path):
+    text = read_config_text()
+    types = schema_types()
+    values = {key: get_value(text, key, ftype) for key, ftype in types.items()}
+    page.send_json(200, values)
+    return
+
+def get_api_install_log(page, path):
+    query = parse_qs(urlparse(page.path).query)
+    try:
+        count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
+    except ValueError:
+        count = 200
+    if INSTALL_LOG.is_file():
+        page.send_text(200, "".join(clean_lines(INSTALL_LOG, count)))
+    else:
+        page.send_text(200, "")
+    return
+
+def get_api_tasks(page, path):
+    page.send_json(200, TASKS)
+    return
+
+def get_api_tasks_diagnostics(page, path):
+    page.send_json(200, [
+        {"id": tid, "name": name, "desc": desc,
+         "zero_click": True, "schedulable": False}
+        for tid, name, desc in DIAGNOSTIC_TASKS
+    ])
+    return
+
+def get_api_logs(page, path):
+    query = parse_qs(urlparse(page.path).query)
+    try:
+        count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
+    except ValueError:
+        count = 200
+    log_path = latest_log()
+    if not log_path:
+        page.send_text(200, "", headers={"X-Log-File": ""})
+        return
+    try:
+        lines = clean_lines(log_path, count)
+    except Exception as exc:
+        page.send_text(500, "读取日志失败：%s" % exc)
+        return
+    page.send_text(200, "".join(lines).lstrip("\ufeff"), headers={"X-Log-File": log_path.name})
+    return
+
+def get_api_qrcode(page, path):
+    qr = qr_display_path()
+    if qr is not None:
+        try:
+            info = qr.stat()
+        except OSError:
+            qr = None
+    if qr is not None:
+        page.send_json(200, {"exists": True, "mtime": int(info.st_mtime), "mtime_text": fmt_ts(info.st_mtime)})
+    else:
+        page.send_json(200, {"exists": False})
+    return
+
+def get_api_qrcode_png(page, path):
+    qr = qr_display_path()
+    if qr is not None:
+        try:
+            data = qr.read_bytes()
+        except OSError:
+            data = None
+        if data is not None:
+            page.send_bytes(200, data, "image/png")
+            return
+    page.send_text(404, "not found")
+    return
+
+def get_api_config(page, path):
+    if not CONFIG.is_file():
+        page.send_text(404, "config.yaml 还没生成")
+        return
+    page.send_text(200, read_config_text())
+    return
+
+def get_api_form(page, path):
+    page.send_json(200, config_form())
+    return
+
+def get_api_schedule(page, path):
+    page.send_json(200, load_schedule())
+    return
+
+def get_logout(page, path):
+    page.redirect("/login", cookie="%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % COOKIE_NAME)
+    return
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "naruto-daily/3.0"
 
@@ -2723,222 +3015,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/healthz":
-            self.send_text(200, "ok")
-            return
-        if path == "/login":
-            self.send_text(200, render_template("login.html", error=""), "text/html; charset=utf-8")
-            return
-        if not self.is_authed():
+        route = _match_get(path)
+        handler, needs_auth = route if route is not None else (None, True)
+        if needs_auth and not self.is_authed():
             if path.startswith("/api/"):
                 self.send_json(401, {"error": "unauthorized"})
             else:
                 self.redirect("/login")
             return
-
-        if path == "/":
-            page = render_template(
-                "index.html",
-                tasks=json.dumps(TASKS, ensure_ascii=False),
-                fields=json.dumps(FORM_FIELDS, ensure_ascii=False),
-                teams=json.dumps(TEAM_KEYS, ensure_ascii=False),
-            )
-            self.send_text(200, page, "text/html; charset=utf-8")
-            return
-        if path == "/assets/avatar.png":
-            file = PANEL_DIR / "assets" / "avatar.png"
-            if file.is_file():
-                self.send_bytes(200, file.read_bytes(), "image/png")
-            else:
-                self.send_text(404, "not found")
-            return
-        if path == "/assets/mascot.webp":
-            file = PANEL_DIR / "assets" / "mascot.webp"
-            if file.is_file():
-                self.send_bytes(200, file.read_bytes(), "image/webp")
-            else:
-                self.send_text(404, "not found")
-            return
-        if path.startswith("/assets/poses/"):
-            name = path.rsplit("/", 1)[-1]
-            if re.match(r"^[a-z_]+\.webp$", name):
-                file = PANEL_DIR / "assets" / "poses" / name
-                if file.is_file():
-                    self.send_bytes(200, file.read_bytes(), "image/webp")
-                    return
+        if handler is None:
             self.send_text(404, "not found")
             return
-        if path == "/api/status":
-            state = stale_install_check()
-            config_text = read_config_text()
-            overview = {
-                "power": overview_reading(config_text, "overview_power"),
-                "daily": overview_reading(config_text, "overview_daily_activity"),
-            }
-            self.send_json(200, {
-                "installed": installed(),
-                "install": state,
-                "task": task_snapshot(),
-                "overview": overview,
-                "weekly": weekly_status(config_text),
-                "data_dir": str(DATA),
-                "mirror": load_settings().get("mirror", MIRROR),
-                "channel": load_settings().get("channel", "stable"),
-                "source_label": state.get("source_label"),
-                "password_set": bool(current_password()),
-                "auth_enabled": bool(current_password()),
-                "panel_version": panel_version(),
-                "arch": platform.machine(),
-                "collecting": collecting_active(),
-                "source_version": (latest_run() or {}).get("version") or state.get("source_version") or "",
-            })
-            return
-        if path == "/api/settings":
-            self.send_json(200, {
-                "mirror": load_settings().get("mirror", MIRROR),
-                "channel": load_settings().get("channel", "stable"),
-                "password_set": bool(current_password()),
-            })
-            return
-        if path == "/api/schema":
-            self.send_json(200, load_schema())
-            return
-        if path == "/api/account":
-            self.send_json(200, account_state())
-            return
-        if path == "/api/characters":
-            self.send_json(200, character_names())
-            return
-        if path == "/api/accounts":
-            self.send_json(200, {"accounts": list_accounts()})
-            return
-        if path == "/api/backup":
-            ok, result = backup_data()
-            if ok:
-                self.send_json(200, {"ok": True, "path": result})
-            else:
-                self.send_text(500, result)
-            return
-        if path == "/api/run":
-            run = latest_run()
-            self.send_json(200, {"exists": run is not None, "run": run})
-            return
-        if path == "/api/live":
-            data = cdp_screenshot()
-            if data:
-                self.send_bytes(200, data, "image/jpeg")
-            else:
-                self.send_text(404, "no live view")
-            return
-        if path == "/api/check_update":
-            self.send_json(200, check_update())
-            return
-        if path == "/api/client_update/check":
-            self.send_json(200, check_client_update())
-            return
-        if path == "/api/network":
-            self.send_json(200, {"allow_lan": allow_lan()})
-            return
-        if path == "/api/channels":
-            self.send_json(200, channel_catalog_data())
-            return
-        if path == "/api/workflows":
-            self.send_json(200, {"workflows": list_workflows()})
-            return
-        if path == "/api/workflow":
-            name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
-            target = WORKFLOWS / (name + ".json")
-            if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
-                self.send_json(200, json.loads(target.read_text(encoding="utf-8")))
-            else:
-                self.send_text(404, "not found")
-            return
-        if path == "/api/values":
-            text = read_config_text()
-            types = schema_types()
-            values = {key: get_value(text, key, ftype) for key, ftype in types.items()}
-            self.send_json(200, values)
-            return
-        if path == "/api/install/log":
-            query = parse_qs(urlparse(self.path).query)
-            try:
-                count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
-            except ValueError:
-                count = 200
-            if INSTALL_LOG.is_file():
-                self.send_text(200, "".join(clean_lines(INSTALL_LOG, count)))
-            else:
-                self.send_text(200, "")
-            return
-        if path == "/api/tasks":
-            self.send_json(200, TASKS)
-            return
-        if path == "/api/tasks/diagnostics":
-            # 诊断任务（默认关、不进调度）：与 /api/tasks 分开，不改已有数组形状。
-            # start_task 已按 RUN_NAME 认这两个 id，前端据此渲染「诊断·零点击」区。
-            self.send_json(200, [
-                {"id": tid, "name": name, "desc": desc,
-                 "zero_click": True, "schedulable": False}
-                for tid, name, desc in DIAGNOSTIC_TASKS
-            ])
-            return
-        if path == "/api/logs":
-            query = parse_qs(urlparse(self.path).query)
-            try:
-                count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
-            except ValueError:
-                count = 200
-            log_path = latest_log()
-            if not log_path:
-                self.send_text(200, "", headers={"X-Log-File": ""})
-                return
-            try:
-                lines = clean_lines(log_path, count)
-            except Exception as exc:
-                self.send_text(500, "读取日志失败：%s" % exc)
-                return
-            self.send_text(200, "".join(lines).lstrip("\ufeff"), headers={"X-Log-File": log_path.name})
-            return
-        if path == "/api/qrcode":
-            qr = qr_display_path()
-            if qr is not None:
-                try:
-                    info = qr.stat()
-                except OSError:
-                    qr = None
-            if qr is not None:
-                self.send_json(200, {"exists": True, "mtime": int(info.st_mtime), "mtime_text": fmt_ts(info.st_mtime)})
-            else:
-                self.send_json(200, {"exists": False})
-            return
-        if path == "/api/qrcode.png":
-            qr = qr_display_path()
-            if qr is not None:
-                try:
-                    data = qr.read_bytes()
-                except OSError:
-                    data = None
-                if data is not None:
-                    self.send_bytes(200, data, "image/png")
-                    return
-            self.send_text(404, "not found")
-            return
-        if path == "/api/config":
-            if not CONFIG.is_file():
-                self.send_text(404, "config.yaml 还没生成")
-                return
-            self.send_text(200, read_config_text())
-            return
-        if path == "/api/form":
-            self.send_json(200, config_form())
-            return
-        if path == "/api/schedule":
-            self.send_json(200, load_schedule())
-            return
-        if path == "/logout":
-            self.redirect("/login", cookie="%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % COOKIE_NAME)
-            return
-        self.send_text(404, "not found")
+        globals()[handler](self, path)
 
     def do_POST(self):
         path = urlparse(self.path).path
