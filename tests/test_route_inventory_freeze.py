@@ -76,7 +76,7 @@ def test_negative_control_handwritten_get_branch_turns_red() -> None:
 
 
 def test_negative_control_post_branch_turns_red() -> None:
-    """负控③：`do_POST` 新增一条分支 → 清单变 66 条（POST 来源也被统计）。"""
+    """负控③：`do_POST` 出现分发表之外的手写分支 → fail-loud（与 GET 同口径）。"""
     mutated = SRC.replace(
         '    def do_POST(self):\n        path = urlparse(self.path).path\n',
         '    def do_POST(self):\n'
@@ -84,6 +84,19 @@ def test_negative_control_post_branch_turns_red() -> None:
         '        if path == "/sneaky-post":\n'
         '            self.send_json(200, {"ok": True})\n'
         "            return\n",
+        1,
+    )
+    assert mutated != SRC, "注入锚点失效"
+    with pytest.raises(AssertionError) as excinfo:
+        fk.extract_routes(mutated)
+    assert "sneaky-post" in str(excinfo.value)
+
+
+def test_negative_control_post_table_extra_entry_turns_red() -> None:
+    """负控④：往 `_POST_ROUTES` 表加一条路由 → 清单变 66 条、与金样不等。"""
+    mutated = SRC.replace(
+        '    ("/api/update", "post_api_update", True),\n',
+        '    ("/api/update", "post_api_update", True),\n    ("/api/sneaky", "post_api_sneaky", True),\n',
         1,
     )
     assert mutated != SRC, "注入锚点失效"
