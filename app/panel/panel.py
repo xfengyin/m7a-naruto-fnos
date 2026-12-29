@@ -61,6 +61,10 @@ import panel_kit  # noqa: E402  （host 桥：`panel_kit.bind_host(globals())` �
 from panel_kit.actions import NEXT_ACTION, next_action, run_blocked_reason  # noqa: E402
 from panel_kit.qr_state import qr_display_path  # noqa: E402
 from panel_kit.render import index_url, render_template  # noqa: E402
+from panel_kit.idempotency import (  # noqa: E402
+    _request_error, _request_log, _save_request_log, _validate_request_id,
+    idempotent_write, run_idempotent,
+)
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
 DATA = Path(os.environ.get("NARUTO_DATA_DIR", "/var/apps/naruto-daily/var"))
@@ -1100,23 +1104,7 @@ def _action_lock(action: str) -> threading.Lock:
         return lock
 
 
-def _request_log():
-    data = read_json(_REQUEST_LOG_PATH, None)
-    return data if isinstance(data, dict) else {}
 
-
-def _save_request_log(data):
-    path = _REQUEST_LOG_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    os.chmod(path, 0o600)
-
-
-def _request_error(status, error):
-    return status, {"ok": False, "error": error}
 
 
 def _json_body(body):
@@ -1127,88 +1115,7 @@ def _json_body(body):
     return data if isinstance(data, dict) else {}
 
 
-def _validate_request_id(request_id):
-    """参数类错误一律 400；返回 (status, body) 表示拒绝，None 表示通过。"""
-    if request_id is None:
-        return _request_error(400, "request_id_required")
-    if not isinstance(request_id, str):
-        return _request_error(400, "request_id_invalid")
-    if not request_id.strip():
-        return _request_error(400, "request_id_required")
-    if len(request_id) > 128:
-        return _request_error(400, "request_id_invalid")
-    return None
 
-
-def run_idempotent(action, request_id, payload, execute):
-    """统一写接口幂等入口；返回 (status, body)。
-
-    - 缺/非法 request_id → 400
-    - 同 id 不同负载 → 409 request_id_payload_mismatch
-    - 同 id 执行中 → 409 request_in_progress（不阻塞、不 sleep）
-    - 同 id 已完成 → 原 status + 原 body，顶层追加 idempotent_replay=true
-    """
-    rejected = _validate_request_id(request_id)
-    if rejected is not None:
-        return rejected
-    fingerprint = json.dumps({"action": action, "payload": payload},
-                             ensure_ascii=False, sort_keys=True)
-    with _WRITE_LOCK:
-        log = _request_log()
-        previous = log.get(request_id)
-        if isinstance(previous, dict):
-            if previous.get("fingerprint") != fingerprint:
-                return _request_error(409, "request_id_payload_mismatch")
-            if previous.get("state") != "done":
-                return _request_error(409, "request_in_progress")
-            body = dict(previous.get("body") or {})
-            body["idempotent_replay"] = True
-            return int(previous.get("status") or 200), body
-        log[request_id] = {"action": action, "fingerprint": fingerprint,
-                           "state": "in_flight", "at": now_text()}
-        if len(log) > 500:
-            for key in list(log)[: len(log) - 500]:
-                log.pop(key, None)
-        _save_request_log(log)
-    try:
-        status, body = execute()
-    except Exception:
-        with _WRITE_LOCK:
-            log = _request_log()
-            log.pop(request_id, None)
-            _save_request_log(log)
-        raise
-    with _WRITE_LOCK:
-        log = _request_log()
-        item = log.get(request_id)
-        if isinstance(item, dict):
-            item.update({"state": "done", "status": status, "body": body})
-            _save_request_log(log)
-    return status, body
-
-
-def idempotent_write(action, request_id, payload):
-    """兼容旧调用的薄封装：只做去重登记，返回 (duplicate, previous_body)。"""
-    rejected = _validate_request_id(request_id)
-    if rejected is not None:
-        raise ValueError(rejected[1]["error"])
-    fingerprint = json.dumps({"action": action, "payload": payload},
-                             ensure_ascii=False, sort_keys=True)
-    with _WRITE_LOCK:
-        log = _request_log()
-        previous = log.get(request_id)
-        if isinstance(previous, dict):
-            if previous.get("fingerprint") != fingerprint:
-                raise ValueError("request_id_payload_mismatch")
-            if previous.get("state") != "done":
-                raise ValueError("request_in_progress")
-            body = dict(previous.get("body") or {})
-            body["idempotent_replay"] = True
-            return True, body
-        log[request_id] = {"action": action, "fingerprint": fingerprint,
-                           "state": "in_flight", "at": now_text()}
-        _save_request_log(log)
-        return False, None
 
 
 def record_request_result(request_id, result, status=200):
