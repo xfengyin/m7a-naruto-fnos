@@ -1,6 +1,6 @@
 {
   "class": "start_cloud.StartCloudController",
-  "method_count": 53,
+  "method_count": 51,
   "methods": [
     [
       "__init__",
@@ -16,10 +16,6 @@
     ],
     [
       "_check_session_before_requeue",
-      "plain"
-    ],
-    [
-      "_close_own_login_dialog",
       "plain"
     ],
     [
@@ -108,10 +104,6 @@
     ],
     [
       "_record_session_state",
-      "plain"
-    ],
-    [
-      "_relaunch_in_place",
       "plain"
     ],
     [

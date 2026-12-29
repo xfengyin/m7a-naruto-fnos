@@ -1,6 +1,7 @@
 """阶段 0 · 切片 0.5：死代码负向断言、切窗、cookie 与浏览器启动边界（C28–C31）。
 
-C28 为阶段 0 负向断言：app/ 内 _relaunch_in_place 零调用（函数此时仍存在，不得要求删除）。
+C28 为阶段 0 负向断言：app/ 内 _relaunch_in_place 零调用（函数此时仍存在，不得要求删除）；
+阶段 2b·1 按 CHIEF-rulings §5.28 删除死代码后反转为「全树无定义、无引用」。
 C29 / C30 / C31 走公开入口并断言外部可观察行为，不绑定行号与私有函数名。
 """
 from __future__ import annotations
@@ -33,21 +34,25 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
 # ---------------------------------------------------------------- C28：死代码零调用负向断言
 
-def test_c28_relaunch_in_place_zero_calls_while_function_still_exists() -> None:
-    """C28：阶段 0 起 app/ 内 _relaunch_in_place 零调用，函数此时仍存在（删除断言属 2b·1）。"""
-    found_def = 0
-    calls: list[tuple[str, int]] = []
+def test_c28_relaunch_in_place_removed_no_def_no_refs() -> None:
+    """C28（2b·1 反转）：死代码 _relaunch_in_place 已删除——全 app/ 树不得再出现定义或引用。
+
+    阶段 0 起本用例断言「定义恰 1 + 零调用」；阶段 2b·1 按 CHIEF-rulings §5.28 删除后
+    反转为负向断言：FunctionDef/AsyncFunctionDef 定义、Name/Attribute 形态引用任一出现即红。
+    """
+    defs: list[tuple[str, int]] = []
+    refs: list[tuple[str, int]] = []
     for path in sorted(APP_DIR.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_relaunch_in_place":
-                found_def += 1
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_relaunch_in_place":
-                calls.append((str(path.relative_to(APP_DIR)), node.lineno))
+                defs.append((str(path.relative_to(APP_DIR)), node.lineno))
+            if isinstance(node, ast.Name) and node.id == "_relaunch_in_place":
+                refs.append((str(path.relative_to(APP_DIR)), node.lineno))
             if isinstance(node, ast.Attribute) and node.attr == "_relaunch_in_place":
-                calls.append((str(path.relative_to(APP_DIR)), node.lineno))
-    assert found_def == 1, "阶段 0 时函数仍存在，不得提前删除"
-    assert calls == [], f"app/ 内不得调用 _relaunch_in_place：{calls}"
+                refs.append((str(path.relative_to(APP_DIR)), node.lineno))
+    assert defs == [], f"2b·1 已删除死代码，不得再定义 _relaunch_in_place：{defs}"
+    assert refs == [], f"app/ 内不得引用 _relaunch_in_place：{refs}"
 
 
 # ---------------------------------------------------------------- C29：同标签跳转 / 多候选窗口
