@@ -25,7 +25,8 @@
   P-2（③）panel_kit/** 禁止裸引用 26 个被打桩名字（一律 host.<name>）
   P-3（⑤）Popen/run/urlopen/killpg 必须属性访问形态（便于测试按模块属性打桩）
   P-4（⑦）路由表不得出现 /static
-  P-5（②）panel_kit/** 模块级禁止 os.environ/os.getenv/open(/路径派生（数据目录等由入口传入）
+  P-5（②）panel_kit/** 导入期（模块级 + 类体）禁止 os.environ/os.getenv/open(/路径派生；
+        类的方法体属函数级不判，`str.join` 不算路径派生（§5.44 第 3 条 M1/M2）
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -110,18 +111,38 @@ _PANEL_ATTR_CALLS = {
 
 #: P-5（方案面板规则 ②）：panel_kit/** 模块级禁止的路径派生调用名。
 _PANEL_MODULE_PATH_CALLS = frozenset({
-    "Path", "PurePath", "PosixPath", "resolve", "join", "dirname", "abspath",
+    "Path", "PurePath", "PosixPath", "resolve", "dirname", "abspath",
     "realpath", "expanduser", "normpath",
 })
 
 
+def _is_path_join(fn: ast.Attribute) -> bool:
+    """路径类的 join：`os.path.join` / `posixpath.join` / `<Path>.joinpath`；`str.join` 不算。"""
+    if fn.attr == "joinpath":
+        return True
+    if fn.attr != "join":
+        return False
+    value = fn.value
+    if isinstance(value, ast.Attribute) and value.attr == "path" \
+            and isinstance(value.value, ast.Name) and value.value.id == "os":
+        return True
+    return isinstance(value, ast.Name) and value.id in ("os", "posixpath", "ntpath")
+
+
 def _module_level_nodes(tree: ast.Module):
-    """遍历模块级语句里的节点（不进入函数/类体）：规则②只看导入期行为。"""
+    """遍历导入期执行到的节点：模块级语句 + 类体内的直接语句；函数/方法体不进入。
+
+    §5.44 第 3 条 M1：类体在导入期执行，属规则②管辖；类的方法体属函数级，合法。
+    """
     stack = list(tree.body)
     while stack:
         node = stack.pop()
         yield node
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(node, ast.ClassDef):
+            stack.extend(child for child in node.body
+                         if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
             continue
         stack.extend(ast.iter_child_nodes(node))
 
@@ -338,8 +359,9 @@ def findings(root: Path) -> list[str]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/static" in node.value:
                 out.append(f"{rel(root, routes_py)}:{node.lineno}: 路由表出现 /static（{node.value}）")
 
-    # P-5（②）：panel_kit/** 模块级禁止 os.environ/os.getenv/open(/路径派生
-    # （方案 §2.8 硬规则 ②；数据目录等由入口经 host 传入，兄弟模块导入期零 I/O、零环境读取）
+    # P-5（②）：panel_kit/** 导入期禁止 os.environ/os.getenv/open(/路径派生
+    # （方案 §2.8 硬规则 ②；数据目录等由入口经 host 传入，兄弟模块导入期零 I/O、零环境读取；
+    #  类体在导入期执行故纳入，类的方法体属函数级不判；`str.join` 不算路径派生）
     for py in kit_files:
         tree = ast.parse(py.read_text(encoding="utf-8"))
         for node in _module_level_nodes(tree):
@@ -354,7 +376,7 @@ def findings(root: Path) -> list[str]:
             elif isinstance(node, ast.Call):
                 fn = node.func
                 called = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
-                if called in _PANEL_MODULE_PATH_CALLS:
+                if called in _PANEL_MODULE_PATH_CALLS or (isinstance(fn, ast.Attribute) and _is_path_join(fn)):
                     out.append(f"{rel(root, py)}:{node.lineno}: 模块级路径派生 {called}()")
 
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
@@ -519,12 +541,33 @@ def main() -> int:
             ("P-5 模块级 os.path.join 路径派生",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
                                      ["import os.path", '_path_probe = os.path.join("a", "b")'])),
+            # §5.44 第 3 条 M1：类体在导入期执行，也必须被规则②判到
+            ("P-5 类体 os.environ",
+             lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
+                                     ["import os", "class _Probe:", '    _env = os.environ.get("X")'])),
             # P-2：26 个打桩名逐个注入一条裸引用（方案 §2.8 规则 ③，逐名负控）
             *[(f"P-2 裸引用打桩名 {name}",
                (lambda t, n=name: _inject_lines(t, "panel/panel_kit/routes.py", [f"_bare_probe = {n}"])))
               for name in sorted(PANEL_STUB_NAMES)],
         ]
-        return run_selftest(LABEL, ROOT, findings, positives)
+        rc = run_selftest(LABEL, ROOT, findings, positives)
+        # §5.44 第 3 条 M2：零误报对照——`str.join` 不是路径派生，注入后不得产生 findings。
+        import shutil
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            for name in ("app",):
+                shutil.copytree(ROOT / name, tmp / name,
+                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            _inject_lines(tmp, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])
+            hits = findings(tmp)
+        if hits:
+            print(f"{LABEL}: SELF-TEST FAIL（零误报对照：模块级 str.join 被误报 {hits[0]}）")
+            rc = 1
+        else:
+            print(f"{LABEL}: SELF-TEST PASS（零误报对照：模块级 str.join 0 条）")
+        return rc
     return emit(LABEL, findings(ROOT), anchors(ROOT),
                 "分层方向正确、无反向依赖与跨层依赖、L1–L3 导入期零 I/O",
                 "引擎分层被破坏")
