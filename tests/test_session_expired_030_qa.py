@@ -49,19 +49,30 @@ def _code_only(block: str) -> str:
 
 # 阶段 2a：登录闸方法体搬到 start_auth/controller.py，源码断言按其归属文件依次查找。
 SRC_GATE = Path(__file__).resolve().parents[1] / "app" / "engine" / "start_auth" / "controller.py"
+# 阶段 2b-2b：enter_game 家族搬到 enter_game/{launch,back_nav}.py，扩展候选文件。
+SRC_LAUNCH = Path(__file__).resolve().parents[1] / "app" / "engine" / "enter_game" / "launch.py"
+SRC_BACKNAV = Path(__file__).resolve().parents[1] / "app" / "engine" / "enter_game" / "back_nav.py"
+
+
+def _impl_text() -> str:
+    """拼接四个实现文件全文，供全文件字符串断言。"""
+    return "\n".join(p.read_text(encoding="utf-8") for p in (SRC, SRC_GATE, SRC_LAUNCH, SRC_BACKNAV))
+
+
+IMPL_TEXT = _impl_text()
 
 
 def _src_block(start_marker: str) -> str:
-    """在 SRC / SRC_GATE 中按标记取函数源码块；同名多候选时取最长者（真正实现，非委托壳）。"""
+    """在 SRC / SRC_GATE / SRC_LAUNCH / SRC_BACKNAV 中按标记取函数源码块；同名多候选时取最长者（真正实现，非委托壳）。"""
     blocks = []
-    for path in (SRC, SRC_GATE):
+    for path in (SRC, SRC_GATE, SRC_LAUNCH, SRC_BACKNAV):
         text = path.read_text(encoding="utf-8")
         if start_marker in text:
             start = text.index(start_marker)
             end = text.find("\n    def ", start + 10)
             blocks.append(text[start:end if end != -1 else len(text)])
     if not blocks:
-        raise AssertionError(f"SRC/SRC_GATE 均找不到 {start_marker}")
+        raise AssertionError(f"候选文件均找不到 {start_marker}")
     return max(blocks, key=len)
 
 
@@ -149,8 +160,7 @@ def test_a4_substage_queue_session_expired_recorded() -> None:
 
 def test_b1_session_expired_is_independent_reason() -> None:
     """B1：队列失效 + signed_out → 独立原因 start_session_expired，不复用 login_unconfirmed。"""
-    text = SRC.read_text(encoding="utf-8")
-    assert "'start_session_expired'" in text, "缺 start_session_expired 原因"
+    assert "'start_session_expired'" in IMPL_TEXT, "缺 start_session_expired 原因"
     enter = _src_block("def enter_game")
     assert "start_session_expired" in enter, "enter_game 必须识别该独立原因"
     pre = _src_block("def _check_session_before_requeue")
@@ -240,9 +250,8 @@ def test_e1_stalled_no_longer_triggers_requeue() -> None:
 
 def test_e2_requeue_trigger_is_confirmed_queue_dead() -> None:
     """E2：重排触发器改为「确认队列已失效」（_queue_still_alive 为假）。"""
-    text = SRC.read_text(encoding="utf-8")
-    assert "_queue_still_alive" in text, "缺队列存活判据"
-    assert "确认队列已失效" in text or "重排触发器" in text, "重排触发器口径未写入"
+    assert "_queue_still_alive" in IMPL_TEXT, "缺队列存活判据"
+    assert "确认队列已失效" in IMPL_TEXT or "重排触发器" in IMPL_TEXT, "重排触发器口径未写入"
 
 
 # ---------------------------------------------------------------------------
@@ -256,9 +265,8 @@ def test_f1_029_throttle_constants_not_regressed() -> None:
 
 
 def test_f2_029_independent_failure_counter_not_regressed() -> None:
-    text = SRC.read_text(encoding="utf-8")
-    assert "queue_requeue_failures" in text and "requeue_failure_limit" in text
-    assert "new_window" in text and "_detail_handle" in text
+    assert "queue_requeue_failures" in IMPL_TEXT and "requeue_failure_limit" in IMPL_TEXT
+    assert "new_window" in IMPL_TEXT and "_detail_handle" in IMPL_TEXT
 
 
 def test_f3_028_qr_expired_not_regressed() -> None:
