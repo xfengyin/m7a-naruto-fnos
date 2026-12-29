@@ -32,7 +32,7 @@ PNG_1X1 = base64.b64decode(
 
 
 def routes() -> list[tuple[str, str, str]]:
-    return fk.extract_routes(fk.PANEL_PY.read_text(encoding="utf-8"))
+    return fk.extract_routes(fk.panel_sources())
 
 
 def concrete_paths(method: str, op: str, path: str) -> list[str]:

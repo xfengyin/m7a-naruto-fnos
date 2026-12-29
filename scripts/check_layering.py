@@ -178,6 +178,28 @@ def _panel_globals(panel_py: Path) -> set[str]:
             out.update(a.asname or a.name for a in node.names)
     return out
 
+def _host_own_names(host_py: Path) -> set[str]:
+    """`panel_kit/host.py` 自身的模块级名字（P-6 白名单）。
+
+    `host.<name>` 不一定是入口名字：`bind_host` / `bound` / `resolve` 是桥自己的 API
+    （§5.48 第 2 条 M2 的误报面）。白名单从 host.py 的 AST 现取，桥新增函数不会被误报。
+    """
+    if not host_py.is_file():
+        return set()
+    out: set[str] = set()
+    for node in ast.parse(host_py.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(node.name)
+        elif isinstance(node, ast.Assign):
+            out.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            out.add(node.target.id)
+        elif isinstance(node, ast.Import):
+            out.update(a.asname or a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            out.update(a.asname or a.name for a in node.names)
+    return out
+
 #: P-2（方案面板规则 ③）的兜底名单：`tests/ci-stub-names.json` 缺失时使用（自测副本树不复制 tests/）。
 #: 真实树以该 JSON 为准（单一事实源），`tests/test_refactor_3a_host_contract.py` 断言两者一致。
 PANEL_STUB_NAMES = frozenset({
@@ -409,6 +431,11 @@ def findings(root: Path) -> list[str]:
                 out.append(f"{rel(root, py)}:{node.lineno}: 模块级调用 open()（导入期 I/O）")
             elif isinstance(node, ast.Call):
                 fn = node.func
+                # §5.48 第 2 条 M2：`host.<name>()` 是桥的命名空间访问（如 `host.resolve`），
+                # 与 `Path.resolve()` / `Path.joinpath()` 同名但不是路径派生，不判。
+                if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) \
+                        and fn.value.id == "host":
+                    continue
                 called = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
                 if isinstance(fn, ast.Name) and fn.id in path_join_aliases:
                     # §5.47 M4：`from os.path import join` 后裸调用 join(...) 也是路径派生
@@ -419,10 +446,13 @@ def findings(root: Path) -> list[str]:
     # P-6（B4′）：`host.X` 晚绑定读取的是入口命名空间；忘了在 panel.py 再导出会运行时 AttributeError。
     panel_py = app / "panel" / "panel.py"
     globals_of_panel = _panel_globals(panel_py) if panel_py.is_file() else set()
+    # §5.48 第 2 条 M2：`host.bound()` / `host.resolve()` 是桥自己的 API，不是入口名字，不判。
+    host_own = _host_own_names(app / "panel" / "panel_kit" / "host.py")
     for py in kit_files:
         for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
-                    and node.value.id == "host" and node.attr not in globals_of_panel:
+                    and node.value.id == "host" and node.attr not in globals_of_panel \
+                    and node.attr not in host_own:
                 out.append(f"{rel(root, py)}:{node.lineno}: host.{node.attr} 未在 panel.py 再导出")
 
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
@@ -618,6 +648,12 @@ def main() -> int:
             ("模块级 str.join", lambda t: _inject_lines(
                 t, "panel/panel_kit/routes.py", ['_str_probe = "|".join(["a", "b"])'])),
             ("合法 host.<name> 全在 panel.py globals", lambda t: None),
+            # §5.48 第 2 条 M2：`host.bound()` / `host.resolve()` 是桥自己的 API，不是入口名字
+            ("host 桥自身 API（bound/resolve）", lambda t: _inject_lines(
+                t, "panel/panel_kit/routes.py",
+                ["from panel_kit import host",
+                 "_bridge_bound_probe = host.bound()",
+                 '_bridge_resolved_probe = host.resolve("now_text")'])),
         ]
         for label, inject in no_hit_cases:
             with tempfile.TemporaryDirectory() as td:

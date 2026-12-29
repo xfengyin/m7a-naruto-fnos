@@ -63,8 +63,7 @@ def test_idempotent_routes_are_in_table(tmp_path: Path) -> None:
 
 
 def test_do_post_is_short() -> None:
-    tree = ast.parse(PANEL.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Handler")
-    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "do_POST")
+    """`do_POST` ≤ 40 行；3b 起 `Handler` 在 `panel_kit/http.py`，按全树定位。"""
+    fn = fk.find_class_method(fk.panel_sources(), "Handler", "do_POST")
     lines = fn.end_lineno - fn.lineno + 1
     assert lines <= 40, f"do_POST 仍为 {lines} 行"

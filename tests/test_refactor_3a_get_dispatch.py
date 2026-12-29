@@ -72,7 +72,9 @@ def test_api_prefix_in_dispatch_would_misroute(tmp_path: Path, monkeypatch: pyte
     """负控（顺序/优先级打乱即红）：把 `/api/` 放回分派，`/api/status` 会被错配成 `get_api`。"""
     panel = _load_panel(tmp_path)
     assert panel._match_get("/api/status") == ("get_api_status", True)
-    monkeypatch.setattr(panel, "_GET_NON_DISPATCH", frozenset())
+    # 3b 起 `_match_get` 在 `panel_kit.http`，负控要改它自己的模块全局（panel 里的同名是再导出）
+    import panel_kit.http as panel_http
+    monkeypatch.setattr(panel_http, "_GET_NON_DISPATCH", frozenset())
     misrouted = panel._match_get("/api/status")
     assert misrouted == ("get_api", False), misrouted
     assert misrouted != ("get_api_status", True), "负控未生效：/api/ 未被视为前缀"
@@ -87,9 +89,7 @@ def test_all_get_handlers_exist_and_are_callable(tmp_path: Path) -> None:
 
 
 def test_do_get_is_short() -> None:
-    """`do_GET` 方法体 ≤ 40 行（清单 §4.2 目标）。"""
-    tree = ast.parse(PANEL.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Handler")
-    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "do_GET")
+    """`do_GET` 方法体 ≤ 40 行（清单 §4.2 目标）；3b 起 `Handler` 在 `panel_kit/http.py`，按全树定位。"""
+    fn = fk.find_class_method(fk.panel_sources(), "Handler", "do_GET")
     lines = fn.end_lineno - fn.lineno + 1
     assert lines <= 40, f"do_GET 仍为 {lines} 行"

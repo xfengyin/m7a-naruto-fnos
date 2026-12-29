@@ -26,7 +26,7 @@ def dump(name: str, payload: dict) -> None:
 
 
 def main() -> int:
-    panel_src = fk.PANEL_PY.read_text(encoding="utf-8")
+    panel_src = fk.panel_sources()
     start_cloud_src = fk.START_CLOUD_PY.read_text(encoding="utf-8")
 
     # 1) GET / 字节金样：真实 HTTP 服务、空数据目录（无密码 → 认证直接放行）
