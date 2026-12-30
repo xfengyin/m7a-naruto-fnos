@@ -29,8 +29,17 @@
         类的方法体属函数级不判，`str.join` 不算路径派生，`from os.path import join` 裸调用算路径派生
         （§5.44 第 3 条 M1/M2、§5.47 第 2 条 M3/M4）
   P-6（B4′）panel_kit/** 内每个 `host.<name>` 必须是 panel.py 的模块级全局（已再导出）
-  P-7（§5.52 第 6 条 O1）`host.X` 的 X ⊆（26 桩 ∪ patch 名单 ∪ host 依赖常量/必留函数 ∪ 桥自身 API）；
-        且 X 不得是 `panel_kit` 内定义的私有辅助（防「自证式循环导出」）
+  P-7（§5.52 第 6 条 O1、§5.54 第 3 条）`host.X` 的白名单**分两档**，理由不同：
+        · **私有辅助（`_` 开头、panel_kit 内定义）：严格禁止走 host**，唯一豁免是 test_direct_names
+          （测试直接读/写的 2 个 panel 属性）。理由：私有辅助本可在同模块裸名互调，一旦写成
+          `host._x()` 就必须靠再导出才能过 P-6 —— 那就是「自证式循环导出」，是缺陷不是风格。
+        · **公开名：放行**。理由：panel_kit 不能 `import panel`（循环导入），panel_kit 之间
+          调用公开函数**只能**经 host，这是合法通路，不是 O1 违规。
+        · 另放行：26 桩/patch 名单（测试按名打桩，必须走 host）、bridge（host.py 自身 API）。
+        · 其余一律报红（不在任何白名单内）。
+        判定顺序必须是「test_direct_names → patched → bridge → kit_private → globals_of_panel」：
+        `kit_private` 一旦排在 `globals_of_panel` 之后，再导出即放行，私有辅助分支永不执行（§5.54 M1 fail-open）。
+        残余（已知、可量化）：公开名里仍有部分纯粹为满足 P-6 而走 host（应在 0.1.31+ 改回裸名）。
 
 豁免：
   engine/__init__.py -> engine.start_cloud / engine.browser(.page)
@@ -56,6 +65,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import sys
 from pathlib import Path
 
@@ -162,6 +172,52 @@ def _module_level_nodes(tree: ast.Module):
                          if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)))
             continue
         stack.extend(ast.iter_child_nodes(node))
+
+
+def _node_index(tree: ast.AST) -> dict[str, list]:
+    """一次 ast.walk 建立「节点类型 → 节点列表」索引（§5.56 第 5 条性能加固）。
+
+    原实现对同一棵树做 6+ 遍 ast.walk（P-1/P-2/P-3/P-4/P-6/P-7 各自 walk 一次，
+    import_targets 再 walk 一次）。这里只走一遍，各规则查对应的桶。
+    每个桶内的顺序 = ast.walk 的 BFS 顺序，与原各规则单独 walk 的顺序**完全一致**，
+    因此 findings 的逐条内容与顺序都不变（优化前后 diff 为空，见 PR 正文）。
+    """
+    idx: dict[str, list] = {"import_from": [], "load_name": [], "call": [], "const_str": [],
+                            "host_attr": []}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            idx["import_from"].append(node)
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                idx["load_name"].append(node)
+        elif isinstance(node, ast.Call):
+            idx["call"].append(node)
+        elif isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                idx["const_str"].append(node)
+        elif isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == "host":
+                idx["host_attr"].append(node)
+    return idx
+
+
+#: 内容寻址缓存（§5.56 第 5 条次项）：键是文件内容 sha1，不是路径。
+#: 自测里 70 条负控各复制一棵树、只改 1 个文件，绝大多数文件内容相同 —— 按内容复用
+#: AST 与节点索引，可省掉重复的 ast.parse + ast.walk。
+#: 语义安全：内容相同则 AST 必然相同（AST 全程只读，任何规则都不 mutate 树）；
+#: 内容不同则键不同，绝不会读到旧树的解析结果（3b-5 的「缓存不跨调用污染」结论对内容键同样成立）。
+_AST_BY_DIGEST: dict[str, ast.AST] = {}
+_INDEX_BY_DIGEST: dict[str, dict[str, list]] = {}
+
+
+def _tree_by_digest(py: Path) -> tuple[str, ast.AST]:
+    raw = py.read_bytes()
+    digest = hashlib.sha1(raw).hexdigest()
+    tree = _AST_BY_DIGEST.get(digest)
+    if tree is None:
+        tree = ast.parse(raw.decode("utf-8"))
+        _AST_BY_DIGEST[digest] = tree
+    return digest, tree
 
 
 def _panel_globals(panel_py: Path) -> set[str]:
@@ -273,7 +329,8 @@ def _resolve_relative(pkg: str, level: int, module: str | None) -> str | None:
 
 
 def import_targets(py: Path, app: Path | None = None,
-                   tree: ast.AST | None = None) -> list[tuple[str, ast.AST]]:
+                   tree: ast.AST | None = None,
+                   import_froms: list | None = None) -> list[tuple[str, ast.AST]]:
     """该文件的 engine 内部 import 目标（模块限定名 + 节点，用于报告行号）。
 
     F1（§5.27 第 2 条）：对 ImportFrom 记录「模块名 + alias 展开名」——
@@ -289,9 +346,14 @@ def import_targets(py: Path, app: Path | None = None,
     out: list[tuple[str, ast.AST]] = []
     # 性能（§5.53 第 3 条）：调用方可在一次 findings() 内传入已解析的 AST，避免同一文件重复 parse。
     # 不传时行为与优化前完全一致。
-    if tree is None:
-        tree = ast.parse(py.read_text(encoding="utf-8"))
-    for n in ast.walk(tree):
+    if import_froms is not None:
+        # §5.56 第 5 条：调用方已建节点索引时直接用 import_from 桶，省一次全树 walk。
+        nodes = import_froms
+    else:
+        if tree is None:
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+        nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+    for n in nodes:
         if isinstance(n, ast.ImportFrom):
             if n.level == 0:
                 if not (n.module and n.module.startswith("engine")):
@@ -347,7 +409,7 @@ def findings(root: Path) -> list[str]:
     def tree_of(py: Path) -> ast.AST:
         cached = _tree_cache.get(py)
         if cached is None:
-            cached = ast.parse(py.read_text(encoding="utf-8"))
+            _, cached = _tree_by_digest(py)
             _tree_cache[py] = cached
         return cached
 
@@ -357,8 +419,25 @@ def findings(root: Path) -> list[str]:
     def targets_of(py: Path) -> list[tuple[str, ast.AST]]:
         cached = _targets_cache.get(py)
         if cached is None:
-            cached = import_targets(py, app, tree=tree_of(py))   # 关键字形式，避免与调用点混淆
+            index = index_of(py)
+            cached = import_targets(py, app, tree=tree_of(py),
+                                    import_froms=index["import_from"])
             _targets_cache[py] = cached
+        return cached
+
+    # 同上：各面板规则原各自 walk 一遍（P-1/P-2/P-3/P-4/P-6/P-7，共 6+ 遍），
+    # 这里按文件建一次节点索引，各规则查桶（桶内顺序 = ast.walk 的 BFS 顺序，输出顺序不变）。
+    _index_cache: dict[Path, dict[str, list]] = {}
+
+    def index_of(py: Path) -> dict[str, list]:
+        cached = _index_cache.get(py)
+        if cached is None:
+            digest, tree = _tree_by_digest(py)
+            cached = _INDEX_BY_DIGEST.get(digest)
+            if cached is None:
+                cached = _node_index(tree)
+                _INDEX_BY_DIGEST[digest] = cached
+            _index_cache[py] = cached
         return cached
 
     # L-1 / L-2：browser 层零引擎依赖
@@ -418,30 +497,29 @@ def findings(root: Path) -> list[str]:
 
     # P-1（①）：app/panel/** 禁止相对导入——面板三种加载方式都无包上下文
     for py in panel_files:
-        for node in ast.walk(tree_of(py)):
-            if isinstance(node, ast.ImportFrom) and (node.level or 0) > 0:
+        for node in index_of(py)["import_from"]:
+            if (node.level or 0) > 0:
                 out.append(f"{rel(root, py)}:{node.lineno}: 面板禁止相对导入（level={node.level}，无包上下文）")
 
     # P-2（③）：panel_kit/** 禁止裸引用 26 个被打桩名字，一律 host.<name>
     stub_names = _load_panel_stub_names(root)
     for py in kit_files:
-        for node in ast.walk(tree_of(py)):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in stub_names:
+        for node in index_of(py)["load_name"]:
+            if node.id in stub_names:
                 out.append(f"{rel(root, py)}:{node.lineno}: 裸引用打桩名 {node.id}（应经 host.{node.id}）")
 
     # P-3（⑤）：进程/网络调用必须属性访问形态（便于测试打桩，禁止裸名调用）
     for py in panel_files:
-        for node in ast.walk(tree_of(py)):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
-                    and node.func.id in _PANEL_ATTR_CALLS:
+        for node in index_of(py)["call"]:
+            if isinstance(node.func, ast.Name) and node.func.id in _PANEL_ATTR_CALLS:
                 out.append(f"{rel(root, py)}:{node.lineno}: {node.func.id}() 须属性访问形态"
                            f"（如 {_PANEL_ATTR_CALLS[node.func.id]}）")
 
     # P-4（⑦）：路由表不得出现 /static
     routes_py = app / "panel" / "panel_kit" / "routes.py"
     if routes_py.is_file():
-        for node in ast.walk(tree_of(routes_py)):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/static" in node.value:
+        for node in index_of(routes_py)["const_str"]:
+            if "/static" in node.value:
                 out.append(f"{rel(root, routes_py)}:{node.lineno}: 路由表出现 /static（{node.value}）")
 
     # P-5（②）：panel_kit/** 导入期禁止 os.environ/os.getenv/open(/路径派生
@@ -480,17 +558,19 @@ def findings(root: Path) -> list[str]:
     # §5.48 第 2 条 M2：`host.bound()` / `host.resolve()` 是桥自己的 API，不是入口名字，不判。
     host_own = _host_own_names(app / "panel" / "panel_kit" / "host.py")
     for py in kit_files:
-        for node in ast.walk(tree_of(py)):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
-                    and node.value.id == "host" and node.attr not in globals_of_panel \
-                    and node.attr not in host_own:
+        for node in index_of(py)["host_attr"]:
+            if node.attr not in globals_of_panel and node.attr not in host_own:
                 out.append(f"{rel(root, py)}:{node.lineno}: host.{node.attr} 未在 panel.py 再导出")
 
     # P-7（§5.52 第 6 条 O1）：只允许「26 桩 ∪ patch 名单 ∪ 入口常量/必留函数 ∪ 桥自身 API」走 host。
     # 名单来自 tests/ci-stub-names.json（26 桩，patch 名单与之同集合）与 panel.py 的模块级绑定，
     # 避免把 panel_kit 内部私有辅助写成 host.X、再靠再导出自证（自证式循环导出）。
     patched = set(_load_panel_stub_names(root))
-    # §5.54 第 3 条：测试直接读/写的 panel 属性（panel._write_game_state 等）免入 O1 回归面。
+    # §5.54 第 3 条：测试直接读/写的 panel 属性免入 O1 回归面。
+    # 这里只有 2 个是**必需的**：其余「kit 私有 + 被测试打桩」的名字（_debug_port/_ws_*/
+    # _npmmirror_cf_versions 等）已在 26 桩名单里、被上面的 patched 先接住。
+    # _match_get 不在本名单：它在 panel_kit/http.py 内定义、同模块直接调用，若写 host._match_get()
+    # 就属于自证式循环（要再导出才能过 P-6），报红是正确的，不该豁免。
     test_direct_names = {"_profile_has_login", "_write_game_state"}
     # 只收「下划线开头的私有辅助」：公开函数在 panel_kit 之间走 host 是合法通路（不能 import panel），
     # 不属本判据；私有辅助本可裸名互调，一旦走 host 就必然要求再导出 —— 那才是自证式循环。
@@ -501,25 +581,23 @@ def findings(root: Path) -> list[str]:
                         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("_")}
     bridge = host_own
     for py in kit_files:
-        for node in ast.walk(tree_of(py)):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
-                    and node.value.id == "host":
-                x = node.attr
-                # §5.54 第 3 条：私有辅助必须排在 globals_of_panel 之前判。
-                # 自证式循环的定义是「私有辅助走 host → P-6 要求再导出 → 于是再导出」；
-                # 若先判 globals_of_panel，再导出即放行，本分支永远执行不到（fail-open）。
-                if x in test_direct_names:
-                    continue
-                elif x in patched:
-                    continue
-                elif x in bridge:
-                    continue
-                elif x in kit_private:
-                    out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 是 panel_kit 私有辅助（自证式循环导出，应裸名）")
-                elif x in globals_of_panel:
-                    continue
-                else:
-                    out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 不在 26 桩/patch/host 依赖白名单内")
+        for node in index_of(py)["host_attr"]:
+            x = node.attr
+            # §5.54 第 3 条：私有辅助必须排在 globals_of_panel 之前判。
+            # 自证式循环的定义是「私有辅助走 host → P-6 要求再导出 → 于是再导出」；
+            # 若先判 globals_of_panel，再导出即放行，本分支永远执行不到（fail-open）。
+            if x in test_direct_names:
+                continue
+            elif x in patched:
+                continue
+            elif x in bridge:
+                continue
+            elif x in kit_private:
+                out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 是 panel_kit 私有辅助（自证式循环导出，应裸名）")
+            elif x in globals_of_panel:
+                continue
+            else:
+                out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 不在 26 桩/patch/host 依赖白名单内")
 
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
     for py in all_py:
