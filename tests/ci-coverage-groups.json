@@ -26,11 +26,14 @@
         "app/panel/panel_kit/services/scheduler.py",
         "app/panel/panel_kit/services/tasks.py",
         "app/panel/panel_kit/services/update.py",
+        "app/panel/panel_kit/views/accounts.py",
+        "app/panel/panel_kit/views/settings.py",
+        "app/panel/panel_kit/views/system.py",
         "app/panel/panel_kit/views/tasks.py",
         "app/panel/panel_kit/views/update.py",
         "app/panel/scheduler.py"
       ],
-      "file_count": 20
+      "file_count": 23
     },
     "engine": {
       "label": "引擎组：登录闸、浏览器自动化、任务流水线、MFA、StartCloudController 门面",

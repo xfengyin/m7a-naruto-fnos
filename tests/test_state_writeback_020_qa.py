@@ -423,8 +423,12 @@ def test_start_clear_handler_must_link_game_state_clear() -> None:
     联动可以放在 /api/account/start/clear 的 _do_clear 里，也可以放进 account_clear()；
     两者都算满足，但不能都没有。
     """
-    source = PANEL_PATH.read_text(encoding="utf-8")
-    # 阶段 3a：do_POST 的分支体已搬进同名 handler（§5.42），按 handler 定义定位。
+    # 阶段 3a：do_POST 的分支体已搬进同名 handler（§5.42）；阶段 3b-5：handler 再搬到 views/accounts.py。
+    # 按 B6 口径拼整棵面板树定位（panel.py 优先 + 其余按路径排序），两处锚点仍要求唯一。
+    files = [PANEL_PATH] + sorted(q for q in (PANEL_PATH.parent / "panel_kit").rglob("*.py") if q != PANEL_PATH)
+    source = "\n".join(q.read_text(encoding="utf-8") for q in files)
+    assert source.count("def post_api_account_start_clear(") == 1
+    assert source.count("def post_api_account_game_preferred_platform(") == 1
     start = source.index("def post_api_account_start_clear(")
     end = source.index("def post_api_account_game_preferred_platform(")
     block = source[start:end]

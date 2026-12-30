@@ -3,10 +3,7 @@
 """火影日常小助手 · 飞牛原生控制台（基于三月七飞牛NAS版二次开发）
 
 不依赖 Docker。面板负责：
-- 安装源码、Python 运行时、依赖、浏览器、OCR 模型
-- 运行任务、定时调度、停止任务
-- 配置表单、队伍编辑、日志、登录二维码
-- 更新源码
+- 安装源码/运行时/依赖/浏览器/OCR，运行与调度任务，配置表单，日志与二维码，更新
 
 只依赖 Python 标准库。
 """
@@ -68,10 +65,7 @@ from panel_kit.idempotency import (  # noqa: E402
     _request_error, _request_log, _save_request_log, _validate_request_id,
     idempotent_write, run_idempotent,
 )
-# ---- 阶段 3b 再导出（导入形态，禁 `def` 委托壳，§5.48 第 1 条）----
-# services/install.py：31 个安装函数 + INSTALL_STEPS/STEP_FUNCS；
-# services/tasks.py：6 个任务函数 + TASKS/DIAGNOSTIC_TASKS/TASK_RUNNER_FLAGS（`_task_proc` 状态不外导）。
-# 必须早于 TASK_NAME/DIAGNOSTIC_NAME/RUN_NAME 的派生（依赖 TASKS/DIAGNOSTIC_TASKS）。
+# ---- 阶段 3b 再导出：导入形态（§5.48）；`global` 状态/私有辅助不外导（§5.50/§5.51）；handler 供 host.resolve 分派。
 from panel_kit.services.install import (  # noqa: E402
     INSTALL_STEPS, STEP_FUNCS, build_env, cleanup_browser, default_install_state,
     detect_chromium_version, download_arm64_browser, download_chrome_for_testing,
@@ -85,10 +79,6 @@ from panel_kit.services.tasks import (  # noqa: E402
     DIAGNOSTIC_TASKS, TASKS, TASK_RUNNER_FLAGS,
     poll_task, process_alive, save_task, start_task, stop_task, task_snapshot,
 )
-# services/accounts_state.py：28 个账号/游戏登录状态函数 + START_STATUS_TEXT/GAME_STATUS_TEXT；
-# services/backup.py：3 个备份/卸载函数；services/scheduler.py：4 个调度函数。
-# §5.50 第 4 条：可变模块状态（`global` 变量）不做导入式再导出——故 `_task_proc`/`_install_thread`
-# 这类状态只在所属模块内存在，`panel.py` 不再导出行（M1：旧的 `_task_proc` 再导出是恒 None 的快照，已删）。
 from panel_kit.services.accounts_state import (  # noqa: E402
     GAME_STATUS_TEXT, START_STATUS_TEXT, account_clear, account_relogin, account_state,
     active_start_profile_dir, authorize_game_click, character_names, clean_lines,
@@ -97,23 +87,15 @@ from panel_kit.services.accounts_state import (  # noqa: E402
     set_preferred_platform, switch_account,
     # 私有辅助：模块内以 `host.<name>` 调用，故必须在入口 globals 里（P-6）；测试也直接
     # 调 panel._write_game_state（tests/test_state_writeback_020_qa.py、test_diagnostics_contract_020.py）。
-    _copy_profile, _default_game_auth, _default_game_state, _game_auth_path,
-    _game_state_path, _profile_has_login, _profile_ignore, _relink_profile,
-    _write_game_auth, _write_game_state,
+    _profile_has_login, _write_game_state,
 )
 from panel_kit.services.backup import backup_config, backup_data, uninstall_all  # noqa: E402
 from panel_kit.services.scheduler import (  # noqa: E402
     load_schedule, scheduler_loop, scheduler_tick, scheduler_tick_locked,
 )
-# services/update.py：25 个更新函数；views/tasks.py：6 个任务 handler；views/update.py：7 个更新 handler。
-# 全部导入形态再导出（§5.48，禁 `def` 委托壳）；views 的 handler 由 http.py 的 host.resolve 分派。
 from panel_kit.services.update import (  # noqa: E402
-    _is_github_asset_url, _is_github_expanded_url, _is_github_release_url, _release_from_api,
-    _release_from_atom, _release_from_html, _release_info, _update_error_detail,
-    _update_failure_message, _update_request, _valid_release_tag, _version_key, channel_catalog_data,
-    check_client_update, check_update, client_release, download_client_update, gacha_overview,
-    github_update, latest_log, latest_run, list_workflows, overview_reading, panel_version,
-    weekly_status,
+    check_client_update, check_update, client_release, github_update, latest_log,
+    latest_run, panel_version,
 )
 from panel_kit.views.tasks import (  # noqa: E402
     get_api_live, get_api_run, get_api_tasks, get_api_tasks_diagnostics,
@@ -122,6 +104,28 @@ from panel_kit.views.tasks import (  # noqa: E402
 from panel_kit.views.update import (  # noqa: E402
     get_api_check_update, get_api_client_update_check, post_api_client_update_download,
     post_api_install_start, post_api_uninstall, post_api_upload_banner, post_api_update,
+)
+from panel_kit.views.accounts import (  # noqa: E402
+    get_api_account, get_api_accounts, get_api_characters, invalidate_qr, post_api_account_clear,
+    post_api_account_game_authorization, post_api_account_game_authorization_revoke,
+    post_api_account_game_clear, post_api_account_game_login,
+    post_api_account_game_preferred_platform, post_api_account_game_relogin,
+    post_api_account_prelogin, post_api_account_relogin, post_api_account_start_clear,
+    post_api_account_start_login, post_api_accounts_save, post_api_accounts_switch,
+)
+from panel_kit.views.settings import (  # noqa: E402
+    apply_values, get_api_backup, get_api_channels, get_api_config, get_api_form, get_api_network,
+    get_api_schedule, get_api_schema, get_api_settings, get_api_values, get_api_workflow,
+    get_api_workflows, get_scalar, get_value, parse_bool, post_api_backup, post_api_config,
+    post_api_form, post_api_network, post_api_schedule, post_api_settings,
+    post_api_settings_password, post_api_values, post_api_workflow_delete, post_api_workflow_new,
+    read_config_text, set_scalar,
+)
+from panel_kit.views.system import (  # noqa: E402
+    _debug_port, _ws_click, _ws_connect, _ws_recv, _ws_send, cdp_screenshot, collecting_active,
+    get_api_install_log, get_api_logs, get_api_status, get_assets_avatar_png, get_assets_mascot_webp,
+    get_assets_poses, get_healthz, get_index, get_login, get_logout, manual_nav_enabled,
+    post_api_nav_click, post_login, get_api_qrcode, get_api_qrcode_png,
 )
 
 APP_DEST = Path(os.environ.get("NARUTO_APP_DEST", Path(__file__).resolve().parent.parent))
@@ -135,9 +139,7 @@ def allow_lan():
     except Exception:
         return True
 
-
-# port 形态入口：浏览器直连 NAS LAN IP，必须默认绑 0.0.0.0（三月七壳同行为）；
-# 面板设置里显式关 LAN（network.json allow_lan=false）才回 127.0.0.1。
+# port 形态入口：默认绑 0.0.0.0；panel 设置显式关 LAN（network.json allow_lan=false）才回 127.0.0.1。
 BIND = os.environ.get("NARUTO_BIND") or ("0.0.0.0" if allow_lan() else "127.0.0.1")
 PASSWORD = os.environ.get("NARUTO_PANEL_PASSWORD", "")
 USERNAME = os.environ.get("NARUTO_PANEL_USER", "narutodaily")
@@ -166,7 +168,6 @@ COOKIE_NAME = "m7a_session"
 SETTINGS_FILE = DATA / "settings.json"
 PASSWORD_FILE = DATA / "panel_password"
 
-
 def ensure_initial_password():
     try:
         if PASSWORD_FILE.exists() and PASSWORD_FILE.read_text(encoding="utf-8").strip():
@@ -184,7 +185,6 @@ def ensure_initial_password():
     os.chmod(note, 0o600)
     append_log("[security] initial password generated, see initial_password.txt")
 
-
 def current_password():
     try:
         saved = PASSWORD_FILE.read_text(encoding="utf-8").strip()
@@ -201,10 +201,8 @@ def current_password():
             pass
     return PASSWORD
 
-
 def session_token():
     return hmac.new(current_password().encode("utf-8"), b"narutodaily-v1", hashlib.sha256).hexdigest()
-
 
 def load_settings():
     data = read_json(SETTINGS_FILE, {})
@@ -214,7 +212,6 @@ def load_settings():
     data.setdefault("channel", "stable")
     return data
 
-
 MAX_LOG_LINES = 500
 
 INDEX_MIRROR = {
@@ -223,9 +220,9 @@ INDEX_MIRROR = {
 }
 PYTHON_MIRROR = "https://registry.npmmirror.com/-/binary/python-build-standalone"
 TASK_NAME = {tid: name for tid, name, _ in TASKS}
-# 诊断任务（默认关、不进调度）：必须人工显式触发一次；不带标志时仍走原 fail-closed 路径。
+# 诊断任务（默认关、不进调度）：必须人工显式触发；不带标志走原 fail-closed 路径。
 DIAGNOSTIC_NAME = {tid: name for tid, name, _ in DIAGNOSTIC_TASKS}
-# 诊断任务在 runner 上走 game 分支 + 显式标志；普通任务一律不带标志。
+# 诊断任务在 runner 上走 game 分支 + 显式标志；普通任务不带标志。
 RUN_NAME = {**TASK_NAME, **DIAGNOSTIC_NAME}
 
 INSTANCE_TYPES = ["拟造花萼（金）", "拟造花萼（赤）", "凝滞虚影", "侵蚀隧洞", "饰品提取"]
@@ -250,12 +247,8 @@ TEAM_KEYS = [
 ]
 
 
-# ---------------------------------------------------------------- util
-
-
 def now_text():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
 
 def read_json(path, default):
     try:
@@ -263,24 +256,20 @@ def read_json(path, default):
     except Exception:
         return default
 
-
 def write_json(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
 
-
 def append_log(text):
     DATA.mkdir(parents=True, exist_ok=True)
     with INSTALL_LOG.open("a", encoding="utf-8") as handle:
         handle.write(text + "\n")
 
-
 def tail_lines(path, count):
     with path.open("r", encoding="utf-8", errors="replace") as handle:
         return list(deque(handle, maxlen=count))
-
 
 def fmt_ts(ts):
     try:
@@ -288,94 +277,16 @@ def fmt_ts(ts):
     except Exception:
         return ""
 
-
-
-def invalidate_qr():
-    """作废旧码（先删有效标记，再删码图）；返回是否确认失效。"""
-    ok = True
-    try:
-        QR_VALID.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        ok = False
-        try:
-            QR_VALID.write_bytes(b"")
-        except OSError:
-            pass
-    try:
-        QR_FILE.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        ok = False
-    try:
-        if QR_VALID.exists() or QR_VALID.is_symlink() or QR_FILE.exists() or QR_FILE.is_symlink():
-            ok = False
-    except OSError:
-        ok = False
-    return ok
-
-
-
-# ---------------------------------------------------------------- install
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ARM64_BROWSER_VERSIONS = ("158.0.8127.107", "153.0.8001.0")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- task
-
-
-
-
-
-
-
-
-
-
 
 GAME_PLATFORMS = ("ios_wechat", "android_wechat", "ios_qq", "android_qq")
 GAME_AUTH_CONSENT_VERSION = "game-login-v1"
 
-
-
-
-
 _WRITE_LOCK = threading.Lock()
 _REQUEST_LOG_PATH = DATA / "write_requests.json"
 
-# 幂等记录锁只保护 write_requests.json；真正的长动作按 action 串行，避免并发同 id 请求被卡住。
 _ACTION_LOCKS: dict[str, threading.Lock] = {}
 _ACTION_LOCKS_GUARD = threading.Lock()
-
 
 def _action_lock(action: str) -> threading.Lock:
     with _ACTION_LOCKS_GUARD:
@@ -385,21 +296,6 @@ def _action_lock(action: str) -> threading.Lock:
             _ACTION_LOCKS[action] = lock
         return lock
 
-
-
-
-
-def _json_body(body):
-    try:
-        data = json.loads(body or "{}")
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-
-
-
 def record_request_result(request_id, result, status=200):
     with _WRITE_LOCK:
         log = _request_log()
@@ -408,1279 +304,29 @@ def record_request_result(request_id, result, status=200):
             item.update({"state": "done", "status": status, "body": result})
             _save_request_log(log)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
-
-
 START_SESSION_PATH = DATA / "start_session_state.json"
-
-
-
-
 
 CHARACTER_NAMES = SRC / "assets/config/character_names.json" if SRC.is_dir() else None
 ACCOUNTS = DATA / "accounts"
 
-
-
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------- schedule
-
-
-
-
-
-# ---------------------------------------------------------------- config
-
-def read_config_text():
-    try:
-        return CONFIG.read_text(encoding="utf-8", errors="replace")
-    except Exception:
-        return ""
-
-
-def scalar_pattern(key):
-    return re.compile(r"^(" + re.escape(key) + r":)[ \t]*(.*)$", re.M)
-
-
-def get_scalar(text, key, default=None):
-    match = scalar_pattern(key).search(text)
-    if not match:
-        return default
-    raw = match.group(2).strip()
-    if raw and raw[0] in "\"'":
-        quote = raw[0]
-        end = raw.find(quote, 1)
-        return raw[1:end] if end > 0 else raw[1:]
-    return raw.split(" #", 1)[0].strip()
-
-
-def yaml_value(value):
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    return json.dumps(str(value), ensure_ascii=False)
-
-
-def set_scalar(text, key, value):
-    pattern = scalar_pattern(key)
-    replacement = yaml_value(value)
-    if pattern.search(text):
-        return pattern.sub(lambda m: "%s %s" % (m.group(1), replacement), text, count=1)
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text + "%s: %s\n" % (key, replacement)
-
-
-def parse_bool(value, default=False):
-    if value is None:
-        return default
-    return str(value).strip().lower() in ("true", "1", "yes", "on")
-
-
-def _key_line_index(lines, key):
-    for index, line in enumerate(lines):
-        if re.match(r"^" + re.escape(key) + r":", line):
-            return index
-    return -1
-
-
-def _block_end(lines, start):
-    last = start
-    index = start + 1
-    while index < len(lines):
-        line = lines[index]
-        if line.strip() == "":
-            probe = index + 1
-            while probe < len(lines) and lines[probe].strip() == "":
-                probe += 1
-            if probe < len(lines) and lines[probe].startswith((" ", "\t", "-")):
-                index = probe
-                continue
-            break
-        if line.startswith((" ", "\t", "-")):
-            last = index
-            index += 1
-            continue
-        break
-    return last + 1
-
-
-def get_team(text, key):
-    lines = text.splitlines()
-    index = _key_line_index(lines, key)
-    if index < 0:
-        return []
-    rest = lines[index][lines[index].find(":") + 1:]
-    inline = rest.split("#", 1)[0].strip()
-    value = None
-    if inline and inline not in ("[]", "null", "~"):
-        try:
-            value = __import__("ast").literal_eval(inline)
-        except Exception:
-            return []
-    else:
-        end = _block_end(lines, index)
-        block = [line.strip() for line in lines[index + 1:end] if line.strip()]
-        parsed = []
-        cursor = 0
-        while cursor < len(block):
-            item = block[cursor]
-            if not item.startswith("- "):
-                cursor += 1
-                continue
-            content = item[2:].strip()
-            if content.startswith("- "):
-                name = content[2:].strip()
-                count = 0
-                if cursor + 1 < len(block) and re.match(r"^- -?\d+$", block[cursor + 1]):
-                    try:
-                        count = int(block[cursor + 1][2:].strip())
-                    except Exception:
-                        count = 0
-                    cursor += 1
-                parsed.append([name, count])
-            else:
-                try:
-                    v = __import__("ast").literal_eval(content)
-                    if isinstance(v, (list, tuple)) and len(v) >= 2:
-                        parsed.append([str(v[0]), int(v[1]) if isinstance(v[1], int) else 0])
-                except Exception:
-                    pass
-            cursor += 1
-        value = parsed
-    if not isinstance(value, list):
-        return []
-    result = []
-    for item in value:
-        if isinstance(item, (list, tuple)) and len(item) >= 2:
-            result.append([str(item[0]), int(item[1]) if isinstance(item[1], int) else 0])
-    return result
-
-
-def set_team(text, key, team):
-    cleaned = []
-    for item in team[:4]:
-        name = str(item[0]).strip() if item else ""
-        count = int(item[1]) if len(item) > 1 and str(item[1]).strip() not in ("", "-") else 0
-        if name:
-            cleaned.append([name, count])
-    lines = text.splitlines()
-    index = _key_line_index(lines, key)
-    new_block = ["  - " + repr(item) for item in cleaned] or ["  []"]
-    if index < 0:
-        lines.append(key + ":")
-        lines.extend(new_block)
-        return "\n".join(lines) + "\n"
-    head = lines[index]
-    colon = head.find(":")
-    comment = ""
-    rest = head[colon + 1:]
-    if "#" in rest:
-        comment = "  " + rest[rest.find("#"):].strip()
-    lines[index:_block_end(lines, index)] = [head[:colon + 1] + comment] + new_block
-    return "\n".join(lines) + "\n"
-
-
-def config_form():
-    text = read_config_text()
-    scalars = {}
-    for field in FORM_FIELDS:
-        if field["type"] == "bool":
-            scalars[field["key"]] = parse_bool(get_scalar(text, field["key"]))
-        else:
-            scalars[field["key"]] = get_scalar(text, field["key"], "")
-    teams = {key: get_team(text, key) for key, _ in TEAM_KEYS}
-    return {"scalars": scalars, "teams": teams}
-
-
-
 SCHEMA_RUNTIME = DATA / "schema.json"
 SCHEMA_FILE = SCHEMA_RUNTIME if SCHEMA_RUNTIME.exists() else PANEL_DIR / "schema.json"
-_schema_cache = None
-
-
-def schema_file():
-    return SCHEMA_RUNTIME if SCHEMA_RUNTIME.exists() else SCHEMA_FILE
-
-
-def regenerate_schema():
-    gen = PANEL_DIR / "gen_schema_runtime.py"
-    if not gen.exists():
-        return False
-    env = build_env({"NARUTO_SRC": str(SRC), "NARUTO_SCHEMA_OUT": str(SCHEMA_RUNTIME)})
-    subprocess.run([str(py_exe()), str(gen)], cwd=str(PANEL_DIR), env=env, timeout=180,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    global _schema_cache
-    _schema_cache = read_json(SCHEMA_RUNTIME, _schema_cache or {"pages": []})
-    return True
-
-
-def load_schema():
-    global _schema_cache
-    if _schema_cache is None:
-        _schema_cache = read_json(schema_file(), {"pages": []})
-    return _schema_cache
-
-
-def schema_types():
-    types = {}
-    for page in load_schema().get("pages", []):
-        for group in page.get("groups", []):
-            for field in group.get("fields", []):
-                types[field["key"]] = field["type"]
-    return types
-
-
-def get_block_value(text, key):
-    lines = text.splitlines()
-    index = _key_line_index(lines, key)
-    if index < 0:
-        return None
-    inline = lines[index][lines[index].find(":") + 1:].split("#", 1)[0].strip()
-    if inline and inline not in ("[]", "{}", "null", "~"):
-        try:
-            return __import__("ast").literal_eval(inline)
-        except Exception:
-            return inline
-    end = _block_end(lines, index)
-    block = "\n".join(lines[index + 1:end]).strip()
-    if not block:
-        return None
-    try:
-        return __import__("ast").literal_eval(block)
-    except Exception:
-        return None
-
-
-def get_value(text, key, ftype):
-    if "." in key:
-        base, sub = key.split(".", 1)
-        obj = get_block_value(text, base)
-        return obj.get(sub, "") if isinstance(obj, dict) else ""
-    if ftype == "team":
-        return get_team(text, key)
-    if ftype == "kv_select":
-        try:
-            import yaml
-            data = yaml.safe_load(text) or {}
-            value = data.get(key)
-            return value if isinstance(value, dict) else None
-        except Exception:
-            return None
-    if ftype in ("power_plan", "kv", "kv_number", "friend_list", "team_list", "template", "channels"):
-        return get_block_value(text, key)
-    raw = get_scalar(text, key)
-    if ftype == "switch":
-        return parse_bool(raw)
-    if ftype == "number":
-        try:
-            return int(raw)
-        except Exception:
-            try:
-                return float(raw)
-            except Exception:
-                return 0
-    return raw if raw is not None else ""
-
-
-def set_json_value(text, key, value):
-    payload = json.dumps(value, ensure_ascii=False)
-    lines = text.splitlines()
-    index = _key_line_index(lines, key)
-    if index >= 0:
-        end = _block_end(lines, index)
-        lines[index:end] = ["%s: %s" % (key, payload)]
-        return "\n".join(lines) + "\n"
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text + "%s: %s\n" % (key, payload)
-
-
-def set_value(text, key, ftype, value):
-    if "." in key:
-        base, sub = key.split(".", 1)
-        obj = get_block_value(text, base)
-        if not isinstance(obj, dict):
-            obj = {}
-        obj[sub] = value
-        return set_json_value(text, base, obj)
-    if ftype == "team":
-        return set_team(text, key, value if isinstance(value, list) else [])
-    if ftype in ("power_plan", "kv", "kv_number", "friend_list", "team_list", "template", "channels", "kv_select"):
-        return set_json_value(text, key, value)
-    if ftype == "switch":
-        return set_scalar(text, key, bool(value))
-    if ftype == "number":
-        try:
-            return set_scalar(text, key, int(value))
-        except Exception:
-            return set_scalar(text, key, value)
-    return set_scalar(text, key, "" if value is None else str(value))
-
-
-def apply_values(payload):
-    text = read_config_text()
-    if not text:
-        return False, "config.yaml 还没生成"
-    types = schema_types()
-    values = payload.get("values") or {}
-    for key, value in values.items():
-        ftype = types.get(key)
-        if not ftype:
-            continue
-        text = set_value(text, key, ftype, value)
-    backup_config()
-    try:
-        import yaml
-        yaml.safe_load(text)
-    except ImportError:
-        pass
-    except Exception as exc:
-        return False, "配置格式校验失败：%s" % exc
-    tmp = CONFIG.with_name(CONFIG.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, CONFIG)
-    return True, None
-
-
-def apply_config_form(payload):
-    text = read_config_text()
-    if not text:
-        return False, "config.yaml 还没生成"
-    scalars = payload.get("scalars") or {}
-    for field in FORM_FIELDS:
-        key = field["key"]
-        if key not in scalars:
-            continue
-        value = scalars[key]
-        if field["type"] == "bool":
-            text = set_scalar(text, key, bool(value))
-        elif field["type"] == "select":
-            if value not in field["options"]:
-                return False, "无效选项：%s" % key
-            text = set_scalar(text, key, value)
-        else:
-            text = set_scalar(text, key, str(value))
-    teams = payload.get("teams") or {}
-    valid = {key for key, _ in TEAM_KEYS}
-    for key, team in teams.items():
-        if key in valid and isinstance(team, list):
-            text = set_team(text, key, team)
-    backup_config()
-    tmp = CONFIG.with_name(CONFIG.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, CONFIG)
-    return True, None
-
-
-def _read_exact(sock, count):
-    buf = b""
-    while len(buf) < count:
-        chunk = sock.recv(count - len(buf))
-        if not chunk:
-            raise ConnectionError("websocket closed")
-        buf += chunk
-    return buf
-
-
-def _ws_connect(host, port, path):
-    sock = socket.create_connection((host, port), timeout=5)
-    key = base64.b64encode(os.urandom(16)).decode()
-    request = (
-        "GET %s HTTP/1.1\r\nHost: %s:%s\r\nUpgrade: websocket\r\n"
-        "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
-    ) % (path, host, port, key)
-    sock.sendall(request.encode())
-    response = b""
-    while b"\r\n\r\n" not in response:
-        chunk = sock.recv(4096)
-        if not chunk:
-            raise ConnectionError("handshake failed")
-        response += chunk
-    return sock
-
-
-def _ws_send(sock, text):
-    data = text.encode()
-    header = bytearray([0x81])
-    mask = os.urandom(4)
-    length = len(data)
-    if length < 126:
-        header.append(0x80 | length)
-    elif length < 65536:
-        header.append(0x80 | 126)
-        header += struct.pack(">H", length)
-    else:
-        header.append(0x80 | 127)
-        header += struct.pack(">Q", length)
-    header += mask
-    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-    sock.sendall(bytes(header) + masked)
-
-
-def _ws_recv(sock):
-    payload = b""
-    while True:
-        head = _read_exact(sock, 2)
-        fin = head[0] & 0x80
-        opcode = head[0] & 0x0F
-        masked = head[1] & 0x80
-        length = head[1] & 0x7F
-        if length == 126:
-            length = struct.unpack(">H", _read_exact(sock, 2))[0]
-        elif length == 127:
-            length = struct.unpack(">Q", _read_exact(sock, 8))[0]
-        mask = _read_exact(sock, 4) if masked else None
-        data = _read_exact(sock, length)
-        if mask:
-            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-        if opcode == 0x8:
-            raise ConnectionError("closed")
-        if opcode == 0x9:
-            continue
-        payload += data
-        if fin:
-            return payload
-
-
-def _debug_port():
-    proc = Path("/proc")
-    if not proc.is_dir():
-        return None
-    for pid_dir in proc.iterdir():
-        if not pid_dir.name.isdigit():
-            continue
-        try:
-            raw = (pid_dir / "cmdline").read_bytes().decode("utf-8", "replace")
-        except Exception:
-            continue
-        if "naruto" not in raw:
-            continue
-        for arg in raw.split("\0"):
-            if arg.startswith("--remote-debugging-port="):
-                try:
-                    return int(arg.split("=", 1)[1])
-                except ValueError:
-                    return None
-    return None
-
-
-def manual_nav_enabled() -> bool:
-    """采集辅助·人工导航开关：默认关闭，仅采集期开启。
-
-    开启方式（二取一）：
-    - config.yaml 顶层键 `manual_nav: true`；
-    - 环境变量 `NARUTO_MANUAL_NAV=1`（面板进程 env）。
-    普通运行默认不可用；未开启时 /api/nav/click 一律 403。
-    """
-    if os.environ.get("NARUTO_MANUAL_NAV") == "1":
-        return True
-    try:
-        raw = CONFIG.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    import re as _re
-
-    for line in raw.splitlines():
-        m = _re.match(r"^\s*manual_nav\s*:\s*(true|yes|1)\s*(#.*)?$", line.strip())
-        if m:
-            return True
-    return False
-
-
-def _nav_audit(x: int, y: int, result: str) -> None:
-    """0.1.19：人工导航审计——每次 /api/nav/click 都写一行（含失败分支），只记坐标/结果。
-
-    0.1.15 只在成功转发时写审计，403/400/503/502 全不留痕（故障无现场可查）。
-    本函数各出口都调用：result=ok / 403_manual_nav_off / 400_bad_args /
-    503_no_cdp / 502_no_target。红线：只记 ts、x、y、result（参数解析失败 x/y=-1），
-    不记页面内容、URL、二维码值、账号密码（沿用不记码值纪律）。
-    """
-    LOGS.mkdir(parents=True, exist_ok=True)
-    with CDP_INPUT_LOG.open("a", encoding="utf-8") as fh:
-        fh.write("manual_click ts=%s x=%d y=%d source=manual result=%s\n" % (
-            now_text(), int(x), int(y), result))
-
-
-def collecting_active() -> bool:
-    """0.1.17 采集互斥：DATA/collecting.lock 存在且 pid 存活 → 采集中。"""
-    lock = DATA / "collecting.lock"
-    if not lock.is_file():
-        return False
-    try:
-        payload = json.loads(lock.read_text(encoding="utf-8"))
-        pid = int(payload.get("pid") or 0)
-    except (OSError, ValueError, TypeError):
-        return False
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)  # 探活：进程存在才认采集中（残留锁不拦）
-    except OSError:
-        return False
-    return True
-
-
-def _ws_click(port: int, x: int, y: int) -> bool:
-    """经 CDP 把一次鼠标点击转发到 start.qq.com 目标页（人工导航采集辅助）。
-
-    只认 start.qq.com 的 page target（与 /api/live 同口径，防截/点错页）；
-    mousePressed + mouseReleased 一次显式动作；不自动补点/连点。
-    """
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/json" % port, timeout=3) as resp:
-            pages = json.loads(resp.read())
-    except Exception:
-        return False
-    target = None
-    for page in pages:
-        if page.get("type") != "page" or not page.get("webSocketDebuggerUrl"):
-            continue
-        if "start.qq.com" in (page.get("url") or ""):
-            target = page["webSocketDebuggerUrl"]
-            break
-    if not target:
-        return False
-    parsed = urlparse(target)
-    sock = None
-    try:
-        sock = _ws_connect(parsed.hostname, parsed.port, parsed.path)
-        params = {"type": "mousePressed", "x": int(x), "y": int(y), "button": "left", "clickCount": 1}
-        _ws_send(sock, json.dumps({"id": 1, "method": "Input.dispatchMouseEvent", "params": params}))
-        for _ in range(10):
-            message = json.loads(_ws_recv(sock))
-            if message.get("id") == 1:
-                break
-        params2 = {"type": "mouseReleased", "x": int(x), "y": int(y), "button": "left", "clickCount": 1}
-        _ws_send(sock, json.dumps({"id": 2, "method": "Input.dispatchMouseEvent", "params": params2}))
-        for _ in range(10):
-            message = json.loads(_ws_recv(sock))
-            if message.get("id") == 2:
-                break
-        return True
-    except Exception:
-        return False
-    finally:
-        if sock:
-            try:
-                sock.close()
-            except Exception:
-                pass
-
-
-def cdp_screenshot():
-    port = _debug_port()
-    if not port:
-        return None
-    try:
-        with urllib.request.urlopen("http://127.0.0.1:%d/json" % port, timeout=3) as resp:
-            pages = json.loads(resp.read())
-    except Exception:
-        return None
-    target = None
-    pages_info = []
-    for page in pages:
-        if page.get("type") != "page" or not page.get("webSocketDebuggerUrl"):
-            continue
-        url = page.get("url") or ""
-        pages_info.append(url)
-        # 0.1.14：只截 START 云游戏页（start.qq.com），绝不截 Chromium 新标签页/其他页面
-        if "start.qq.com" in url:
-            target = page["webSocketDebuggerUrl"]
-            break
-    append_log("[live] CDP targets=%d 命中=%s（只认 start.qq.com）" % (
-        len(pages_info), "yes" if target else "no"))
-    if not target:
-        return None
-    parsed = urlparse(target)
-    sock = None
-    try:
-        sock = _ws_connect(parsed.hostname, parsed.port, parsed.path)
-        _ws_send(sock, json.dumps({"id": 1, "method": "Page.captureScreenshot",
-                                   "params": {"format": "jpeg", "quality": 60}}))
-        for _ in range(20):
-            message = json.loads(_ws_recv(sock))
-            if message.get("id") == 1:
-                data = (message.get("result") or {}).get("data")
-                return base64.b64decode(data) if data else None
-    except Exception:
-        return None
-    finally:
-        if sock:
-            try:
-                sock.close()
-            except Exception:
-                pass
-    return None
-
-
-
-
 
 ENGINE_REPO = "xfengyin/m7a-naruto-fnos"  # 火影二次开发仓：引擎/FPK 均随本仓发版（基座 Nosafari/March7thAssistant-fnos 仅作版权归属）
 FPK_ASSET_NAME = "com.naruto.daily.fpk"
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 FPK_REPO = ENGINE_REPO  # 本仓发版 FPK（基座版权归属见 LICENSE）
-
-
-
-
-
 
 WORKFLOWS = DATA / "workflows"
 
-
-
-
-
-
-# ---------------------------------------------------------------- http
-
 TEMPLATES = PANEL_DIR / "templates"
-
-
-# ---------------------------------------------------------------- GET 分派（阶段 3b / 清单 §2.4）
-# 分发表 `_GET_ROUTES` / `_GET_NON_DISPATCH` 与 `_match_get` 已搬到 `panel_kit/http.py`（再导出见文件头）。
-
-def get_healthz(page, path):
-    page.send_text(200, "ok")
-    return
-
-def get_login(page, path):
-    page.send_text(200, render_template("login.html", error=""), "text/html; charset=utf-8")
-    return
-
-def get_index(page, path):
-    html = render_template(
-        "index.html",
-        tasks=json.dumps(TASKS, ensure_ascii=False),
-        fields=json.dumps(FORM_FIELDS, ensure_ascii=False),
-        teams=json.dumps(TEAM_KEYS, ensure_ascii=False),
-    )
-    page.send_text(200, html, "text/html; charset=utf-8")
-    return
-
-def get_assets_avatar_png(page, path):
-    file = PANEL_DIR / "assets" / "avatar.png"
-    if file.is_file():
-        page.send_bytes(200, file.read_bytes(), "image/png")
-    else:
-        page.send_text(404, "not found")
-    return
-
-def get_assets_mascot_webp(page, path):
-    file = PANEL_DIR / "assets" / "mascot.webp"
-    if file.is_file():
-        page.send_bytes(200, file.read_bytes(), "image/webp")
-    else:
-        page.send_text(404, "not found")
-    return
-
-def get_assets_poses(page, path):
-    name = path.rsplit("/", 1)[-1]
-    if re.match(r"^[a-z_]+\.webp$", name):
-        file = PANEL_DIR / "assets" / "poses" / name
-        if file.is_file():
-            page.send_bytes(200, file.read_bytes(), "image/webp")
-            return
-    page.send_text(404, "not found")
-    return
-
-def get_api_status(page, path):
-    state = stale_install_check()
-    config_text = read_config_text()
-    overview = {
-        "power": overview_reading(config_text, "overview_power"),
-        "daily": overview_reading(config_text, "overview_daily_activity"),
-    }
-    page.send_json(200, {
-        "installed": installed(),
-        "install": state,
-        "task": task_snapshot(),
-        "overview": overview,
-        "weekly": weekly_status(config_text),
-        "data_dir": str(DATA),
-        "mirror": load_settings().get("mirror", MIRROR),
-        "channel": load_settings().get("channel", "stable"),
-        "source_label": state.get("source_label"),
-        "password_set": bool(current_password()),
-        "auth_enabled": bool(current_password()),
-        "panel_version": panel_version(),
-        "arch": platform.machine(),
-        "collecting": collecting_active(),
-        "source_version": (latest_run() or {}).get("version") or state.get("source_version") or "",
-    })
-    return
-
-def get_api_settings(page, path):
-    page.send_json(200, {
-        "mirror": load_settings().get("mirror", MIRROR),
-        "channel": load_settings().get("channel", "stable"),
-        "password_set": bool(current_password()),
-    })
-    return
-
-def get_api_schema(page, path):
-    page.send_json(200, load_schema())
-    return
-
-def get_api_account(page, path):
-    page.send_json(200, account_state())
-    return
-
-def get_api_characters(page, path):
-    page.send_json(200, character_names())
-    return
-
-def get_api_accounts(page, path):
-    page.send_json(200, {"accounts": list_accounts()})
-    return
-
-def get_api_backup(page, path):
-    ok, result = backup_data()
-    if ok:
-        page.send_json(200, {"ok": True, "path": result})
-    else:
-        page.send_text(500, result)
-    return
-
-def get_api_network(page, path):
-    page.send_json(200, {"allow_lan": allow_lan()})
-    return
-
-def get_api_channels(page, path):
-    page.send_json(200, channel_catalog_data())
-    return
-
-def get_api_workflows(page, path):
-    page.send_json(200, {"workflows": list_workflows()})
-    return
-
-def get_api_workflow(page, path):
-    name = (parse_qs(urlparse(page.path).query).get("name") or [""])[0]
-    target = WORKFLOWS / (name + ".json")
-    if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
-        page.send_json(200, json.loads(target.read_text(encoding="utf-8")))
-    else:
-        page.send_text(404, "not found")
-    return
-
-def get_api_values(page, path):
-    text = read_config_text()
-    types = schema_types()
-    values = {key: get_value(text, key, ftype) for key, ftype in types.items()}
-    page.send_json(200, values)
-    return
-
-def get_api_install_log(page, path):
-    query = parse_qs(urlparse(page.path).query)
-    try:
-        count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
-    except ValueError:
-        count = 200
-    if INSTALL_LOG.is_file():
-        page.send_text(200, "".join(clean_lines(INSTALL_LOG, count)))
-    else:
-        page.send_text(200, "")
-    return
-
-def get_api_logs(page, path):
-    query = parse_qs(urlparse(page.path).query)
-    try:
-        count = max(1, min(MAX_LOG_LINES, int(query.get("n", ["200"])[0])))
-    except ValueError:
-        count = 200
-    log_path = latest_log()
-    if not log_path:
-        page.send_text(200, "", headers={"X-Log-File": ""})
-        return
-    try:
-        lines = clean_lines(log_path, count)
-    except Exception as exc:
-        page.send_text(500, "读取日志失败：%s" % exc)
-        return
-    page.send_text(200, "".join(lines).lstrip("\ufeff"), headers={"X-Log-File": log_path.name})
-    return
-
-def get_api_qrcode(page, path):
-    qr = qr_display_path()
-    if qr is not None:
-        try:
-            info = qr.stat()
-        except OSError:
-            qr = None
-    if qr is not None:
-        page.send_json(200, {"exists": True, "mtime": int(info.st_mtime), "mtime_text": fmt_ts(info.st_mtime)})
-    else:
-        page.send_json(200, {"exists": False})
-    return
-
-def get_api_qrcode_png(page, path):
-    qr = qr_display_path()
-    if qr is not None:
-        try:
-            data = qr.read_bytes()
-        except OSError:
-            data = None
-        if data is not None:
-            page.send_bytes(200, data, "image/png")
-            return
-    page.send_text(404, "not found")
-    return
-
-def get_api_config(page, path):
-    if not CONFIG.is_file():
-        page.send_text(404, "config.yaml 还没生成")
-        return
-    page.send_text(200, read_config_text())
-    return
-
-def get_api_form(page, path):
-    page.send_json(200, config_form())
-    return
-
-def get_api_schedule(page, path):
-    page.send_json(200, load_schedule())
-    return
-
-def get_logout(page, path):
-    page.redirect("/login", cookie="%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" % COOKIE_NAME)
-    return
-
-# ---------------------------------------------------------------- POST 分派（阶段 3b / 清单 §2.4）
-# 分发表 `_POST_ROUTES` / `_POST_BY_PATH` 已搬到 `panel_kit/http.py`（再导出见文件头），此处只留处理函数。
-
-def post_login(page, path, _body):
-    body = page.read_body(8192) or ""
-    password = (parse_qs(body).get("password") or [""])[0]
-    expected = current_password()
-    if not expected:
-        page.redirect("/")
-        return
-    if hmac.compare_digest(password, expected):
-        cookie = "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" % (COOKIE_NAME, session_token())
-        page.redirect("/?t=" + session_token(), cookie=cookie)
-    else:
-        page.send_text(401, render_template("login.html", error="密码不正确"), "text/html; charset=utf-8")
-    return
-
-def post_api_nav_click(page, path, body):
-    if not manual_nav_enabled():
-        _nav_audit(-1, -1, "403_manual_nav_off")
-        page.send_json(403, {"ok": False, "error": "manual_nav 未开启（采集辅助默认关闭）"})
-        return
-    try:
-        payload = json.loads(body or "{}")
-        x = int(payload["x"])
-        y = int(payload["y"])
-    except (ValueError, KeyError, TypeError):
-        _nav_audit(-1, -1, "400_bad_args")
-        page.send_json(400, {"ok": False, "error": "参数非法：需要 {x, y} 整数像素坐标"})
-        return
-    if x < 0 or y < 0:
-        _nav_audit(x, y, "400_bad_args")
-        page.send_json(400, {"ok": False, "error": "参数非法：坐标不能为负"})
-        return
-    # 截图原始像素 → 游戏页 CSS 坐标：截图即整页 viewport（DPR=1），
-    # 图片 naturalWidth 与游戏视口一致时坐标直接透传（前端已按比例换算）。
-    port = _debug_port()
-    if not port:
-        _nav_audit(x, y, "503_no_cdp")
-        page.send_json(503, {"ok": False, "error": "未找到引擎浏览器（CDP 端口）"})
-        return
-    if not _ws_click(port, x, y):
-        _nav_audit(x, y, "502_no_target")
-        page.send_json(502, {"ok": False, "error": "未找到 start.qq.com 页面或转发失败"})
-        return
-    _nav_audit(x, y, "ok")
-    page.send_json(200, {"ok": True, "x": x, "y": y})
-    return
-
-def post_api_backup(page, path, body):
-    ok, result = backup_data()
-    if ok:
-        page.send_json(200, {"ok": True, "path": result})
-    else:
-        page.send_text(500, result)
-    return
-
-def post_api_network(page, path, body):
-    try:
-        data = json.loads(body or "{}")
-        allow = bool(data.get("allow_lan", True))
-        (DATA / "network.json").write_text(json.dumps({"allow_lan": allow}, ensure_ascii=False), encoding="utf-8")
-        page.send_json(200, {"ok": True, "allow_lan": allow, "restart": True})
-    except Exception as exc:
-        page.send_text(500, "保存失败：%s" % exc)
-    return
-
-def post_api_workflow_new(page, path, body):
-    try:
-        payload = json.loads(body or "{}")
-    except Exception:
-        payload = {}
-    name = str(payload.get("name") or "").strip()
-    if not re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name):
-        page.send_json(400, {"error": "invalid name"})
-        return
-    WORKFLOWS.mkdir(parents=True, exist_ok=True)
-    target = WORKFLOWS / (name + ".json")
-    if target.exists():
-        page.send_json(409, {"error": "exists"})
-        return
-    target.write_text(json.dumps({"name": name, "steps": []}, ensure_ascii=False, indent=2), encoding="utf-8")
-    page.send_json(200, {"ok": True, "name": name})
-    return
-
-def post_api_workflow_delete(page, path, body):
-    try:
-        payload = json.loads(body or "{}")
-    except Exception:
-        payload = {}
-    name = str(payload.get("name") or "").strip()
-    target = WORKFLOWS / (name + ".json")
-    if re.fullmatch(r"[\w\u4e00-\u9fff-]{1,40}", name) and target.is_file():
-        target.unlink()
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_json(404, {"error": "not found"})
-    return
-
-def post_api_account_relogin(page, path, body):
-    ok, error = account_relogin()
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_account_start_login(page, path, body):
-    payload = _json_body(body)
-    mode = str(payload.get("mode") or "login")
-    if mode not in ("login", "relogin"):
-        page.send_json(400, {"ok": False, "error": "invalid_mode"})
-        return
-
-    def _do_start():
-        with _action_lock("start_login"):
-            ok, error = account_relogin() if mode == "relogin" else prelogin()
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("start_login", payload.get("request_id"),
-                                    {"mode": mode}, _do_start)
-    page.send_json(status, result)
-    return
-
-def post_api_account_start_clear(page, path, body):
-    payload = _json_body(body)
-
-    def _do_clear():
-        with _action_lock("start_clear"):
-            ok, error = account_clear()
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("start_clear", payload.get("request_id"), {}, _do_clear)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_preferred_platform(page, path, body):
-    payload = _json_body(body)
-    platform = str(payload.get("platform") or "")
-
-    def _do_platform():
-        with _action_lock("game_preferred_platform"):
-            ok, error = set_preferred_platform(platform)
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("game_preferred_platform", payload.get("request_id"),
-                                    {"platform": platform}, _do_platform)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_authorization(page, path, body):
-    data = _json_body(body)
-    agree = data.get("agree_protocol") is True
-
-    def _do_authorize():
-        with _action_lock("game_authorize"):
-            ok, error = authorize_game_click(data.get("platform"), data.get("agree_protocol"))
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("game_authorize", data.get("request_id"),
-                                    {"platform": data.get("platform"),
-                                     "agree_protocol": agree}, _do_authorize)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_authorization_revoke(page, path, body):
-    payload = _json_body(body)
-
-    def _do_revoke():
-        with _action_lock("game_revoke"):
-            revoke_game_click()
-        return 200, {"ok": True}
-
-    status, result = run_idempotent("game_revoke", payload.get("request_id"), {}, _do_revoke)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_login(page, path, body):
-    payload = _json_body(body)
-
-    def _do_game_login():
-        with _action_lock("game_login"):
-            if task_snapshot().get("status") == "running":
-                return 409, {"ok": False, "error": "task_running"}
-            if not _profile_has_login():
-                return 409, {"ok": False, "error": "start_login_required"}
-            ok, error = start_task("game")
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("game_login", payload.get("request_id"), {},
-                                    _do_game_login)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_relogin(page, path, body):
-    payload = _json_body(body)
-
-    def _do_game_relogin():
-        with _action_lock("game_relogin"):
-            stop_task()
-            state = load_game_state()
-            state.update({
-                "authenticated": False,
-                "next_entry_requires_reverify": False,
-                "checked_at": None,
-                "main_screen_confirmed_by": None,
-                "reason": "relogin_requested",
-            })
-            _write_game_state(state)
-            ok, error = start_task("game")
-        return (200, {"ok": True}) if ok else (400, {"ok": False, "error": error})
-
-    status, result = run_idempotent("game_relogin", payload.get("request_id"), {},
-                                    _do_game_relogin)
-    page.send_json(status, result)
-    return
-
-def post_api_account_game_clear(page, path, body):
-    payload = _json_body(body)
-
-    def _do_game_clear():
-        with _action_lock("game_clear"):
-            stop_task()
-            ok, error = clear_game_login_state()
-        if ok:
-            return 200, {"ok": True, "next_entry_requires_reverify": True}
-        return 400, {"ok": False, "error": error}
-
-    status, result = run_idempotent("game_clear", payload.get("request_id"), {},
-                                    _do_game_clear)
-    page.send_json(status, result)
-    return
-
-def post_api_account_prelogin(page, path, body):
-    ok, error = prelogin()
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_accounts_save(page, path, body):
-    try:
-        name = str((json.loads(body or "{}") or {}).get("name") or "")
-    except Exception:
-        name = ""
-    ok, error = save_account(name)
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_accounts_switch(page, path, body):
-    try:
-        name = str((json.loads(body or "{}") or {}).get("name") or "")
-    except Exception:
-        name = ""
-    ok, error = switch_account(name)
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_account_clear(page, path, body):
-    ok, error = account_clear()
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_schedule(page, path, body):
-    try:
-        schedule = json.loads(body or "[]")
-    except Exception:
-        page.send_text(400, "计划格式不正确")
-        return
-    if not isinstance(schedule, list):
-        page.send_text(400, "计划格式不正确")
-        return
-    cleaned = []
-    for job in schedule[:20]:
-        if not isinstance(job, dict):
-            continue
-        when = str(job.get("time") or "")
-        if not re.match(r"^\d{2}:\d{2}$", when):
-            continue
-        if job.get("task") not in TASK_NAME:
-            continue
-        cleaned.append({"time": when, "task": job["task"], "enabled": bool(job.get("enabled", True))})
-    write_json(SCHEDULE, cleaned)
-    page.send_json(200, {"ok": True, "schedule": cleaned})
-    return
-
-def post_api_values(page, path, body):
-    try:
-        payload = json.loads(body or "{}")
-    except Exception:
-        page.send_text(400, "格式不正确")
-        return
-    ok, error = apply_values(payload or {})
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_form(page, path, body):
-    try:
-        payload = json.loads(body or "{}")
-    except Exception:
-        page.send_text(400, "表单格式不正确")
-        return
-    ok, error = apply_config_form(payload or {})
-    if ok:
-        page.send_json(200, {"ok": True})
-    else:
-        page.send_text(400, error)
-    return
-
-def post_api_config(page, path, body):
-    if not body or not body.strip():
-        page.send_text(400, "内容为空")
-        return
-    try:
-        backup_config()
-        tmp = CONFIG.with_name(CONFIG.name + ".tmp")
-        tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, CONFIG)
-        page.send_json(200, {"ok": True})
-    except Exception as exc:
-        page.send_text(500, "保存失败：%s" % exc)
-    return
-
-def post_api_settings(page, path, body):
-    try:
-        data = json.loads(body or "{}")
-    except Exception:
-        page.send_text(400, "格式不正确")
-        return
-    settings = load_settings()
-    if "mirror" in data:
-        if data["mirror"] not in INDEX_MIRROR:
-            page.send_text(400, "无效的下载源")
-            return
-        settings["mirror"] = data["mirror"]
-    if "channel" in data:
-        if data["channel"] not in ("stable", "beta"):
-            page.send_text(400, "无效的更新通道")
-            return
-        settings["channel"] = data["channel"]
-    write_json(SETTINGS_FILE, settings)
-    page.send_json(200, {"ok": True})
-    return
-
-def post_api_settings_password(page, path, body):
-    try:
-        data = json.loads(body or "{}")
-    except Exception:
-        page.send_text(400, "格式不正确")
-        return
-    old = str(data.get("old") or "")
-    new = str(data.get("new") or "")
-    if not hmac.compare_digest(old, current_password()):
-        page.send_text(400, "原密码不正确")
-        return
-    try:
-        if new == "":
-            PASSWORD_FILE.unlink(missing_ok=True)
-            page.send_json(200, {"ok": True, "disabled": True})
-            return
-        if len(new) < 4:
-            page.send_text(400, "新密码至少 4 位")
-            return
-        PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
-        PASSWORD_FILE.write_text(new, encoding="utf-8")
-        os.chmod(PASSWORD_FILE, 0o600)
-    except Exception as exc:
-        page.send_text(500, "保存失败：%s" % exc)
-        return
-    page.send_json(200, {"ok": True})
-    return
-
-# ---- HTTP 层（阶段 3b / 清单 §2.4）：`Handler`、`_match_get`、`MAX_BODY` 与四张分发表常量
-# 已搬到 `panel_kit/http.py`；本模块仍在文件头 `from panel_kit.http import …` 再导出（导入形态，非委托壳）。
-
 
 # ---- host 桥（阶段 3a / §5.34 第 1 条）：把本模块命名空间交给兄弟模块晚绑定读取 ----
 # 传 globals()（字典）而不是 sys.modules[__name__]：按路径 exec_module 的加载方式不会注册
 # sys.modules，取 sys.modules[__name__] 会 KeyError（18 个测试文件即是这种加载方式）。
 panel_kit.bind_host(globals())
-
 
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
@@ -1694,7 +340,6 @@ def main():
     server.daemon_threads = True
     print("naruto daily panel listening on :%d, data=%s" % (PORT, DATA), flush=True)
     server.serve_forever()
-
 
 if __name__ == "__main__":
     main()
