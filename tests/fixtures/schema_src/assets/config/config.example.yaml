@@ -1,0 +1,29 @@
+# 合成 config.example（schema 生成器等价性夹具）
+log_level: INFO          # 日志级别
+browser_type: integrated  # 浏览器类型
+browser_scale_factor: 1.0
+refresh_hour: 4
+script_path: "run.bat"
+instance_names: {}
+notify_level: all
+ui_theme: auto
+ui_language: zh_CN
+ocr_gpu_acceleration: auto
+scheduled_tasks: []
+control_backend: none
+borrow_enable: true
+after_finish: None
+echo_of_war_enable: true
+echo_of_war_start_day_of_week: 1
+api_token: ""
+panel_port: 18765
+state_a: 0
+external_key: 1
+instance_names.历战余响: {}
+instance_names.不存在: {}
+custom_list: []
+debug_switch: true
+build_target_scheme: instance
+
+# 可选值："RunScript"、"Loop"
+state_b: 1

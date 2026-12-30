@@ -268,96 +268,117 @@ def short_help(comment):
     return text[:88]
 
 
-def build():
-    pages_meta = parse_pages()
-    rows = parse_settings()
-    config, comments = parse_config()
-    pages = OrderedDict()
-    skipped = 0
-    for row in rows:
-        if row["role"] == "state" or not row["keys"]:
-            skipped += 1
-            continue
-        kept = [k for k in row["keys"] if k not in DROP and k not in VERIFY and k not in row.get("state_keys", [])]
-        for key in kept:
-            page_id = row["page"]
-            if page_id not in pages_meta:
-                continue
-            meta = pages_meta[page_id]
-            page = pages.setdefault(page_id, {
-                "id": page_id, "name": meta["name"], "kind": meta["kind"],
-                "task_group": meta.get("task_group", ""), "groups": OrderedDict()
-            })
-            group_title = dict(meta["groups"]).get(row["section"], row["section"])
-            group = page["groups"].setdefault(row["section"], {"id": row["section"], "title": group_title, "fields": []})
-            default = config.get(key)
-            comment = comments.get(key, "")
-            value_type = "string"
-            if key == "instance_names":
-                ftype = "kv_select"
-                options = []
-                field_choices = {name: list(values.keys()) for name, values in INSTANCES.items()}
-            elif key.startswith("instance_names."):
-                sub = key.split(".", 1)[1]
-                ftype = "select"
-                options = [{"label": name, "value": name} for name in INSTANCES.get(sub, {}).keys()]
-                field_choices = None
-            elif key in CHOICES and key != "browser_scale_factor":
-                ftype = "select"
-                raw = CHOICES[key]
-                options = [{"label": label, "value": value} for value, label in raw.items()]
-                field_choices = None
-                if all(isinstance(v, bool) for v in raw):
-                    value_type = "bool"
-                elif all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw):
-                    value_type = "number"
-            elif key in OPTION_OVERRIDES:
-                ftype = "select"
-                options = [{"label": label, "value": value} for label, value in OPTION_OVERRIDES[key]]
-                field_choices = None
-                raw_values = [value for _, value in OPTION_OVERRIDES[key]]
-                if raw_values and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_values):
-                    value_type = "number"
-            else:
-                ftype, options = infer_type(key, default, comment, extract_options(comment))
-                options = [{"label": item, "value": item} for item in options] if options else []
-                field_choices = None
-            if ftype == "complex":
-                skipped += 1
-                continue
-            if key in OPTION_ALLOW and options:
-                allowed = {str(item) for item in OPTION_ALLOW[key]}
-                filtered = [o for o in options if str(o.get("value", "")) in allowed]
-                if filtered:
-                    options = filtered
-            if key == "script_path":
-                default = ""
-            if key == "ui_theme" and options:
-                labels = {"auto": "跟随系统", "light": "三月", "dark": "长夜", "evernight": "长夜（解锁）"}
-                options = [{"label": labels.get(str(o.get("value")), o.get("label")), "value": o.get("value")} for o in options]
-            if key in LOCKED:
-                skipped += 1
-                continue
-            if len(kept) == 1:
-                label = row["title"]
-            else:
-                sub = re.split(r"。", comment)[0].strip() if comment else ""
-                sub = re.sub(r"^[^，。]{0,10}(设置|配置)\s*", "", sub)
-                label = (row["title"] + " · " + sub) if sub and len(sub) <= 26 else row["title"]
-            label = LABEL_OVERRIDES.get(key, label)
-            visible = VISIBILITY.get(key)
-            group["fields"].append({
-                "key": key,
-                "label": label,
-                "type": ftype,
-                "options": options,
-                "default": default if isinstance(default, (str, int, float, bool)) else None,
-                "help": HELP_OVERRIDES.get(key, short_help(comment)),
-                "visible_if": ({"key": visible[0], "equals": visible[1]} if visible else None),
-                "value_type": value_type,
-                "choices": field_choices,
-            })
+def _ensure_group(pages, pages_meta, row):
+    """原 build() 内层「页/组 setdefault」逐字搬入；page 不在 pages_meta 时返回 None（= continue）。"""
+    page_id = row["page"]
+    if page_id not in pages_meta:
+        return None
+    meta = pages_meta[page_id]
+    page = pages.setdefault(page_id, {
+        "id": page_id, "name": meta["name"], "kind": meta["kind"],
+        "task_group": meta.get("task_group", ""), "groups": OrderedDict()
+    })
+    group_title = dict(meta["groups"]).get(row["section"], row["section"])
+    return page["groups"].setdefault(row["section"], {"id": row["section"], "title": group_title, "fields": []})
 
+
+def _kv_spec():
+    """`instance_names`：kv_select + 全部副本的 choices 映射。"""
+    return "kv_select", [], {name: list(values.keys()) for name, values in INSTANCES.items()}, "string"
+
+
+def _instance_sub_spec(key):
+    """`instance_names.<副本>`：select + 该副本的可选名。"""
+    sub = key.split(".", 1)[1]
+    return "select", [{"label": name, "value": name} for name in INSTANCES.get(sub, {}).keys()], None, "string"
+
+
+def _choices_spec(key):
+    """CHOICES 命中：select + 由取值形态推 value_type（全 bool → bool / 全数字 → number）。"""
+    raw = CHOICES[key]
+    options = [{"label": label, "value": value} for value, label in raw.items()]
+    value_type = "string"
+    if all(isinstance(v, bool) for v in raw):
+        value_type = "bool"
+    elif all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw):
+        value_type = "number"
+    return "select", options, None, value_type
+
+
+def _override_spec(key):
+    """OPTION_OVERRIDES 命中：select + 数值型 → number。"""
+    options = [{"label": label, "value": value} for label, value in OPTION_OVERRIDES[key]]
+    raw_values = [value for _, value in OPTION_OVERRIDES[key]]
+    value_type = "string"
+    if raw_values and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_values):
+        value_type = "number"
+    return "select", options, None, value_type
+
+
+def _field_spec(key, default, comment):
+    """原 build() 的字段类型 if/elif 链逐字搬入（分派到上面四个助手），返回 (ftype, options, field_choices, value_type)。"""
+    if key == "instance_names":
+        return _kv_spec()
+    if key.startswith("instance_names."):
+        return _instance_sub_spec(key)
+    if key in CHOICES and key != "browser_scale_factor":
+        return _choices_spec(key)
+    if key in OPTION_OVERRIDES:
+        return _override_spec(key)
+    ftype, options = infer_type(key, default, comment, extract_options(comment))
+    options = [{"label": item, "value": item} for item in options] if options else []
+    return ftype, options, None, "string"
+
+
+def _kept_keys(row):
+    """原 build() 的 `kept` 过滤逐字搬入。"""
+    return [k for k in row["keys"] if k not in DROP and k not in VERIFY and k not in row.get("state_keys", [])]
+
+
+def _apply_overrides(key, options, default):
+    """原 build() 的 OPTION_ALLOW / script_path / ui_theme 三段逐字搬入。"""
+    if key in OPTION_ALLOW and options:
+        allowed = {str(item) for item in OPTION_ALLOW[key]}
+        filtered = [o for o in options if str(o.get("value", "")) in allowed]
+        if filtered:
+            options = filtered
+    if key == "script_path":
+        default = ""
+    if key == "ui_theme" and options:
+        labels = {"auto": "跟随系统", "light": "三月", "dark": "长夜", "evernight": "长夜（解锁）"}
+        options = [{"label": labels.get(str(o.get("value")), o.get("label")), "value": o.get("value")} for o in options]
+    return options, default
+
+
+def _field_label(key, row, kept, comment):
+    """原 build() 的 label 计算逐字搬入（len(kept)==1 / 副标题 / LABEL_OVERRIDES）。"""
+    if len(kept) == 1:
+        label = row["title"]
+    else:
+        sub = re.split(r"。", comment)[0].strip() if comment else ""
+        sub = re.sub(r"^[^，。]{0,10}(设置|配置)\s*", "", sub)
+        label = (row["title"] + " · " + sub) if sub and len(sub) <= 26 else row["title"]
+    return LABEL_OVERRIDES.get(key, label)
+
+
+def _append_field(group, key, row, kept, comment, default, ftype, options, field_choices, value_type):
+    """原 build() 的 group["fields"].append 逐字搬入。"""
+    visible = VISIBILITY.get(key)
+    group["fields"].append({
+        "key": key,
+        "label": _field_label(key, row, kept, comment),
+        "type": ftype,
+        "options": options,
+        "default": default if isinstance(default, (str, int, float, bool)) else None,
+        "help": HELP_OVERRIDES.get(key, short_help(comment)),
+        "visible_if": ({"key": visible[0], "equals": visible[1]} if visible else None),
+        "value_type": value_type,
+        "choices": field_choices,
+    })
+
+
+def _assemble_result(pages):
+    """原 build() 的 result 组装 + echo 页追加实例组逐字搬入。"""
     result = []
     for page in pages.values():
         groups = [g for g in page["groups"].values() if g["fields"]]
@@ -365,7 +386,6 @@ def build():
             continue
         result.append({"id": page["id"], "name": page["name"], "kind": page["kind"],
                        "task_group": page.get("task_group", ""), "groups": groups})
-
     for page in result:
         if page["id"] == "echo":
             page["groups"].append({
@@ -377,7 +397,37 @@ def build():
                     "help": "与清体力里的历战余响副本是同一个设置",
                 }],
             })
+    return result
 
+
+def build():
+    pages_meta = parse_pages()
+    rows = parse_settings()
+    config, comments = parse_config()
+    pages = OrderedDict()
+    skipped = 0
+    for row in rows:
+        if row["role"] == "state" or not row["keys"]:
+            skipped += 1
+            continue
+        kept = _kept_keys(row)
+        for key in kept:
+            group = _ensure_group(pages, pages_meta, row)
+            if group is None:
+                continue
+            default = config.get(key)
+            comment = comments.get(key, "")
+            ftype, options, field_choices, value_type = _field_spec(key, default, comment)
+            if ftype == "complex":
+                skipped += 1
+                continue
+            options, default = _apply_overrides(key, options, default)
+            if key in LOCKED:
+                skipped += 1
+                continue
+            _append_field(group, key, row, kept, comment, default, ftype, options, field_choices, value_type)
+
+    result = _assemble_result(pages)
     OUT.write_text(json.dumps({"pages": result}, ensure_ascii=False, indent=1), encoding="utf-8")
     fields = sum(len(g["fields"]) for p in result for g in p["groups"])
     print("pages:", len(result), "fields:", fields, "skipped:", skipped)
