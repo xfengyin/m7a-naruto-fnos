@@ -7,7 +7,7 @@
   },
   "key": "kind|file|func（不含行号：行号随无关改动漂移）",
   "backend": "builtin-ast",
-  "count": 38,
+  "count": 36,
   "violations": [
     {
       "kind": "cc",
@@ -163,14 +163,6 @@
     },
     {
       "kind": "cc",
-      "file": "app/panel/gen_schema_runtime.py",
-      "func": "build",
-      "line": 271,
-      "value": 60,
-      "limit": 15
-    },
-    {
-      "kind": "cc",
       "file": "app/panel/panel_kit/services/backup.py",
       "func": "uninstall_all",
       "line": 32,
@@ -303,14 +295,6 @@
       "func": "main",
       "line": 149,
       "value": 348,
-      "limit": 80
-    },
-    {
-      "kind": "func-lines",
-      "file": "app/panel/gen_schema_runtime.py",
-      "func": "build",
-      "line": 271,
-      "value": 115,
       "limit": 80
     }
   ]

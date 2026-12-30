@@ -231,8 +231,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pytest
-        run: pip install pytest
+      - name: Install pytest + pyyaml（pyyaml：panel 分片会收集 schema 生成器等价守卫）
+        run: pip install pytest pyyaml
       - name: Install pytest-cov（仅覆盖率开启时）
         if: env.COVERAGE_ON == 'true'
         run: |
