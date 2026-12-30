@@ -107,6 +107,8 @@ jobs:
           python-version: "3.12"
       - name: 面板静态/残留词检查
         run: python scripts/check_panel_static.py --self-test
+      - name: 前端产物预算
+        run: python scripts/check_frontend_budget.py --self-test
 
   build-fpk:
     name: Build FPK (L0 壳包)

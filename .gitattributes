@@ -1,0 +1,7 @@
+# 阶段 4（前端拆分）起：app/panel/static/** 的产物会被服务端按字节拼进 GET / 响应体。
+# 强制 LF：Windows 侧 checkout 若引入 CRLF，每行会多 1 字节，直接破坏「GET / 逐字节相同」
+# （check_panel_static.py 的 G-3 与 check_frontend_budget.py 都会拦，但这里从 commit 层先防一次）。
+app/panel/static/** text eol=lf
+
+# 模板同理：index.html 的字节数被 GET / 快照钉死，CRLF 会让整个响应体膨胀。
+app/panel/templates/** text eol=lf
