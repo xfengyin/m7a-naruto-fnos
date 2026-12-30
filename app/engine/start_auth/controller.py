@@ -28,6 +28,102 @@ from engine.start_auth.session_state import (build_session_snapshot, marker_payl
                                            session_status)
 
 
+# ---------------------------------------------------------------- QR 裁剪探测分段（PR-5-3）
+# 说明：StartCloudController 不继承 LoginGate，而是用 `LoginGate.method(self, …)` 委托；
+# 因此段与段之间**不能**用 `self._x()` 互相调用（那个 self 上没有这些方法）。
+# 这五段一律收 `ctl` 作为第一位参数，内部只通过 `ctl.<原有方法>` 与 `ctl.driver` 交互。
+def _qr_probe_frames(ctl, probe):
+    """原 `for depth in range(2)` 段：返回早期状态（blocked/pending/ambiguous）或 None 表示继续。"""
+    for depth in range(2):
+        frame = ctl.driver.execute_script(ctl.QR_FRAME_JS)
+        if frame == "security_check":
+            ctl.login_block = frame
+            return "blocked"
+        if frame == "pending":
+            if not depth:
+                return "pending"
+            break
+        if frame == "ambiguous":
+            return "ambiguous"
+        if not isinstance(frame, list) or len(frame) != 5 or frame[0] is None:
+            raise ValueError
+        probe["frames"].append(frame)
+        probe["saw"] = True
+        ctl.driver.switch_to.frame(frame[0])
+        if not ctl._safe_page("oauth_security_probe_failed", oauth=True):
+            return "blocked"
+    return None
+
+def _qr_probe_element(ctl, probe, security_only):
+    """原 QR_ELEMENT_JS 判定 + 分派：返回 (早期状态 or None, 顶层 rect 或帧内换算后的 coords)。"""
+    value = ctl.driver.execute_script(ctl.QR_ELEMENT_JS)
+    if value == "security_check":
+        ctl.login_block = value
+        return "blocked", None
+    if value == "qr_expired":
+        # 0.1.28：已知过期层 → 不是未知遮挡、不是安全验证；不写 login_block。
+        return "qr_expired", None
+    if value in ("pending", "ambiguous"):
+        return value, None
+    rect = ctl._qr_rect(value)
+    if not ctl._safe_page("oauth_security_probe_failed", oauth=True) or security_only or not rect:
+        return "ok", None
+    return _qr_clip_in_frames(ctl, probe, rect)
+
+def _qr_clip_in_frames(ctl, probe, rect):
+    """原 `for index, (target, dx, dy, fw, fh) in enumerate(reversed(frames))` 段。"""
+    frames = probe["frames"]
+    x, y, w, h = rect
+    for index, (target, dx, dy, fw, fh) in enumerate(reversed(frames)):
+        moved = offset_into_frame((x, y, w, h), dx, dy, fw, fh)
+        if moved is None:
+            raise ValueError
+        x, y, w, h = moved
+        if len(frames) == 2 and index == 0:
+            probe["failure"] = "oauth_frame_failed"
+            ctl.driver.switch_to.parent_frame()
+            if not ctl._safe_page("oauth_security_probe_failed", oauth=True):
+                return "blocked", None
+            hit = ctl.driver.execute_script(ctl.QR_CLIP_JS, target, x, y, w, h, True)
+            if hit == "security_check":
+                ctl.login_block = hit
+                return "blocked", None
+            if hit != [x, y, w, h]:
+                return "ambiguous", None
+    return None, (x, y, w, h)
+
+def _qr_release_frames(ctl, probe):
+    """原 finally 段：回到顶层、非阻断时记住 dialog root；切换失败仍转 oauth_frame_failed。"""
+    frames = probe["frames"]
+    if not frames:
+        return
+    try:
+        ctl.driver.switch_to.default_content()
+    except Exception:
+        ctl.login_block = ctl.login_block or "oauth_frame_failed"
+        raise
+    if not ctl.login_block:
+        ctl._remember_dialog_root(frames[0][0])
+
+def _qr_confirm_clip(ctl, probe, coords):
+    """原 finally 之后的收口：顶层安全页 → 顶层 clip 命中 → 有效性判定。"""
+    if not ctl._safe_page("login_probe_failed"):
+        return "blocked", None, probe["saw"]
+    probe["failure"] = "qr_probe_failed"
+    x, y, w, h = coords
+    value = ctl.driver.execute_script(ctl.QR_CLIP_JS, probe["frames"][0][0], x, y, w, h, False)
+    if value == "security_check":
+        ctl.login_block = value
+        return "blocked", None, probe["saw"]
+    try:
+        valid = bool(ctl._qr_rect(value)) and value[2:] == [w, h]
+    except ValueError:
+        valid = False
+    if not valid:
+        return "ambiguous", None, probe["saw"]
+    return "ok", value, probe["saw"]
+
+
 class LoginGate:
     """登录闸：持有登录组状态，方法名与签名与基线 StartCloudController 一致。"""
 
@@ -491,87 +587,37 @@ class LoginGate:
     def _qr_clip_attempt(self, *, security_only=False):
         """一次二维码区域探测：返回 (state, clip, saw_oauth)。
 
-        state ∈ ok / blocked / pending / ambiguous；异常仍按既有固定原因写 login_block。
+        state ∈ ok / blocked / pending / ambiguous / qr_expired；异常仍按既有固定原因写 login_block。
+
+        PR-5-3（阶段 5）纯结构拆分：原 84 行 / cc 37 按**出口逐条映射**切成 5 段，
+        16 个 return 与 1 个 break 的语义逐条保持（早期出口一律 `(state, None, saw)`，
+        只有最终成功是 `(state, value, saw)`）：
+          `_qr_probe_frames`   for depth in range(2) 的帧探测（含 depth=1 的 break）
+          `_qr_probe_element`  QR_ELEMENT_JS 五态判定 + 帧内 clip 分派
+          `_qr_clip_in_frames` rect 偏移换算 + 两帧场景的内层命中自检
+          `_qr_release_frames` finally 段（default_content / _remember_dialog_root / 转 oauth_frame_failed）
+          `_qr_confirm_clip`   finally 之后的收口（顶层安全页 → 顶层 clip → 有效性）
+        `probe` 是三键工作包（failure / saw / frames）：`failure` 跨段传递「当前失败原因」，
+        供最外层 except 原样使用 —— 这是原实现 `failure` 局部变量的等价替代。
         """
-        failure = 'oauth_frame_failed'
-        saw = False
-        frames = []
+        probe = {"failure": "oauth_frame_failed", "saw": False, "frames": []}
+        coords = None
         try:
             try:
-                for depth in range(2):
-                    frame = self.driver.execute_script(self.QR_FRAME_JS)
-                    if frame == 'security_check':
-                        self.login_block = frame
-                        return 'blocked', None, saw
-                    if frame == 'pending':
-                        if not depth:
-                            return 'pending', None, saw
-                        break
-                    if frame == 'ambiguous':
-                        return 'ambiguous', None, saw
-                    if not isinstance(frame, list) or len(frame) != 5 or frame[0] is None:
-                        raise ValueError
-                    frames.append(frame)
-                    saw = True
-                    self.driver.switch_to.frame(frame[0])
-                    if not self._safe_page('oauth_security_probe_failed', oauth=True):
-                        return 'blocked', None, saw
-                failure = 'qr_probe_failed'
-                value = self.driver.execute_script(self.QR_ELEMENT_JS)
-                if value == 'security_check':
-                    self.login_block = value
-                    return 'blocked', None, saw
-                if value == 'qr_expired':
-                    # 0.1.28：已知过期层 → 不是未知遮挡、不是安全验证；不写 login_block。
-                    return 'qr_expired', None, saw
-                if value in ('pending', 'ambiguous'):
-                    return value, None, saw
-                rect = self._qr_rect(value)
-                if not self._safe_page('oauth_security_probe_failed', oauth=True) or security_only or not rect:
-                    return 'ok', None, saw
-                x, y, w, h = rect
-                for index, (target, dx, dy, fw, fh) in enumerate(reversed(frames)):
-                    moved = offset_into_frame((x, y, w, h), dx, dy, fw, fh)
-                    if moved is None:
-                        raise ValueError
-                    x, y, w, h = moved
-                    if len(frames) == 2 and index == 0:
-                        failure = 'oauth_frame_failed'
-                        self.driver.switch_to.parent_frame()
-                        if not self._safe_page('oauth_security_probe_failed', oauth=True):
-                            return 'blocked', None, saw
-                        hit = self.driver.execute_script(self.QR_CLIP_JS, target, x, y, w, h, True)
-                        if hit == 'security_check':
-                            self.login_block = hit
-                            return 'blocked', None, saw
-                        if hit != [x, y, w, h]:
-                            return 'ambiguous', None, saw
+                state = _qr_probe_frames(self, probe)
+                if state is not None:
+                    return state, None, probe["saw"]
+                probe["failure"] = "qr_probe_failed"
+                state, coords = _qr_probe_element(self, probe, security_only)
+                if state is not None:
+                    return state, None, probe["saw"]
             finally:
-                if frames:
-                    try:
-                        self.driver.switch_to.default_content()
-                    except Exception:
-                        self.login_block = self.login_block or 'oauth_frame_failed'
-                        raise
-                    if not self.login_block:
-                        self._remember_dialog_root(frames[0][0])
-            if not self._safe_page('login_probe_failed'):
-                return 'blocked', None, saw
-            failure = 'qr_probe_failed'
-            value = self.driver.execute_script(self.QR_CLIP_JS, frames[0][0], x, y, w, h, False)
-            if value == 'security_check':
-                self.login_block = value
-                return 'blocked', None, saw
-            try:
-                valid = bool(self._qr_rect(value)) and value[2:] == [w, h]
-            except ValueError:
-                valid = False
-            if not valid:
-                return 'ambiguous', None, saw
-            return 'ok', value, saw
+                _qr_release_frames(self, probe)
+            return _qr_confirm_clip(self, probe, coords)
         except Exception:
-            self.login_block = self.login_block or failure
-            return 'blocked', None, saw
+            self.login_block = self.login_block or probe["failure"]
+            return "blocked", None, probe["saw"]
+
     def _login_ready_for_action(self) -> bool:
         """启动前放行：严格登录态；仅当唯一残留为已知登录弹层时先按既有规则关闭。
 

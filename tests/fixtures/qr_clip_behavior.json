@@ -1,0 +1,180 @@
+[
+ {
+  "case": "frame_security",
+  "state": "blocked",
+  "clip": null,
+  "saw": false,
+  "block": "security_check"
+ },
+ {
+  "case": "frame_pending_d0",
+  "state": "pending",
+  "clip": null,
+  "saw": false,
+  "block": null
+ },
+ {
+  "case": "frame_pending_d1",
+  "state": "ok",
+  "clip": [
+   10,
+   20,
+   87,
+   87
+  ],
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "frame_ambiguous",
+  "state": "ambiguous",
+  "clip": null,
+  "saw": false,
+  "block": null
+ },
+ {
+  "case": "frame_malformed",
+  "state": "blocked",
+  "clip": null,
+  "saw": false,
+  "block": "oauth_frame_failed"
+ },
+ {
+  "case": "frame_short",
+  "state": "blocked",
+  "clip": null,
+  "saw": false,
+  "block": "oauth_frame_failed"
+ },
+ {
+  "case": "frame_not_list",
+  "state": "blocked",
+  "clip": null,
+  "saw": false,
+  "block": "oauth_frame_failed"
+ },
+ {
+  "case": "frame_safe_fail",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "element_security",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "security_check"
+ },
+ {
+  "case": "element_expired",
+  "state": "qr_expired",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "element_pending",
+  "state": "pending",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "element_ambiguous",
+  "state": "ambiguous",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "post_rect_safe_fail",
+  "state": "ok",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "security_only",
+  "state": "ok",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "rect_bad",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "qr_probe_failed"
+ },
+ {
+  "case": "two_frames_offset_fail",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "qr_probe_failed"
+ },
+ {
+  "case": "two_frames_hit_security",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "security_check"
+ },
+ {
+  "case": "two_frames_hit_mismatch",
+  "state": "ambiguous",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "clip_security",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "security_check"
+ },
+ {
+  "case": "clip_invalid",
+  "state": "ambiguous",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "clip_ok",
+  "state": "ok",
+  "clip": [
+   10,
+   20,
+   87,
+   87
+  ],
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "switch_raises",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": "oauth_frame_failed"
+ },
+ {
+  "case": "login_probe_fail",
+  "state": "blocked",
+  "clip": null,
+  "saw": true,
+  "block": null
+ },
+ {
+  "case": "no_frames",
+  "state": "pending",
+  "clip": null,
+  "saw": false,
+  "block": null
+ }
+]
