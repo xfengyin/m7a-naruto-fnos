@@ -14,13 +14,18 @@ node 可用性：GitHub Actions ubuntu-latest 预装 node（本机 node v24 亦�
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "app" / "panel" / "templates" / "index.html"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import freeze_kit as fk  # noqa: E402
 
 BEGIN = "/* ===== nav-pure:begin ===== */"
 END = "/* ===== nav-pure:end ===== */"
@@ -33,14 +38,34 @@ def _require_node() -> str:
     return exe
 
 
-def _index_html() -> str:
-    return INDEX.read_text(encoding="utf-8")
+_RENDERED: dict[str, str] = {}
+
+def _index_html(tmp_path: Path) -> str:
+    """GET / 的响应体 —— 走**真实渲染路径**（与 views/system.py:get_index 同一条 render_template 调用）。
+
+    阶段 4 · 4-1 改定位（§5.58 第 6 条，架构师已签）：原实现直接读 `templates/index.html`。
+    4-2/4-3 把 JS/CSS 拆到 `static/` 之后 index.html 只剩骨架，直接读文件就找不到 nav-pure 块了。
+    改为调用与 `get_index` 完全相同的 `render_template(...)`：渲染结果即 `GET /` 响应体 ——
+    拆分前 = 文件原文（与改动前逐字节相同），拆分后 = 骨架 + 片段拼装结果，**本函数此后无需再改**。
+    """
+    key = str(tmp_path)
+    if key in _RENDERED:
+        return _RENDERED[key]
+    panel = fk.load_panel(tmp_path / "idx_render")
+    html = panel.render_template(
+        "index.html",
+        tasks=json.dumps(panel.TASKS, ensure_ascii=False),
+        fields=json.dumps(panel.FORM_FIELDS, ensure_ascii=False),
+        teams=json.dumps(panel.TEAM_KEYS, ensure_ascii=False),
+    )
+    _RENDERED[key] = html
+    return html
 
 
-def _pure_block() -> str:
-    html = _index_html()
+def _pure_block(tmp_path: Path) -> str:
+    html = _index_html(tmp_path)
     m = re.search(re.escape(BEGIN) + r"\n(.*?)" + re.escape(END), html, re.S)
-    assert m, "index.html 缺失 nav-pure 标记块（前后标记必须完整）"
+    assert m, "GET / 响应体缺失 nav-pure 标记块（前后标记必须完整）"
     return m.group(1)
 
 
@@ -48,7 +73,7 @@ def _node_run(tmp_path: Path, assertions: str) -> None:
     """把 nav-pure 纯函数块 + 断言代码交给 node 执行（CI 无浏览器）。"""
     exe = _require_node()
     prog = tmp_path / "nav-pure-test.mjs"
-    prog.write_text(_pure_block() + "\n" + assertions, encoding="utf-8")
+    prog.write_text(_pure_block(tmp_path) + "\n" + assertions, encoding="utf-8")
     r = subprocess.run([exe, str(prog)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, "node 断言失败:\n" + r.stdout + r.stderr
 
@@ -70,7 +95,7 @@ for (const st of ['success', 'failed', 'finished', 'stopped']) {
 console.log('collecting-keeps-polling: OK');
 """)
     # 源码断言：loadRunning 必须用 s.collecting 驱动轮询决策，并把运行页标注成采集进行中
-    html = _index_html()
+    html = _index_html(tmp_path)
     assert "const collecting = !!s.collecting;" in html, "loadRunning 必须读取 /api/status.collecting"
     assert "navPollDecision(t.status, collecting)" in html, "轮询决策必须走 navPollDecision"
     assert "锚点采集进行中（画面持续刷新）" in html, "采集期运行页必须标注「采集进行中」"
@@ -102,15 +127,15 @@ if (liveImgPointToPixel(500, 180, r1, 0, 0) !== null) throw new Error('naturalWi
 console.log('letterbox-conversion: OK');
 """)
     # 源码断言：点击处理必须调用 letterbox 校正函数并忽略黑边
-    html = _index_html()
+    html = _index_html(tmp_path)
     assert "liveImgPointToPixel(e.clientX, e.clientY, rect, img.naturalWidth, img.naturalHeight)" in html, \
         "点击换算必须走 letterbox 校正函数"
     assert "点在画面外（letterbox 黑边），未转发" in html, "黑边点击必须提示且不转发"
 
 
-def test_click_image_forwards_directly_no_frontend_gate() -> None:
+def test_click_image_forwards_directly_no_frontend_gate(tmp_path: Path) -> None:
     """「点击图片即转发」：前端二次开关已移除，点击 live-img 直接 POST /api/nav/click。"""
-    html = _index_html()
+    html = _index_html(tmp_path)
     # 1) 旧的开关/存储门禁必须消失（注释里的历史说明除外）
     assert 'id="nav-toggle"' not in html, "前端二次开关 #nav-toggle 必须移除"
     assert "localStorage.getItem('nav_manual')" not in html, "nav_manual localStorage 门禁必须移除"
