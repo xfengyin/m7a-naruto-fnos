@@ -85,6 +85,9 @@ jobs:
       - name: 覆盖率分组文件与 app/ 目录同步（gen_coverage_groups.py --check）
         if: matrix.python-version == '3.12'
         run: python scripts/gen_coverage_groups.py --check
+      - name: 桩名清单同步（gen_stub_names.py --check，0.6 冻结契约）
+        if: matrix.python-version == '3.12'
+        run: python scripts/gen_stub_names.py --check
       - name: 锚点汇总（各门禁 PASS 行的 文件:行 → ci-artifacts/gate-anchors.json）
         if: matrix.python-version == '3.12'
         run: python scripts/summarize_gate_anchors.py --out ci-artifacts/gate-anchors.json
