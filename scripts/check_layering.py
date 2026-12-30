@@ -272,7 +272,8 @@ def _resolve_relative(pkg: str, level: int, module: str | None) -> str | None:
     return base or None
 
 
-def import_targets(py: Path, app: Path | None = None) -> list[tuple[str, ast.AST]]:
+def import_targets(py: Path, app: Path | None = None,
+                   tree: ast.AST | None = None) -> list[tuple[str, ast.AST]]:
     """该文件的 engine 内部 import 目标（模块限定名 + 节点，用于报告行号）。
 
     F1（§5.27 第 2 条）：对 ImportFrom 记录「模块名 + alias 展开名」——
@@ -286,7 +287,11 @@ def import_targets(py: Path, app: Path | None = None) -> list[tuple[str, ast.AST
     app = app or APP
     pkg = _package_of(py, app)
     out: list[tuple[str, ast.AST]] = []
-    for n in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+    # 性能（§5.53 第 3 条）：调用方可在一次 findings() 内传入已解析的 AST，避免同一文件重复 parse。
+    # 不传时行为与优化前完全一致。
+    if tree is None:
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+    for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom):
             if n.level == 0:
                 if not (n.module and n.module.startswith("engine")):
@@ -332,35 +337,59 @@ def findings(root: Path) -> list[str]:
     out: list[str] = []
     app = root / "app"
 
+    # 性能（§5.53 第 3 条，只改内部数据获取方式，判据/文案/行号一概不动）：
+    # 原实现对同一批文件做 5 次 `sorted(app.rglob("*.py"))` 全树遍历，并在每条规则里重复
+    # `ast.parse`（同一文件 10+ 次）。这里遍历一次、每个文件只 parse 一次，结果复用。
+    # 缓存是**每次 findings() 调用内局部**的（不跨调用），所以自测各负控的临时树互不影响。
+    all_py = sorted(app.rglob("*.py"))
+    _tree_cache: dict[Path, ast.AST] = {}
+
+    def tree_of(py: Path) -> ast.AST:
+        cached = _tree_cache.get(py)
+        if cached is None:
+            cached = ast.parse(py.read_text(encoding="utf-8"))
+            _tree_cache[py] = cached
+        return cached
+
+    # 同上：L-1..L-7 各自都要该文件的 import 目标（同一文件原被计算 5 遍），这里按文件复用。
+    _targets_cache: dict[Path, list[tuple[str, ast.AST]]] = {}
+
+    def targets_of(py: Path) -> list[tuple[str, ast.AST]]:
+        cached = _targets_cache.get(py)
+        if cached is None:
+            cached = import_targets(py, app, tree=tree_of(py))   # 关键字形式，避免与调用点混淆
+            _targets_cache[py] = cached
+        return cached
+
     # L-1 / L-2：browser 层零引擎依赖
     for name in ("engine.browser", "engine.browser.page"):
-        for py in sorted(app.rglob("*.py")):
+        for py in all_py:
             if module_of(py, app) != name:
                 continue
-            for tgt, node in import_targets(py, app):
+            for tgt, node in targets_of(py):
                 out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 {tgt}（L1 协议层须零引擎依赖）")
 
     # L-3 / L-4：闸门层全体不得依赖门面（否则循环导入）。
     # §5.32 第 3 条：目标由 _LAYERS 经 layer_of 派生，不再手写元组，
     # 新增 L3 模块（如 enter_game.launch / back_nav）自动纳入。
-    for py in sorted(app.rglob("*.py")):
+    for py in all_py:
         name = module_of(py, app)
         if layer_of(name) != 3:
             continue
-        for tgt, node in import_targets(py, app):
+        for tgt, node in targets_of(py):
             if tgt == "engine.start_cloud":
                 out.append(f"{rel(root, py)}:{node.lineno}: {name} 反向依赖 engine.start_cloud（会成环）")
 
     # L-5：纯函数层不得依赖门面/闸门
-    for py in sorted(app.rglob("*.py")):
+    for py in all_py:
         if module_of(py, app) not in PURE_LAYER:
             continue
-        for tgt, node in import_targets(py, app):
+        for tgt, node in targets_of(py):
             if tgt in ("engine.start_cloud", "engine.start_auth.controller"):
                 out.append(f"{rel(root, py)}:{node.lineno}: 纯函数层 {module_of(py, app)} 依赖 {tgt}（应为叶子）")
 
     # L-6：不得跨 ≥2 层向上依赖
-    for py in sorted(app.rglob("*.py")):
+    for py in all_py:
         src_mod = module_of(py, app)
         # F3：engine/__init__.py（模块名恰为 "engine"）纳入扫描，豁免走显式白名单
         if src_mod != "engine" and not src_mod.startswith("engine."):
@@ -368,7 +397,7 @@ def findings(root: Path) -> list[str]:
         la = layer_of(src_mod)
         if la is None:
             continue
-        for tgt, node in import_targets(py, app):
+        for tgt, node in targets_of(py):
             if src_mod == "engine" and tgt in _ENGINE_INIT_EXEMPT:
                 continue
             lb = layer_of(tgt)
@@ -378,31 +407,31 @@ def findings(root: Path) -> list[str]:
                 out.append(f"{rel(root, py)}:{node.lineno}: {src_mod}(L{la}) 跨层依赖 {tgt}(L{lb})")
 
     # L-7：面板不得 import 闸门实现
-    for py in sorted((app / "panel").rglob("*.py")):
-        for tgt, node in import_targets(py, app):
+    panel_files = sorted((app / "panel").rglob("*.py"))
+    for py in panel_files:
+        for tgt, node in targets_of(py):
             if tgt == "engine.start_auth.controller":
                 out.append(f"{rel(root, py)}:{node.lineno}: 面板反向依赖闸门实现（应用门面）")
 
     # ---- 面板规则（阶段 3a / 技术方案 §2.8 硬规则 ①③⑤⑦；§5.34 第 3 条）----
-    panel_files = sorted((app / "panel").rglob("*.py"))
     kit_files = sorted((app / "panel" / "panel_kit").rglob("*.py"))
 
     # P-1（①）：app/panel/** 禁止相对导入——面板三种加载方式都无包上下文
     for py in panel_files:
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.ImportFrom) and (node.level or 0) > 0:
                 out.append(f"{rel(root, py)}:{node.lineno}: 面板禁止相对导入（level={node.level}，无包上下文）")
 
     # P-2（③）：panel_kit/** 禁止裸引用 26 个被打桩名字，一律 host.<name>
     stub_names = _load_panel_stub_names(root)
     for py in kit_files:
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in stub_names:
                 out.append(f"{rel(root, py)}:{node.lineno}: 裸引用打桩名 {node.id}（应经 host.{node.id}）")
 
     # P-3（⑤）：进程/网络调用必须属性访问形态（便于测试打桩，禁止裸名调用）
     for py in panel_files:
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                     and node.func.id in _PANEL_ATTR_CALLS:
                 out.append(f"{rel(root, py)}:{node.lineno}: {node.func.id}() 须属性访问形态"
@@ -411,7 +440,7 @@ def findings(root: Path) -> list[str]:
     # P-4（⑦）：路由表不得出现 /static
     routes_py = app / "panel" / "panel_kit" / "routes.py"
     if routes_py.is_file():
-        for node in ast.walk(ast.parse(routes_py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(routes_py)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and "/static" in node.value:
                 out.append(f"{rel(root, routes_py)}:{node.lineno}: 路由表出现 /static（{node.value}）")
 
@@ -420,7 +449,7 @@ def findings(root: Path) -> list[str]:
     #  类体（含嵌套类体）在导入期执行故纳入，类的方法体属函数级不判；
     #  `str.join` 不算路径派生；`from os.path import join` 后的裸 join() 算路径派生）
     for py in kit_files:
-        tree = ast.parse(py.read_text(encoding="utf-8"))
+        tree = tree_of(py)
         path_join_aliases = _path_join_imports(tree)
         for node in _module_level_nodes(tree):
             if isinstance(node, ast.Attribute) and node.attr in ("environ", "getenv") \
@@ -451,7 +480,7 @@ def findings(root: Path) -> list[str]:
     # §5.48 第 2 条 M2：`host.bound()` / `host.resolve()` 是桥自己的 API，不是入口名字，不判。
     host_own = _host_own_names(app / "panel" / "panel_kit" / "host.py")
     for py in kit_files:
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
                     and node.value.id == "host" and node.attr not in globals_of_panel \
                     and node.attr not in host_own:
@@ -463,11 +492,11 @@ def findings(root: Path) -> list[str]:
     patched = set(_load_panel_stub_names(root))
     kit_private = set()
     for kp in kit_files:
-        kn = ast.parse(kp.read_text(encoding="utf-8"))
+        kn = tree_of(kp)
         kit_private |= {n.name for n in kn.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    bridge = _host_own_names(app / "panel" / "panel_kit" / "host.py")
+    bridge = host_own
     for py in kit_files:
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
                     and node.value.id == "host":
                 x = node.attr
@@ -479,12 +508,12 @@ def findings(root: Path) -> list[str]:
                     out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 不在 26 桩/patch/host 依赖白名单内")
 
     # L-8：L1/L2/L3 模块顶层零 I/O 调用
-    for py in sorted(app.rglob("*.py")):
+    for py in all_py:
         mod = module_of(py, app)
         lv = layer_of(mod)
         if lv is None or lv > 3:
             continue
-        tree = ast.parse(py.read_text(encoding="utf-8"))
+        tree = tree_of(py)
         for sub in module_level_calls(tree):
             fn = sub.func
             called = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
