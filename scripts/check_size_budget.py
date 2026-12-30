@@ -10,6 +10,12 @@
   task/backfill.py::measure、::main、task/flow.py::run_round
   豁免项**仍被统计并打印**，只是不计入阻断；是否在 0.1.31+ 下线旧层由产品另行决策。
 
+  豁免按**配额**匹配，不是「键在不在」（O-5 / §5.71 第 4 条）：一条 `(file, func)` 豁免只豁免
+  **一个函数定义**（= 同一 `(file, func, line)` 分组；同组的 func-lines + cc 一起豁免，故
+  「6 项豁免命中 8 条」口径不变）。同一文件里出现**第二个同名函数**时，超出配额的照常计入违规
+  —— 否则阶段 5 拆 `backfill.main` / `runner.main` 这类有豁免的文件时，新拆出的同名函数会被
+  旧豁免条目静默放过，门禁等于失效（实测：旧集合语义阻断 38 条，新配额语义 39 条）。
+
 两种模式：
   报告模式（默认）：只打印违规清单，有违规也 exit 0；末行打印 REPORT。
   强制模式（--enforce，阶段 5·2 起在 CI 启用）：豁免清单外有违规即 exit 1。
@@ -119,7 +125,8 @@ def iter_py_files(root: Path):
 
 def findings(root: Path, backend: str, exemptions: list[dict]) -> list[Violation]:
     out: list[Violation] = []
-    exempt = {(e["file"], e["func"]) for e in exemptions}
+    # 配额（不是集合）：同 (file, func) 的多条豁免条目 = 可豁免的**函数定义个数**
+    exempt_quota: Counter = Counter((e["file"], e["func"]) for e in exemptions)
     for py in iter_py_files(root):
         rel = py.relative_to(root.parent).as_posix()
         src = py.read_text(encoding="utf-8")
@@ -136,13 +143,26 @@ def findings(root: Path, backend: str, exemptions: list[dict]) -> list[Violation
             cc = cc_of(n, backend, src)
             if cc > MAX_CC:
                 out.append(Violation("cc", rel, n.name, n.lineno, cc, MAX_CC))
-    # 标注豁免但不删除
-    marked = []
+    # 标注豁免但不删除 —— **按配额**，不是「键在不在」（O-5 / §5.71 第 4 条）
+    # 旧实现用 `exempt = {(file, func)}` 集合：同一文件里第二个同名函数（阶段 5 拆函数时必然出现）
+    # 会被同一豁免条目静默放过 —— 实测在 backfill.py 造第二个 main 后 `--enforce` 与
+    # `--diff-baseline` 都不报，门禁等于失效。
+    # 现在按「函数定义」分组（file, func, 同一 line）匹配配额：一条豁免只豁免**一个**函数定义，
+    # 超出配额的同名定义照常计入违规（fail-loud）。同一定义的 func-lines + cc 两条一起豁免，
+    # 所以「6 项豁免命中 8 条」的既有口径不变。
+    marked: list[Violation] = []
+    used: Counter = Counter()
+    groups: dict[tuple[str, str, int], list[Violation]] = {}
     for v in out:
-        if (v.file, v.func) in exempt:
-            marked.append(Violation(v.kind + "(exempt)", v.file, v.func, v.line, v.value, v.limit))
+        groups.setdefault((v.file, v.func, v.line), []).append(v)
+    for key in sorted(groups, key=lambda k: (k[0], k[2], k[1])):
+        file_, func_, _line = key
+        if used[(file_, func_)] < exempt_quota.get((file_, func_), 0):
+            used[(file_, func_)] += 1
+            for v in groups[key]:
+                marked.append(Violation(v.kind + "(exempt)", v.file, v.func, v.line, v.value, v.limit))
         else:
-            marked.append(v)
+            marked.extend(groups[key])
     return marked
 
 
@@ -179,8 +199,11 @@ def diff_against(current: list[Violation], baseline: list[dict]) -> tuple[list[V
     当前 39 条却报「新增 0」——**静默漏检**。改用 `Counter` 后判据变成「同键条数是否变多」，
     键仍然不含行号（行号随无关改动漂移，用行号当键会让门禁变脆）。
 
-    归因（只影响打印哪一条，不影响判定）：同键需要补 N 条时，优先挑「值也不在基线该键的
-    值集合里」的条目，其次按行号 —— 这样报出来的是真正新增的那一条。
+    归因（只影响打印哪一条，不影响判定）：两遍匹配 —— 先按 `(value, line)` 精确吃掉基线条目，
+    再按 `value` 多重集吃掉「行号漂移」的条目，剩下的才是新增。这样**同键同值**时也能报出
+    真正新增的那一行（旧实现会报既有低行号，O-4 / §5.71 第 5 条）。
+    **已知取舍**：判定只看**条数**，不看数值大小 —— 既有函数的 cc 从 18 恶化到 19（条数不变）
+    不会红。这是刻意的：阶段 5 拆分会让数值大幅下降但条数不变，按数值判会把「改进」判成红。
     """
     base_count: Counter = Counter(baseline_key_of(it["kind"], it["file"], it["func"]) for it in baseline)
     base_vals: dict[str, Counter] = {}
@@ -198,10 +221,30 @@ def diff_against(current: list[Violation], baseline: list[dict]) -> tuple[list[V
         extra = len(vs) - base_count.get(key, 0)
         if extra <= 0:
             continue
-        known = base_vals.get(key, Counter())
-        ordered = sorted(vs, key=lambda v: (0 if known.get(v.value, 0) == 0 else 1, v.line))
-        new.extend(ordered[:extra])
-
+        # 归因（只影响打印哪一条，不影响判定）：两遍匹配，确保报出**真正新增**的那一条。
+        # 旧实现按「值不在基线该键的值集合里」再按行号排序，两个同名同值时会把**既有的低行号**
+        # 报成新增（O-4：判定对、排查会看错行）。现在先按 `(value, line)` 精确吃掉基线条目
+        # （既能对齐同值同行的既有条目，也能容忍行号漂移——第二遍按 value 多重集匹配）。
+        remaining: Counter = Counter((it.get("value"), it.get("line")) for it in baseline
+                                     if baseline_key_of(it["kind"], it["file"], it["func"]) == key)
+        by_value: Counter = Counter((it.get("value")) for it in baseline
+                                    if baseline_key_of(it["kind"], it["file"], it["func"]) == key)
+        leftover: list[Violation] = []
+        for v in sorted(vs, key=lambda x: x.line):
+            if remaining[(v.value, v.line)] > 0:      # 第一遍：同值同行 = 同一条
+                remaining[(v.value, v.line)] -= 1
+            else:
+                leftover.append(v)
+        unmatched: list[Violation] = []
+        for v in leftover:
+            # 第二遍：同值不同行 = 行号漂移（吃掉，不报）
+            if by_value[v.value] > 0:
+                by_value[v.value] -= 1
+            else:
+                unmatched.append(v)
+        # 报 unmatched（真正新增）；异常情况下退回 leftover / 高行号，保证「计数增量」一定被报出
+        report = unmatched or leftover or sorted(vs, key=lambda x: -x.line)
+        new.extend(report[:extra])
     gone: list[str] = []
     for key, n in base_count.items():
         missing = n - len(cur_by_key.get(key, []))
@@ -431,7 +474,37 @@ def self_test() -> int:
         f"（负控③同名碰撞：单条 {len(one)} / 双条 {len(two)}，rc={rc_dup}，检出 NEW={'NEW cc' in out_dup}）"
     )
 
-    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7) else 1
+    # 负控④（O-5 / §5.71 第 4 条）：有豁免的文件里出现**第二个同名函数** → 必须报，不能静默 EXEMPT
+    dup2 = (
+        "def main(a):\n"
+        + "".join(f"    if a and {i}:\n        a = {i}\n" for i in range(16))
+        + "    return a\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "x.py").write_text(dup2 + "\n" + dup2, encoding="utf-8")
+        ex = [{"file": "app/x.py", "func": "main"}]
+        marked = findings(d, "builtin-ast", ex)
+    blocked = [v for v in marked if "(exempt)" not in v.kind]
+    ok8 = len(marked) == 2 and len(blocked) == 1
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok8 else 'FAIL'}"
+        f"（负控④豁免不吞同名：共 {len(marked)} 条，其中阻断 {len(blocked)} 条（期望 1））"
+    )
+
+    # 负控⑤（O-4）：同键**同值**的两条，新增归因必须指向**新行号**（不是既有低行号）
+    V = Violation
+    base_entry = [{"kind": "cc", "file": "app/x.py", "func": "f", "line": 268, "value": 18}]
+    cur = [V("cc", "app/x.py", "f", 268, 18, 15), V("cc", "app/x.py", "f", 462, 18, 15)]
+    new_v, _gone = diff_against(cur, base_entry)
+    ok9 = len(new_v) == 1 and new_v[0].line == 462
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok9 else 'FAIL'}"
+        f"（负控⑤同值归因：新增 {len(new_v)} 条，行号 {[v.line for v in new_v]}（期望 [462]））"
+    )
+
+    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9) else 1
 
 
 if __name__ == "__main__":

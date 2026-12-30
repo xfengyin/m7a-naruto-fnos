@@ -101,7 +101,17 @@ _PANEL_MODULE_LEVEL: set[str] | None = None
 
 
 def _panel_module_level_names() -> set[str]:
-    """`panel.py` 模块级名字（Assign 目标 + def/class 名）。"""
+    """`panel.py` 模块级**所有绑定名**：Assign / AnnAssign / def / class **/ import**。
+
+    O-1（§5.71 第 3 条 / F-1 同族）：早先只收 `Assign` 目标与 def/class 名 → 只有 68 个，
+    **漏掉 `panel.py` 通过 import 绑定的 216 个名字**（`render_template`、`Handler`、`TASKS`、
+    `Path`、`ET` …）。这些名字在 `panel_kit` 里裸引用同样会 `NameError`（F-1 同族），
+    但旧判据对它们一律 PASS —— 覆盖率只有 24%。补齐后 68 → 284。
+
+    扩宽**零误报**的依据：`panel_kit` 每个模块都自己 `import` 所需的标准库/兄弟名字，
+    `_bound_names` 会把这些记为本模块绑定，因此「本模块 import 后使用」不会误报
+    （见 --self-test 的 P-8 不红对照③）。
+    """
     global _PANEL_MODULE_LEVEL
     if _PANEL_MODULE_LEVEL is None:
         tree = ast.parse(_PANEL_PY.read_text(encoding="utf-8"), filename=str(_PANEL_PY))
@@ -109,10 +119,16 @@ def _panel_module_level_names() -> set[str]:
         for n in tree.body:
             if isinstance(n, ast.Assign):
                 for target in n.targets:
-                    if isinstance(target, ast.Name):
-                        names.add(target.id)
+                    for leaf in ast.walk(target):
+                        if isinstance(leaf, ast.Name):
+                            names.add(leaf.id)
+            elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                names.add(n.target.id)
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 names.add(n.name)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                for alias in n.names:
+                    names.add((alias.asname or alias.name).split(".")[0])
         _PANEL_MODULE_LEVEL = names
     return _PANEL_MODULE_LEVEL
 
@@ -370,6 +386,17 @@ def _inj_engine_sub_residual(tmp: Path) -> None:
     f.write_text("URL = 'https://sr.mihoyo.com/account'\n", encoding="utf-8")
 
 
+def _inj_p8_bare_imported(tmp: Path) -> None:
+    """O-1 负控：裸引用 `panel.py` **通过 import 绑定**的名字（`render_template`）必须检出。
+
+    旧判据只收 Assign/def/class（68 个），`render_template` 不在其中 → 注入后仍 PASS（漏检 24%）。
+    """
+    f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
+    text = f.read_text(encoding="utf-8")
+    text += "\n_P8_O1_PROBE = render_template  # O-1 负控：裸引用 import 绑定的名字\n"
+    f.write_text(text, encoding="utf-8")
+
+
 def _inj_p8_bare_ref(tmp: Path) -> None:
     """P-8 负控：在 panel_kit 里加一条对 `panel.py` 模块级名 `ANSI_RE` 的裸引用（F-1 复现）。"""
     f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
@@ -409,6 +436,19 @@ def _p8_non_fire_selftest() -> int:
         ok = ok and good
         print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照②：本模块自定义同名常量 → %d 条%s）"
               % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
+    # ③ 本模块 import 后使用同名 → 不红（panel_kit 每文件都自己 import，扩宽不能误报）
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        copy_tree_for_selftest(ROOT, tmp)
+        f = tmp / "app" / "panel" / "panel_kit" / "render.py"
+        text = f.read_text(encoding="utf-8")
+        text += "\nfrom panel_kit.http import MAX_BODY\n_P8_IMPORT_PROBE = MAX_BODY\n"
+        f.write_text(text, encoding="utf-8")
+        hits = _p8_panel_bare_refs(tmp)
+        good = not hits
+        ok = ok and good
+        print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照③：本模块 import 后使用 → %d 条%s）"
+              % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
     return 0 if ok else 1
 
 
@@ -424,6 +464,8 @@ def main() -> int:
             ("engine/task/x.py 引擎残留", _inj_engine_sub_residual),
             # §5.69 P-8：panel_kit 裸引用 panel.py 模块级名字（F-1 盲区，ANSI_RE 复现）
             ("panel_kit 裸引用 panel.py 名 ANSI_RE（P-8 盲区）", _inj_p8_bare_ref),
+            # O-1（§5.71 第 3 条）：裸引用 panel.py 通过 import 绑定的名字（68→284 的覆盖面）
+            ("panel_kit 裸引用 import 绑定的 render_template（O-1）", _inj_p8_bare_imported),
             # §5.58 第 4 条 G-1/G-2/G-3 三条新负控
             ("static/js/x.mjs 残留词（G-1 后缀白名单）", _inj_mjs_residual),
             ("templates/partials/x.html 残留词（G-2 递归）", _inj_tpl_partials_residual),
