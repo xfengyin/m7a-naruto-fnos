@@ -9,8 +9,8 @@
   1. `app/panel/static/**/*.{js,css}` 单文件 ≤ LIMIT_LINES(800) 行；
   2. 同一集合必须 UTF-8 且**无 BOM、无 CR/CRLF** —— 阶段 4 起这些文件会被服务端按字节拼进
      `GET /` 响应体，CRLF 每行 +1 字节、BOM +3 字节，都会破坏「GET / 逐字节相同」；
-  3. 同一集合总字节 ≤ LIMIT_TOTAL_BYTES(96,830) —— 取当前 `templates/index.html` 的字节数
-     作为上限：拆出去的静态产物合计不应超过它（内联时就是一个文件）。
+  3. 同一集合总字节 ≤ LIMIT_TOTAL_BYTES(75,000) —— 4-3 拆完后实测 CSS 12,714 + JS 58,800
+     = 71,514 B，上限留约 3.5 KB 余量（4-2 时该值为 96,830，偏松，§5.62 第 9 条已收紧）。
 
 **这条上限是「不超」而不是「守恒」**（O-2，§5.61 第 4 条）：`≤` 允许少字节，
 所以**丢字节不会在这里红**。字节守恒由金样守 —— `tests/snapshots/test_snapshot_get_root.py`
@@ -39,7 +39,9 @@ LABEL = "FRONTEND-BUDGET"
 #: 单文件行数上限（重构完成标准：单文件 ≤800 行）
 LIMIT_LINES = 800
 #: 静态产物总字节上限 = 当前 templates/index.html 的字节数（内联时就是一个文件）
-LIMIT_TOTAL_BYTES = 96830
+#: O-2 收紧（§5.62 第 9 条）：4-2 时是 96,830（= 原 index.html 字节数，偏松）；
+#: 4-3 拆完后实测 CSS 12,714 + JS 58,800 = 71,514 B，收紧到 75,000（留约 3.5 KB 余量）。
+LIMIT_TOTAL_BYTES = 75000
 #: 受管后缀 —— 与阶段 4 的产物类型一致（JS 一律 .js，CSS 一律 .css）
 SUFFIXES = (".js", ".css")
 #: 扫描根
@@ -74,7 +76,7 @@ def _findings(root: Path) -> list[str]:
         if lines > LIMIT_LINES:
             fails.append(f"{name}: {lines} 行 > 上限 {LIMIT_LINES} 行（单文件 ≤800）")
     if total > LIMIT_TOTAL_BYTES:
-        fails.append(f"static 合计 {total} 字节 > 上限 {LIMIT_TOTAL_BYTES}（= 原 index.html 字节数）")
+        fails.append(f"static 合计 {total} 字节 > 上限 {LIMIT_TOTAL_BYTES}（CSS+JS 合计预算）")
     return fails
 
 
@@ -82,8 +84,9 @@ def _anchors(root: Path) -> list[str]:
     """锚点：证明门禁真的读到了真实树（无 static 时用 index.html 作「上限来源」锚）。"""
     idx = root / "app" / "panel" / "templates" / "index.html"
     out: list[str] = []
+    out.append(f"limit_total={LIMIT_TOTAL_BYTES}B")
     if idx.is_file():
-        out.append(f"limit_src=templates/index.html:{idx.stat().st_size}B")
+        out.append(f"skeleton=templates/index.html:{idx.stat().st_size}B")
     files = _static_files(root)
     if files:
         out.append(f"static_files={len(files)}")
@@ -111,7 +114,7 @@ def _inj_total_bytes(tmp: Path) -> None:
     for i in range(5):
         f = tmp / STATIC_DIR / "js" / f"chunk{i}.js"
         f.parent.mkdir(parents=True, exist_ok=True)
-        # 每行 100 字节 × 200 行 = 20,000 字节；5 个 = 100,000 > 96,830
+        # 每行 100 字节 × 200 行 = 20,000 字节；5 个 = 100,000 > 75,000
         f.write_text(("var x = '" + "a" * 88 + "';\n") * 200, encoding="utf-8")
 
 
@@ -140,7 +143,7 @@ def main() -> int:
             ("非 UTF-8 编码", _inj_non_utf8),
         ])
     return emit(LABEL, _findings(ROOT), _anchors(ROOT),
-                "static/** 的 JS/CSS 单文件 ≤800 行、UTF-8 无 BOM/CRLF、总字节 ≤96,830",
+                "static/** 的 JS/CSS 单文件 ≤800 行、UTF-8 无 BOM/CRLF、总字节 ≤%d" % LIMIT_TOTAL_BYTES,
                 "前端产物预算被突破", require_anchor=False)
 
 

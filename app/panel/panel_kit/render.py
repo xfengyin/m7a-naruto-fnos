@@ -20,8 +20,10 @@ from panel_kit import host
 #: CSS 片段的拼接顺序 = 原文顺序。**必须写死元组**：不得 `sorted()` / `glob()`。
 #: 4-2 第 2 步：切成 base（第 1–70 行，5,354 B）+ panels（其余 7,360 B），合计恒为 12,714 B。
 CSS_FILES = ("base.css", "panels.css")
-#: JS 片段拼接顺序（4-3 填）。空元组表示骨架里没有 JS 槽位、不做 JS 内联。
-JS_FILES = ()
+#: JS 片段拼接顺序 = 原文顺序（4-3 第 3 步：切成 7 段，合计恒为 58,800 B）。
+#: **必须写死元组**：不得 sorted()/glob()。nav-pure 标记块落在 settings.js（第 6 段）——
+#: 文件名只是标签，不代表归属（§5.62 第 8 条）。
+JS_FILES = ("core.js", "tasks.js", "run.js", "live.js", "accounts.js", "settings.js", "nav.js")
 
 #: 骨架里的槽位标记（HTML 里不会自然出现的串）
 CSS_SLOT = "__PANEL_CSS__"

@@ -64,10 +64,28 @@ def test_css_fragments_concat_sha_is_pinned(tmp_path: Path) -> None:
     )
 
 
-def test_render_inlines_css_and_matches_original_bytes(tmp_path: Path) -> None:
-    """渲染 `GET /` 的 HTML 里，CSS 槽位已被片段替换（骨架里不再残留 marker）。"""
+#: 槽位字面量**钉在测试里**（§5.62 M-1）：此前用 `render_mod.CSS_SLOT` 当判据，
+#: 改 render.py 的常量会同时改掉判据 → 变异后测试仍全绿（自证）。改为字面量后，
+#: 改常量 ⇒ 骨架里的字面量不会被替换 ⇒ 渲染结果仍含字面量 ⇒ 本用例必红。
+CSS_SLOT_LITERAL = "__PANEL_CSS__"
+JS_SLOT_LITERAL = "__PANEL_JS__"
+
+
+def test_skeletons_have_exactly_one_slot_each(tmp_path: Path) -> None:
+    """骨架里两个槽位各恰 1 次（用字面量判据，不依赖 render 模块常量）。"""
     panel = fk.load_panel(tmp_path / "d")
-    render_mod = _render_mod(panel)
+    skeleton = (Path(panel.PANEL_DIR) / "templates" / "index.html").read_text(encoding="utf-8")
+    assert skeleton.count(CSS_SLOT_LITERAL) == 1, (
+        "骨架里 %r 应恰 1 次，实际 %d 次" % (CSS_SLOT_LITERAL, skeleton.count(CSS_SLOT_LITERAL))
+    )
+    assert skeleton.count(JS_SLOT_LITERAL) == 1, (
+        "骨架里 %r 应恰 1 次，实际 %d 次" % (JS_SLOT_LITERAL, skeleton.count(JS_SLOT_LITERAL))
+    )
+
+
+def test_slots_are_replaced_in_rendered_html(tmp_path: Path) -> None:
+    """渲染后两个槽位都已被片段替换（字面量判据，改 render 常量即红）。"""
+    panel = fk.load_panel(tmp_path / "d")
     html = panel.render_template("index.html", tasks="[]", fields="[]", teams="[]")
-    assert render_mod.CSS_SLOT not in html, "CSS 槽位未被替换（marker 仍残留）"
-    assert render_mod.JS_SLOT not in html or render_mod.JS_FILES, "JS 槽位残留但没有 JS_FILES"
+    assert CSS_SLOT_LITERAL not in html, "CSS 槽位未被替换（marker 仍残留）"
+    assert JS_SLOT_LITERAL not in html, "JS 槽位未被替换（marker 仍残留）"
