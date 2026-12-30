@@ -7,11 +7,14 @@
 `GET /` 时由本模块按 `CSS_FILES` / `JS_FILES` 的**固定顺序**读出来原样拼进骨架的对应槽位，
 响应仍是一个自包含 HTML —— **不新增 `/static/*` 路由、不写 `<script src>`**。
 
-三条字节等价保证：
+四条字节等价保证：
 1. 片段按固定元组顺序拼接（**必须写死元组，不得 `sorted()`/`glob()`**，防「顺手排序」）；
 2. 片段之间**不加任何分隔符**，片段内容**逐字节原样**写入（切片时已保证 `b"".join(片段) == 原块`）；
 3. 槽位替换只对 `index.html` 生效，且只替换 `__PANEL_CSS__` / `__PANEL_JS__` 两个 marker
    （不是通用 `__X__` 替换 —— 防 JS 里同名裸标识被二次替换）。
+4. **kwargs 占位符只对骨架替换，必须先于片段插入**；片段插入由 `_fill_slots` 单遍扫描完成
+   （§5.64 M-1：顺序一反，kwargs 的 `str.replace` 就会扫到已插入的片段，片段里恰好出现的
+   `__TASKS__` 会被替换 —— 这是 4-4 首轮被评审判 FAIL 的那条回归）。
 
 两条维护约束（改了会红，先看这里）：
 - `CSS_FILES` / `JS_FILES` 的顺序或内容一改，必须同步 `tests/test_frontend_inline_042.py`
@@ -66,8 +69,12 @@ def _fill_slots(text: str) -> str:
     再替换一次 —— 片段内容被**静默吞掉**、JS 代码被注进 CSS 里。`re.sub` 从左到右单遍
     扫描原串、**不重扫替换结果**，插入的片段永不参与匹配，片段内容逐字节保留。
 
-    不变量：返回串 == 骨架里每个槽位恰好被对应片段拼接串替换一次后的结果；
-    片段里的任何 `__PANEL_*__` 字面量原样留下（那段文本属于片段，不属于骨架）。
+    调用时机（§5.64 M-1）：传入的 `text` 是**已代入 kwargs 的骨架、片段尚未插入**。
+    顺序不能反 —— 若先插片段再跑 kwargs，kwargs 的 `str.replace` 会作用在含片段的全文上，
+    片段里恰好出现的 `__TASKS__` 之类会被替换，违反「占位符只对骨架替换」。
+
+    不变量：返回串 == 传入串里每个槽位恰好被对应片段拼接串替换一次后的结果；
+    片段里的任何 `__PANEL_*__` / `__<KWARG>__` 字面量原样留下（那段文本属于片段）。
     """
     chunks = {}
     if CSS_SLOT in text:
@@ -81,10 +88,13 @@ def _fill_slots(text: str) -> str:
 
 def render_template(name, **kwargs):
     text = (host.TEMPLATES / name).read_text(encoding="utf-8")
-    if name == "index.html":
-        # 只替换两个内联槽位；不做通用 __X__ 替换（防 JS 内同名标识被误替换）
-        # 槽位先于 kwargs 替换：两个方向插入的内容都不再被对方扫描（O-1 的另一半）
-        text = _fill_slots(text)
+    # 顺序是判据（§5.64 M-1）：**kwargs 只作用于骨架**，必须在片段插入之前。
+    # 若把 `_fill_slots` 提到前面，kwargs 的 `str.replace` 就会扫到已插入的 58,800 B JS /
+    # 12,714 B CSS —— 片段里恰好出现的 `__TASKS__` 之类会被替换，违反「占位符只对骨架替换、
+    # 片段内容不参与」。片段插入放在最后，则由 `_fill_slots` 的单遍扫描保证插入内容不重扫。
     for key, value in kwargs.items():
         text = text.replace("__%s__" % key.upper(), value)
+    if name == "index.html":
+        # 只替换两个内联槽位；不做通用 __X__ 替换（防 JS 内同名标识被误替换）
+        text = _fill_slots(text)
     return text
