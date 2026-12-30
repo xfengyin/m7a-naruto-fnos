@@ -42,6 +42,7 @@ from __future__ import annotations
 import ast
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
@@ -157,19 +158,55 @@ def baseline_key(v: Violation) -> str:
     return "%s|%s|%s" % (v.kind.replace("(exempt)", ""), v.file, v.func)
 
 
-def load_baseline(path: Path | None = None) -> set[str]:
-    """读基线文件，返回判据键集合；文件缺失/格式不对抛给调用方处理。"""
+def load_baseline(path: Path | None = None) -> list[dict]:
+    """读基线文件，返回条目列表（含 kind/file/func/line/value）；缺失/格式不对抛给调用方。"""
     p = path or BASELINE
     data = json.loads(p.read_text(encoding="utf-8"))
     items = data.get("violations", data) if isinstance(data, dict) else data
-    return {"%s|%s|%s" % (it["kind"], it["file"], it["func"]) for it in items}
+    return list(items)
 
 
-def diff_against(current: list[Violation], baseline: set[str]) -> tuple[list[Violation], list[str]]:
-    """返回 (新增违规, 已消除的基线键)。只判新增；消除只报告、不阻断。"""
-    new = [v for v in current if baseline_key(v) not in baseline]
-    gone = sorted(baseline - {baseline_key(v) for v in current})
-    return new, gone
+def baseline_key_of(kind: str, file: str, func: str) -> str:
+    return "%s|%s|%s" % (kind.replace("(exempt)", ""), file, func)
+
+
+def diff_against(current: list[Violation], baseline: list[dict]) -> tuple[list[Violation], list[str]]:
+    """返回 (新增违规, 已消除的键清单)。判据是**同键条数**，不是「键在不在」。
+
+    为什么用多重集（§5.67 M-1）：`findings()` 用 `ast.walk` 扫**全部** FunctionDef，
+    同一个文件里可以有同名函数（模块级 `run` + 类方法 `run`、嵌套函数……），仓库里
+    11 个文件命中。用 `set` 去重会让「第二个同名函数新增一条违规」折叠进已有键 →
+    当前 39 条却报「新增 0」——**静默漏检**。改用 `Counter` 后判据变成「同键条数是否变多」，
+    键仍然不含行号（行号随无关改动漂移，用行号当键会让门禁变脆）。
+
+    归因（只影响打印哪一条，不影响判定）：同键需要补 N 条时，优先挑「值也不在基线该键的
+    值集合里」的条目，其次按行号 —— 这样报出来的是真正新增的那一条。
+    """
+    base_count: Counter = Counter(baseline_key_of(it["kind"], it["file"], it["func"]) for it in baseline)
+    base_vals: dict[str, Counter] = {}
+    for it in baseline:
+        base_vals.setdefault(baseline_key_of(it["kind"], it["file"], it["func"]), Counter())[
+            it.get("value")
+        ] += 1
+
+    cur_by_key: dict[str, list[Violation]] = {}
+    for v in current:
+        cur_by_key.setdefault(baseline_key(v), []).append(v)
+
+    new: list[Violation] = []
+    for key, vs in cur_by_key.items():
+        extra = len(vs) - base_count.get(key, 0)
+        if extra <= 0:
+            continue
+        known = base_vals.get(key, Counter())
+        ordered = sorted(vs, key=lambda v: (0 if known.get(v.value, 0) == 0 else 1, v.line))
+        new.extend(ordered[:extra])
+
+    gone: list[str] = []
+    for key, n in base_count.items():
+        missing = n - len(cur_by_key.get(key, []))
+        gone.extend([key] * missing)
+    return new, sorted(gone)
 
 
 def diff_baseline_report(app_root: Path, baseline_path: Path | None = None) -> int:
@@ -350,7 +387,51 @@ def self_test() -> int:
     ok6 = rc_ghost == 0 and "已消除 1 条" in out_ghost
     print(f"SIZE-BUDGET: SELF-TEST {'PASS' if ok6 else 'FAIL'}（负控②消除不阻断：rc={rc_ghost}）")
 
-    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6) else 1
+    # 负控③（同名碰撞，§5.67 M-1）：同一文件里两个同名 `def dup()`，基线只登记一条，
+    # 第二条必须是「新增」——这是 set 去重会漏检的那个方向。
+    dup = (
+        "def dup(a, b):\n"
+        + "".join(f"    if a and b:\n        a = {i}\n" for i in range(16))
+        + "    return a\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "dup.py").write_text(dup, encoding="utf-8")
+        one = [v for v in findings(d, "builtin-ast", [])]
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "dup.py").write_text(dup + "\n" + dup, encoding="utf-8")
+        two = findings(d, "builtin-ast", [])
+        bp = Path(td) / "b.json"
+        bp.write_text(
+            _json.dumps(
+                {"violations": [
+                    {"kind": v.kind, "file": v.file, "func": v.func, "line": v.line, "value": v.value}
+                    for v in one
+                ]},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc_dup = diff_baseline_report(d, bp)
+        out_dup = buf.getvalue()
+    ok7 = (
+        len(one) >= 1
+        and len(two) == 2 * len(one)
+        and rc_dup == 1
+        and f"新增 {len(one)} 条" in out_dup
+        and "NEW cc" in out_dup
+    )
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok7 else 'FAIL'}"
+        f"（负控③同名碰撞：单条 {len(one)} / 双条 {len(two)}，rc={rc_dup}，检出 NEW={'NEW cc' in out_dup}）"
+    )
+
+    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7) else 1
 
 
 if __name__ == "__main__":
