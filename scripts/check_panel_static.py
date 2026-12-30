@@ -42,6 +42,10 @@ assets/ 全为图片，扩展不改变结论）；③残留词/允许词常量�
     （`ANSI_RE` 不在桩里），P-6 只查 `host.X`（带前缀）。本判据补的正是这个盲区。
     实现用 AST 不看文本（天然避开字符串/注释/文档串）；`host.X` 是 `Attribute` 节点故不报；
     文件内任何位置被绑定过的同名一律跳过（宁可漏报不误报）。
+    **M-1（§5.74）**：O-1 扩宽到 284 个名字后，注解不求值却含 `Name(Load)` → 误报；
+    对有 `from __future__ import annotations` 的文件跳过 `AnnAssign.annotation` 与函数
+    参数/返回值注解子树（19/20 个 panel_kit 文件），无该 import 的文件注解在定义期求值，
+    保留牙齿。
     负控三条：① 造一条裸引用 → 必红；② `host.<name>` 形式 → 不红；③ 本模块自定义同名常量 → 不红。
   · **不做的事**：本门禁**不**校验 JS/CSS 的行数预算与总字节（那是 check_frontend_budget.py 的
     职责），也不读 `static/` 之外的构建产物。
@@ -185,8 +189,11 @@ def _p8_panel_bare_refs(root: Path) -> list[str]:
         except SyntaxError:
             continue
         bound = _bound_names(tree)
+        skip = _annotation_nodes(tree, f.read_text(encoding="utf-8", errors="replace"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                continue
+            if id(node) in skip:
                 continue
             if node.id in panel_names and node.id not in bound:
                 fails.append(
@@ -194,6 +201,40 @@ def _p8_panel_bare_refs(root: Path) -> list[str]:
                     % (rel(root, f), node.lineno, node.id, node.id)
                 )
     return fails
+
+
+def _annotation_nodes(tree: ast.AST, src: str) -> set[int]:
+    """M-1（§5.74）：`from __future__ import annotations` 时**注解不求值**，不会 NameError。
+
+    AST 对注解节点仍给 `Name(Load)`，只查 `Name(Load)` 分不出「注解」与「真引用」——
+    O-1 扩宽到 284 个名字后，注入 `__probe_ann: render_template = None` 会被误报。
+    这里把 `AnnAssign.annotation` / 函数参数注解 / `returns` 的**整棵子树**记入跳过集合。
+
+    只在文件确有 `from __future__ import annotations` 时跳过（19/20 个 panel_kit 文件）：
+    没有该 import 的模块注解在定义期求值，那里出现裸名**确实**会 NameError，保留判据的牙齿。
+    """
+    if not any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
+               and any(a.name == "annotations" for a in n.names) for n in tree.body):
+        return set()
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        anns: list[ast.AST] = []
+        if isinstance(node, ast.AnnAssign):
+            anns.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            anns.extend(a.annotation for a in list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
+                        if a.annotation is not None)
+            if args.vararg and args.vararg.annotation:
+                anns.append(args.vararg.annotation)
+            if args.kwarg and args.kwarg.annotation:
+                anns.append(args.kwarg.annotation)
+            if node.returns is not None:
+                anns.append(node.returns)
+        for ann in anns:
+            for sub in ast.walk(ann):
+                ids.add(id(sub))
+    return ids
 
 
 def _findings(root: Path) -> list[str]:
@@ -386,6 +427,16 @@ def _inj_engine_sub_residual(tmp: Path) -> None:
     f.write_text("URL = 'https://sr.mihoyo.com/account'\n", encoding="utf-8")
 
 
+def _inj_p8_annotation_only(tmp: Path) -> None:
+    """M-1 负控：仅出现在注解里（`__probe_ann: render_template = None`）不得误报。"""
+    f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
+    f.write_text(
+        f.read_text(encoding="utf-8")
+        + "\n__probe_ann: render_template = None  # M-1 负控：注解不求值\n",
+        encoding="utf-8",
+    )
+
+
 def _inj_p8_bare_imported(tmp: Path) -> None:
     """O-1 负控：裸引用 `panel.py` **通过 import 绑定**的名字（`render_template`）必须检出。
 
@@ -448,6 +499,31 @@ def _p8_non_fire_selftest() -> int:
         good = not hits
         ok = ok and good
         print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照③：本模块 import 后使用 → %d 条%s）"
+              % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
+    # 正向对照（Gitea 管家样本）：注解 hint: TASKS 不当运行期绑定，函数内真裸引用仍须检出
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        copy_tree_for_selftest(ROOT, tmp)
+        f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
+        f.write_text(
+            f.read_text(encoding="utf-8")
+            + "\nhint: TASKS = None\ndef _p8_probe():\n    return TASKS  # 真裸引用\n",
+            encoding="utf-8",
+        )
+        hits = _p8_panel_bare_refs(tmp)
+        good = len(hits) == 1 and "'TASKS'" in hits[0]
+        ok = ok and good
+        print("PANEL-STATIC: SELF-TEST %s（P-8 正向对照：注解不绑名 + 真裸引用 TASKS → %d 条）"
+              % ("PASS" if good else "FAIL", len(hits)))
+    # ④ M-1（§5.74）：仅注解不求值（19/20 文件有 from __future__ import annotations）→ 不红
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        copy_tree_for_selftest(ROOT, tmp)
+        _inj_p8_annotation_only(tmp)
+        hits = _p8_panel_bare_refs(tmp)
+        good = not hits
+        ok = ok and good
+        print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照④：仅注解引用 → %d 条%s）"
               % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
     return 0 if ok else 1
 

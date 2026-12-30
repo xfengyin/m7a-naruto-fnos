@@ -227,23 +227,32 @@ def diff_against(current: list[Violation], baseline: list[dict]) -> tuple[list[V
         # （既能对齐同值同行的既有条目，也能容忍行号漂移——第二遍按 value 多重集匹配）。
         remaining: Counter = Counter((it.get("value"), it.get("line")) for it in baseline
                                      if baseline_key_of(it["kind"], it["file"], it["func"]) == key)
-        by_value: Counter = Counter((it.get("value")) for it in baseline
-                                    if baseline_key_of(it["kind"], it["file"], it["func"]) == key)
         leftover: list[Violation] = []
         for v in sorted(vs, key=lambda x: x.line):
             if remaining[(v.value, v.line)] > 0:      # 第一遍：同值同行 = 同一条
                 remaining[(v.value, v.line)] -= 1
             else:
                 leftover.append(v)
+        # 第二遍的**漂移预算**只取「第一遍没精确匹配上的基线条目」（M-2 / §5.74）：
+        # 若用整份基线建 by_value，已精确匹配过的条目会被重复当作漂移预算，把多条同值新增
+        # 一并「解释掉」→ 少报（实测 extra=2 只报 1 条）。用剩余条目做预算后，
+        # by_value 总数 == 未匹配基线数，故 unmatched 至少 extra 条。
+        drift_budget: Counter = Counter()
+        for (value, _line), n in remaining.items():
+            drift_budget[value] += n
         unmatched: list[Violation] = []
         for v in leftover:
-            # 第二遍：同值不同行 = 行号漂移（吃掉，不报）
-            if by_value[v.value] > 0:
-                by_value[v.value] -= 1
+            # 同值不同行 = 行号漂移（吃掉，不报）
+            if drift_budget[v.value] > 0:
+                drift_budget[v.value] -= 1
             else:
                 unmatched.append(v)
-        # 报 unmatched（真正新增）；异常情况下退回 leftover / 高行号，保证「计数增量」一定被报出
-        report = unmatched or leftover or sorted(vs, key=lambda x: -x.line)
+        # 报 unmatched（真正新增）；条数不足 extra 时按行号从大到小补齐（最新行优先），
+        # 保证「报出条数 == extra」，输出不与「当前 N / 基线 M / 新增 K」自相矛盾。
+        report = sorted(unmatched, key=lambda x: x.line)
+        if len(report) < extra:
+            extra_pool = [v for v in sorted(vs, key=lambda x: -x.line) if v not in report]
+            report = report + extra_pool[: extra - len(report)]
         new.extend(report[:extra])
     gone: list[str] = []
     for key, n in base_count.items():
@@ -504,7 +513,29 @@ def self_test() -> int:
         f"（负控⑤同值归因：新增 {len(new_v)} 条，行号 {[v.line for v in new_v]}（期望 [462]））"
     )
 
-    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9) else 1
+    # 负控⑥（M-2 / §5.74）：同值 + **多条**新增时，报出条数必须等于 extra
+    base1 = [{"kind": "cc", "file": "app/x.py", "func": "f", "line": 268, "value": 18}]
+    cur_multi = [Violation("cc", "app/x.py", "f", 268, 18, 15),
+                 Violation("cc", "app/x.py", "f", 462, 18, 15),
+                 Violation("cc", "app/x.py", "f", 700, 18, 15)]
+    new_multi, _ = diff_against(cur_multi, base1)
+    ok10 = sorted(v.line for v in new_multi) == [462, 700]
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok10 else 'FAIL'}"
+        f"（负控⑥同值多新增：报出 {len(new_multi)} 条 {sorted(v.line for v in new_multi)}"
+        f"（期望 [462, 700]））"
+    )
+
+    # 负控⑦（M-2 反向）：纯行号漂移不得报（漂移预算按「未匹配基线」算，不能把既有条目当新增）
+    new_drift, _ = diff_against([Violation("cc", "app/x.py", "f", 300, 18, 15)], base1)
+    ok11 = new_drift == []
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok11 else 'FAIL'}"
+        f"（负控⑦纯行号漂移：报出 {len(new_drift)} 条（期望 0））"
+    )
+
+    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9
+                 and ok10 and ok11) else 1
 
 
 if __name__ == "__main__":
