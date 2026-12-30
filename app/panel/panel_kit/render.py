@@ -12,8 +12,23 @@
 2. 片段之间**不加任何分隔符**，片段内容**逐字节原样**写入（切片时已保证 `b"".join(片段) == 原块`）；
 3. 槽位替换只对 `index.html` 生效，且只替换 `__PANEL_CSS__` / `__PANEL_JS__` 两个 marker
    （不是通用 `__X__` 替换 —— 防 JS 里同名裸标识被二次替换）。
+
+两条维护约束（改了会红，先看这里）：
+- `CSS_FILES` / `JS_FILES` 的顺序或内容一改，必须同步 `tests/test_frontend_inline_042.py`
+  的 `EXPECTED_CSS_FILES`/`STYLE_SHA256`/`STYLE_BYTES` 与 `tests/test_frontend_inline_043.py`
+  的 `EXPECTED_JS_FILES`/`JS_SHA256`/`JS_BYTES` —— 那几个常量是**钉住值**（字面量、取自
+  base 提交），不是运行时算出来的；不同步就是把自己改成自证判据。
+- 切点口径（§5.63 第 6 条更正）：**第 1 段起点 = `<script>` 后第一个字节**（`core.js` 首行
+  是空行，即原标签后那个换行），不可能是「列 0 声明行首」；**第 2–7 段**切点在列 0 的
+  `function`/`async function` 声明行首。关键是**没有一段切在函数体中间**（`node --check` 7/7 是机器证明）。
+
+骨架规模口径（§5.63 第 8 条③）：实测骨架 **25,341 B / 305 行**，「骨架 ~60 行」在字节等价下
+**不可达**（压行只能重排 HTML 空白 → 必改 `GET /` 字节）。判据是**骨架字节 ≤ 96,830 × 26.5%
+≈ 25,700 B**，不是行数。
 """
 from __future__ import annotations
+
+import re
 
 from panel_kit import host
 
@@ -43,14 +58,33 @@ def _join_fragments(names: tuple[str, ...], subdir: str) -> str:
     return b"".join((base / name).read_bytes() for name in names).decode("utf-8")
 
 
+def _fill_slots(text: str) -> str:
+    """把骨架里的两个槽位替换成片段内容：**单遍扫描，插入的片段内容不再参与匹配**。
+
+    这是 O-1（§5.63 第 8 条②）的根因修复。旧写法是两次 `str.replace`（先 CSS 后 JS），
+    于是「已插入的 CSS 片段里恰好含 `__PANEL_JS__` 字面量」会被第二次 replace 当成骨架
+    再替换一次 —— 片段内容被**静默吞掉**、JS 代码被注进 CSS 里。`re.sub` 从左到右单遍
+    扫描原串、**不重扫替换结果**，插入的片段永不参与匹配，片段内容逐字节保留。
+
+    不变量：返回串 == 骨架里每个槽位恰好被对应片段拼接串替换一次后的结果；
+    片段里的任何 `__PANEL_*__` 字面量原样留下（那段文本属于片段，不属于骨架）。
+    """
+    chunks = {}
+    if CSS_SLOT in text:
+        chunks[CSS_SLOT] = _join_fragments(CSS_FILES, "css")
+    if JS_SLOT in text:
+        chunks[JS_SLOT] = _join_fragments(JS_FILES, "js")
+    if not chunks:
+        return text
+    return re.sub("|".join(map(re.escape, chunks)), lambda m: chunks[m.group(0)], text)
+
+
 def render_template(name, **kwargs):
     text = (host.TEMPLATES / name).read_text(encoding="utf-8")
-    for key, value in kwargs.items():
-        text = text.replace("__%s__" % key.upper(), value)
     if name == "index.html":
         # 只替换两个内联槽位；不做通用 __X__ 替换（防 JS 内同名标识被误替换）
-        if CSS_SLOT in text:
-            text = text.replace(CSS_SLOT, _join_fragments(CSS_FILES, "css"))
-        if JS_SLOT in text:
-            text = text.replace(JS_SLOT, _join_fragments(JS_FILES, "js"))
+        # 槽位先于 kwargs 替换：两个方向插入的内容都不再被对方扫描（O-1 的另一半）
+        text = _fill_slots(text)
+    for key, value in kwargs.items():
+        text = text.replace("__%s__" % key.upper(), value)
     return text
