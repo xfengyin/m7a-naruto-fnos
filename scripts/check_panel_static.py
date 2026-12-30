@@ -35,6 +35,14 @@ assets/ 全为图片，扩展不改变结论）；③残留词/允许词常量�
     `templates/partials/**` 等子目录里的 `assets/...` 引用**不在检查范围**（O-3，§5.61 第 4 条：
     代码 `:139` 有注释、docstring 原先没有，正是 §5.56 要防的盲区）。阶段 4 不拆 HTML，
     故暂无实际风险；若将来拆 partials 并让其中引用资产，需先扩这条判据。
+  · **P-8 裸引用守卫（§5.69 / F-1）**：判据「`panel_kit/**/*.py` 里 `ast.Name(Load)` 形式的
+    名字 ∈ `panel.py` 模块级名字集合，且该文件**从未绑定**过它」→ 报。理由：F-1 的
+    `accounts_state.py:158` 裸用 `ANSI_RE`（`panel.py:307`），拆模块后 `NameError` →
+    `GET /api/logs` 有日志时必然 500。此前**两道门禁都漏**：P-2 只守「裸引用 26 个桩名」
+    （`ANSI_RE` 不在桩里），P-6 只查 `host.X`（带前缀）。本判据补的正是这个盲区。
+    实现用 AST 不看文本（天然避开字符串/注释/文档串）；`host.X` 是 `Attribute` 节点故不报；
+    文件内任何位置被绑定过的同名一律跳过（宁可漏报不误报）。
+    负控三条：① 造一条裸引用 → 必红；② `host.<name>` 形式 → 不红；③ 本模块自定义同名常量 → 不红。
   · **不做的事**：本门禁**不**校验 JS/CSS 的行数预算与总字节（那是 check_frontend_budget.py 的
     职责），也不读 `static/` 之外的构建产物。
 
@@ -44,6 +52,7 @@ from __future__ import annotations
 
 import re
 import sys
+import ast
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -84,6 +93,91 @@ TEXT_SUFFIXES = (".html", ".js", ".css", ".json", ".svg", ".txt",
 #: 任何 CRLF/BOM 都会让响应字节变化（CRLF 每行 +1 字节、BOM +3 字节），必须门禁化。
 ENCODING_SCOPES = ("app/panel/static", "app/panel/templates")
 ENCODING_SUFFIXES = (".js", ".css", ".html", ".mjs", ".mts", ".jsx", ".ts")
+
+
+# ---------------------------------------------------------------- P-8（§5.69 / F-1 盲区）
+_PANEL_PY = ROOT / "app" / "panel" / "panel.py"
+_PANEL_MODULE_LEVEL: set[str] | None = None
+
+
+def _panel_module_level_names() -> set[str]:
+    """`panel.py` 模块级名字（Assign 目标 + def/class 名）。"""
+    global _PANEL_MODULE_LEVEL
+    if _PANEL_MODULE_LEVEL is None:
+        tree = ast.parse(_PANEL_PY.read_text(encoding="utf-8"), filename=str(_PANEL_PY))
+        names: set[str] = set()
+        for n in tree.body:
+            if isinstance(n, ast.Assign):
+                for target in n.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(n.name)
+        _PANEL_MODULE_LEVEL = names
+    return _PANEL_MODULE_LEVEL
+
+
+def _bound_names(tree: ast.AST) -> set[str]:
+    """文件内**所有被绑定**的名字（赋值/参数/import/for/with/except/推导式/def/class）。"""
+    bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bound.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+            args = getattr(node, "args", None)
+            if args is not None:
+                for a in list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs):
+                    bound.add(a.arg)
+                if args.vararg:
+                    bound.add(args.vararg.arg)
+                if args.kwarg:
+                    bound.add(args.kwarg.arg)
+        elif isinstance(node, ast.alias):
+            bound.add((node.asname or node.name).split(".")[0])
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+    return bound
+
+
+def _p8_panel_bare_refs(root: Path) -> list[str]:
+    """P-8（§5.69 / F-1 盲区）：`panel_kit` 里**裸引用** `panel.py` 模块级名字 → `NameError`。
+
+    为什么需要：F-1 的 `accounts_state.py:158` 用裸名 `ANSI_RE`（定义在 `panel.py:307`），
+    拆模块后该模块命名空间没有它 → `NameError` → `clean_lines()` 抛错 → `GET /api/logs` 500。
+    当时**两道门禁都漏**：P-2 只守「裸引用 26 个桩名」（`ANSI_RE` 不在桩里）；P-6 只查
+    `host.X`（带前缀）。「裸引用不是桩名的 panel.py 名字」此前完全无人守 —— 本判据补这个盲区。
+
+    实现口径（AST，不看文本，天然避开字符串/注释/文档串）：
+    - 名字集合 = `panel.py` 模块级 Assign 目标 + def/class 名；
+    - 只判 `ast.Name(ctx=Load)`：`host.X` 是 `Attribute` 节点，不在判据内（所以 `host.ANSI_RE` 不报）；
+    - 文件内**任何位置被绑定过**的同名（参数/局部赋值/import/for 目标…）一律跳过 ——
+      宁可漏报也不误报：P-8 防的是「忘记 host.」，不是「局部同名」。
+    """
+    if not _PANEL_PY.is_file():
+        return []
+    panel_names = _panel_module_level_names()
+    fails: list[str] = []
+    panel_kit = root / "app" / "panel" / "panel_kit"
+    if not panel_kit.is_dir():
+        return []
+    for f in sorted(panel_kit.rglob("*.py")):
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8", errors="replace"), filename=str(f))
+        except SyntaxError:
+            continue
+        bound = _bound_names(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+                continue
+            if node.id in panel_names and node.id not in bound:
+                fails.append(
+                    "%s:%d: 裸引用 panel.py 模块级名字 %r（P-8 盲区，F-1 风险：应改 host.%s）"
+                    % (rel(root, f), node.lineno, node.id, node.id)
+                )
+    return fails
 
 
 def _findings(root: Path) -> list[str]:
@@ -174,6 +268,8 @@ def _findings(root: Path) -> list[str]:
     # 阶段 4 之后 static/** 的 JS/CSS 会被服务端按字节拼进 GET / 响应体：
     # CRLF 会让每行多 1 字节、BOM 多 3 字节，二者都会破坏「GET / 逐字节相同」而此前无人报警。
     fails.extend(_encoding_findings(root))
+    # —— P-8（§5.69）：panel_kit 裸引用 panel.py 模块级名字 → NameError（F-1 盲区） ——
+    fails.extend(_p8_panel_bare_refs(root))
     return fails
 
 
@@ -274,9 +370,51 @@ def _inj_engine_sub_residual(tmp: Path) -> None:
     f.write_text("URL = 'https://sr.mihoyo.com/account'\n", encoding="utf-8")
 
 
+def _inj_p8_bare_ref(tmp: Path) -> None:
+    """P-8 负控：在 panel_kit 里加一条对 `panel.py` 模块级名 `ANSI_RE` 的裸引用（F-1 复现）。"""
+    f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
+    text = f.read_text(encoding="utf-8")
+    text += "\n_P8_PROBE = ANSI_RE  # P-8 负控：裸引用 panel.py 模块级名字（F-1 复现）\n"
+    f.write_text(text, encoding="utf-8")
+
+
+def _p8_non_fire_selftest() -> int:
+    """P-8 的**两条不红对照**（§5.69 第 3 条 ②③）：正确写法不得误报。
+
+    ① `host.ANSI_RE`（带前缀，走晚绑定）→ 必须 0 条；
+    ② panel_kit 模块**自己定义**同名常量后用裸名 → 必须 0 条（局部/本模块绑定不算裸引用）。
+    """
+    import tempfile
+
+    ok = True
+    # ① host.X 形式不红
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        copy_tree_for_selftest(ROOT, tmp)
+        f = tmp / "app" / "panel" / "panel_kit" / "services" / "accounts_state.py"
+        f.write_text(f.read_text(encoding="utf-8") + "\n_P8_HOST_PROBE = host.ANSI_RE\n", encoding="utf-8")
+        hits = _p8_panel_bare_refs(tmp)
+        good = not hits
+        ok = ok and good
+        print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照①：host.ANSI_RE 形式 → %d 条%s）"
+              % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
+    # ② 本模块自己定义同名常量后裸用，不红
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        copy_tree_for_selftest(ROOT, tmp)
+        f = tmp / "app" / "panel" / "panel_kit" / "render.py"
+        f.write_text(f.read_text(encoding="utf-8") + "\nMIRROR = 'self-defined'\n_P8_OWN_PROBE = MIRROR\n", encoding="utf-8")
+        hits = _p8_panel_bare_refs(tmp)
+        good = not hits
+        ok = ok and good
+        print("PANEL-STATIC: SELF-TEST %s（P-8 不红对照②：本模块自定义同名常量 → %d 条%s）"
+              % ("PASS" if good else "FAIL", len(hits), "" if good else "：" + hits[0]))
+    return 0 if ok else 1
+
+
 def main() -> int:
     if "--self-test" in sys.argv:
-        return run_selftest(LABEL, ROOT, _findings, [
+        rc = run_selftest(LABEL, ROOT, _findings, [
             ("LICENSE 换回 GPL-3.0", _inj_license_gpl),
             ("NOTICE 去掉 duorua 署名", _inj_notice_no_duorua),
             ("README 去署名", _inj_readme_no_attr),
@@ -284,12 +422,15 @@ def main() -> int:
             ("build-fpk.sh 去 NOTICE", _inj_build_no_notice),
             ("static/js/x.js 残留词", _inj_static_residual),
             ("engine/task/x.py 引擎残留", _inj_engine_sub_residual),
+            # §5.69 P-8：panel_kit 裸引用 panel.py 模块级名字（F-1 盲区，ANSI_RE 复现）
+            ("panel_kit 裸引用 panel.py 名 ANSI_RE（P-8 盲区）", _inj_p8_bare_ref),
             # §5.58 第 4 条 G-1/G-2/G-3 三条新负控
             ("static/js/x.mjs 残留词（G-1 后缀白名单）", _inj_mjs_residual),
             ("templates/partials/x.html 残留词（G-2 递归）", _inj_tpl_partials_residual),
             ("static/js/crlf.js 含 CRLF（G-3 编码守卫）", _inj_crlf),
             ("static/css/bom.css 含 BOM（G-3 编码守卫）", _inj_bom),
         ])
+        return max(rc, _p8_non_fire_selftest())
     known = [f"baseline_exempt={k}" for k in sorted(AGPL_ASSET_KNOWN_BASELINE)]
     if known:
         print(f"{LABEL}: NOTE 基线既有命中已登记待裁定 {' '.join(known)}")
