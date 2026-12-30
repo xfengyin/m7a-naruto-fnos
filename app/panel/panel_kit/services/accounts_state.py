@@ -155,7 +155,7 @@ def _profile_has_login():
             pass
     return False
 def clean_lines(path, count):
-    return [ANSI_RE.sub("", line) for line in host.tail_lines(path, count)]
+    return [host.ANSI_RE.sub("", line) for line in host.tail_lines(path, count)]
 START_STATUS_TEXT = {
     "logged_in": "已登录",
     "signed_out": "未登录",
