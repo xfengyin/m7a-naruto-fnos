@@ -51,6 +51,20 @@ PAYLOAD: dict[str, dict[str, Any]] = {
     "/api/update": {},
 }
 
+#: O-3（§5.74 / 架构师签三条件）：空数据目录 + 鉴权后**恒 200** 的 GET 集合。
+#: 严格 subset 于架构师实测 25 条（`stage5-gate-precision-review.md` §4.1），且必含 `/api/logs`
+#: —— F-1 当年正是靠矩阵 `assert status in (200,302,404,500)` 把 500 当合法通过。
+#: **排除**：6 条自然 404 与 2 条网络依赖超时（`/api/check_update`、
+#: `/api/client_update/check`，断网超时会让 CI 假红）；`/logout` 鉴权后 302 亦不在此集合。
+KNOWN_200_GET: frozenset[str] = frozenset({
+    "/", "/healthz", "/login",
+    "/api/account", "/api/accounts", "/api/backup", "/api/channels", "/api/characters",
+    "/api/form", "/api/install/log", "/api/logs", "/api/network", "/api/qrcode", "/api/run",
+    "/api/schedule", "/api/schema", "/api/settings", "/api/status", "/api/tasks",
+    "/api/tasks/diagnostics", "/api/values", "/api/workflows",
+    "/assets/avatar.png", "/assets/mascot.webp",
+})
+
 MATRIX = [
     (method, op, path, concrete)
     for method, op, path in pk.routes()
@@ -88,7 +102,16 @@ def test_route_matrix_auth_and_replay(tmp_path: Path, monkeypatch: pytest.Monkey
         auth = pk.auth_headers(panel)
         if method == "GET":
             status, headers, body = server.request("GET", concrete, headers=auth)
-            assert status in (200, 302, 404, 500), f"GET {concrete}: {status}"
+            # O-3：已知应 200 的 GET 必须精确 200，且失败报「具体路由 + 实际状态码」
+            if concrete in KNOWN_200_GET:
+                assert status == 200, (
+                    f"GET {concrete} 应 200，实际状态码 {status}（O-3 白名单；"
+                    f"body 前 200 字节={body[:200]!r}）"
+                )
+            else:
+                assert status in (200, 302, 404, 500), (
+                    f"GET {concrete}: 实际状态码 {status}（超出非白名单允许集合）"
+                )
             assert [k for k, _ in headers][:2] == ["Server", "Date"]
             if status == 200 and concrete == "/":
                 assert ("Cache-Control", "no-store") in headers
