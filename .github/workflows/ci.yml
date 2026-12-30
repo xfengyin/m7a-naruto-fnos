@@ -82,6 +82,14 @@ jobs:
         run: |
           python scripts/check_layering.py
           python scripts/check_layering.py --self-test
+      - name: 门面等价（check_facade_parity：51 方法 + 25 JS 探针 + 28 属性契约；对偶）
+        run: |
+          python scripts/check_facade_parity.py
+          python scripts/check_facade_parity.py --self-test
+      - name: 规模阈值基线（check_size_budget --diff-baseline：只判新增，存量 38 条不红；对偶）
+        run: |
+          python scripts/check_size_budget.py --diff-baseline
+          python scripts/check_size_budget.py --self-test
       - name: 覆盖率分组文件与 app/ 目录同步（gen_coverage_groups.py --check）
         if: matrix.python-version == '3.12'
         run: python scripts/gen_coverage_groups.py --check

@@ -14,6 +14,15 @@
   报告模式（默认）：只打印违规清单，有违规也 exit 0；末行打印 REPORT。
   强制模式（--enforce，阶段 5·2 起在 CI 启用）：豁免清单外有违规即 exit 1。
 
+基线模式（--diff-baseline，阶段 5 第一步；清单 §4 / 裁定 §5.66 第 3 条）：
+  阶段 5 的违规是**存量**（38 条），清零前不能直接开 `--enforce`（改一处又会冒新的一条，
+  CI 会反复红）。所以先把当前存量钉进 `tests/ci-size-baseline.json`，CI 只判**新增**：
+  当前违规集与基线的差集非空即 exit 1，已有条目不算违规。
+  判据键 = `kind|file|func`（**不含行号**）—— 行号会随无关改动漂移，用行号当键会让门禁变脆。
+  只判「新增」不判「消除」：消除是阶段 5 的目标，不该红；但会把「已消除 N 条」打出来，
+  提醒在同一个 PR 里刷新基线（`--write-baseline`）。
+  这条模式**必须有负控**（没有负控就是假门禁，§5.64 M-2 的教训）：见 `--self-test` 的后两组。
+
 CC 后端：
   优先 radon（若可 import），否则用内置 AST 实现（McCabe 口径：if/elif/for/while/except/
   with/assert/ifexp/comprehension(+if)/match case 各 +1，BoolOp +(操作数-1)）。
@@ -24,6 +33,8 @@ CC 后端：
   python3 scripts/check_size_budget.py --enforce    # 强制模式
   python3 scripts/check_size_budget.py --self-test  # 负对照：超阈值的坏树必须被检出
   python3 scripts/check_size_budget.py --write-exemptions   # 用默认 6 项写豁免文件
+  python3 scripts/check_size_budget.py --diff-baseline       # 基线模式：只判新增（阶段 5 CI 用这个）
+  python3 scripts/check_size_budget.py --write-baseline      # 把当前违规集写成新基线
 退出码：报告模式 0；强制模式 0 PASS / 1 FAIL；2 SELF-ERROR。
 """
 from __future__ import annotations
@@ -31,12 +42,14 @@ from __future__ import annotations
 import ast
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 EXEMPTIONS = ROOT / "tests" / "ci-size-exemptions.json"
+BASELINE = ROOT / "tests" / "ci-size-baseline.json"
 
 MAX_FILE_LINES = 800
 MAX_FUNC_LINES = 80
@@ -140,9 +153,122 @@ def load_exemptions() -> list[dict]:
     return data.get("functions", data) if isinstance(data, dict) else data
 
 
+#: 基线判据键：`kind|file|func`。**不含行号** —— 行号随无关改动漂移，用行号当键会让门禁变脆。
+def baseline_key(v: Violation) -> str:
+    return "%s|%s|%s" % (v.kind.replace("(exempt)", ""), v.file, v.func)
+
+
+def load_baseline(path: Path | None = None) -> list[dict]:
+    """读基线文件，返回条目列表（含 kind/file/func/line/value）；缺失/格式不对抛给调用方。"""
+    p = path or BASELINE
+    data = json.loads(p.read_text(encoding="utf-8"))
+    items = data.get("violations", data) if isinstance(data, dict) else data
+    return list(items)
+
+
+def baseline_key_of(kind: str, file: str, func: str) -> str:
+    return "%s|%s|%s" % (kind.replace("(exempt)", ""), file, func)
+
+
+def diff_against(current: list[Violation], baseline: list[dict]) -> tuple[list[Violation], list[str]]:
+    """返回 (新增违规, 已消除的键清单)。判据是**同键条数**，不是「键在不在」。
+
+    为什么用多重集（§5.67 M-1）：`findings()` 用 `ast.walk` 扫**全部** FunctionDef，
+    同一个文件里可以有同名函数（模块级 `run` + 类方法 `run`、嵌套函数……），仓库里
+    11 个文件命中。用 `set` 去重会让「第二个同名函数新增一条违规」折叠进已有键 →
+    当前 39 条却报「新增 0」——**静默漏检**。改用 `Counter` 后判据变成「同键条数是否变多」，
+    键仍然不含行号（行号随无关改动漂移，用行号当键会让门禁变脆）。
+
+    归因（只影响打印哪一条，不影响判定）：同键需要补 N 条时，优先挑「值也不在基线该键的
+    值集合里」的条目，其次按行号 —— 这样报出来的是真正新增的那一条。
+    """
+    base_count: Counter = Counter(baseline_key_of(it["kind"], it["file"], it["func"]) for it in baseline)
+    base_vals: dict[str, Counter] = {}
+    for it in baseline:
+        base_vals.setdefault(baseline_key_of(it["kind"], it["file"], it["func"]), Counter())[
+            it.get("value")
+        ] += 1
+
+    cur_by_key: dict[str, list[Violation]] = {}
+    for v in current:
+        cur_by_key.setdefault(baseline_key(v), []).append(v)
+
+    new: list[Violation] = []
+    for key, vs in cur_by_key.items():
+        extra = len(vs) - base_count.get(key, 0)
+        if extra <= 0:
+            continue
+        known = base_vals.get(key, Counter())
+        ordered = sorted(vs, key=lambda v: (0 if known.get(v.value, 0) == 0 else 1, v.line))
+        new.extend(ordered[:extra])
+
+    gone: list[str] = []
+    for key, n in base_count.items():
+        missing = n - len(cur_by_key.get(key, []))
+        gone.extend([key] * missing)
+    return new, sorted(gone)
+
+
+def diff_baseline_report(app_root: Path, baseline_path: Path | None = None) -> int:
+    """基线模式：当前违规集相对基线的**新增**条目非空即 1（存量不算违规）。"""
+    try:
+        baseline = load_baseline(baseline_path)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"SIZE-BUDGET: SELF-ERROR 基线文件不可用（{baseline_path or BASELINE}）: {e}")
+        return 2
+    backend = _backend()
+    try:
+        current = [v for v in findings(app_root, backend, load_exemptions()) if "(exempt)" not in v.kind]
+    except SyntaxError as e:
+        print(f"SIZE-BUDGET: SELF-ERROR 解析失败: {e}")
+        return 2
+    new, gone = diff_against(current, baseline)
+    for v in new:
+        print(f"SIZE-BUDGET: NEW {v.kind} {v.file}:{v.line} {v.func} = {v.value} (limit {v.limit})")
+    print(
+        "SIZE-BUDGET: BASELINE 钉住 %d 条；当前 %d 条；新增 %d 条；已消除 %d 条（后端 %s）"
+        % (len(baseline), len(current), len(new), len(gone), backend)
+    )
+    if gone:
+        print(
+            "SIZE-BUDGET: NOTE 已消除 %d 条（不阻断），请在同一个 PR 里跑 --write-baseline 刷新基线: %s"
+            % (len(gone), ", ".join(gone))
+        )
+    if new:
+        print(f"SIZE-BUDGET: FAIL（新增 {len(new)} 条违规；阶段 5 只允许减不增）")
+        return 1
+    print("SIZE-BUDGET: PASS（无新增违规）")
+    return 0
+
+
+def write_baseline() -> int:
+    """把当前违规集写成基线（阶段 5 各 PR 消除后刷新用）。"""
+    backend = _backend()
+    current = [v for v in findings(APP, backend, load_exemptions()) if "(exempt)" not in v.kind]
+    payload = {
+        "_comment": "规模阈值**存量**基线（阶段 5 第一步）；CI 用 --diff-baseline 只判新增。"
+        "只允许减少：每次消除请在同一个 PR 里跑 --write-baseline 刷新本文件",
+        "thresholds": {"file_lines": MAX_FILE_LINES, "func_lines": MAX_FUNC_LINES, "cc": MAX_CC},
+        "key": "kind|file|func（不含行号：行号随无关改动漂移）",
+        "backend": backend,
+        "count": len(current),
+        "violations": [
+            {"kind": v.kind, "file": v.file, "func": v.func, "line": v.line, "value": v.value, "limit": v.limit}
+            for v in sorted(current, key=baseline_key)
+        ],
+    }
+    BASELINE.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"SIZE-BUDGET: 已写入 {BASELINE.relative_to(ROOT)}（{len(current)} 条存量）")
+    return 0
+
+
 def main() -> int:
     if "--self-test" in sys.argv:
         return self_test()
+    if "--diff-baseline" in sys.argv:
+        return diff_baseline_report(APP)
+    if "--write-baseline" in sys.argv:
+        return write_baseline()
     backend = _backend()
     if "--write-exemptions" in sys.argv:
         EXEMPTIONS.write_text(
@@ -215,7 +341,97 @@ def self_test() -> int:
         vs3 = findings(d, "builtin-ast", [{"file": "app/x.py", "func": "big"}])
     ok3 = all("(exempt)" in v.kind for v in vs3)
     print(f"SIZE-BUDGET: SELF-TEST {'PASS' if ok3 else 'FAIL'}（豁免生效：{[v.kind for v in vs3]}）")
-    return 0 if (ok and ok2 and ok3) else 1
+
+    # ---- 基线模式（--diff-baseline）三组：正对照 + 两条负控 ----
+    # 没有负控就是假门禁（§5.64 M-2 的教训）：必须证明「新增一条存量外的违规会红」。
+    import contextlib
+    import io
+    import json as _json
+
+    def _baseline_case(violations_in_baseline, drop_keys=(), extra_keys=()):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "app"
+            d.mkdir()
+            (d / "x.py").write_text(bad, encoding="utf-8")
+            cur = findings(d, "builtin-ast", [])
+            entries = [
+                {"kind": v.kind, "file": v.file, "func": v.func, "line": v.line, "value": v.value, "limit": v.limit}
+                for v in cur
+                if baseline_key(v) not in drop_keys
+            ] if violations_in_baseline else []
+            entries += [{"kind": k[0], "file": k[1], "func": k[2]} for k in extra_keys]
+            bp = Path(td) / "b.json"
+            bp.write_text(_json.dumps({"violations": entries}, ensure_ascii=False), encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = diff_baseline_report(d, bp)
+            return rc, buf.getvalue()
+
+    rc_pos, out_pos = _baseline_case(True)
+    ok4 = rc_pos == 0 and "新增 0 条" in out_pos
+    print(f"SIZE-BUDGET: SELF-TEST {'PASS' if ok4 else 'FAIL'}（基线正对照：存量全登记 rc={rc_pos}）")
+
+    # 负控①：把 cc 那条从基线里摘掉 ⇒ 它成了「新增」⇒ 必须 rc=1 且打印 NEW
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "x.py").write_text(bad, encoding="utf-8")
+        cur = findings(d, "builtin-ast", [])
+        cc_keys = {baseline_key(v) for v in cur if v.kind == "cc"}
+    rc_neg, out_neg = _baseline_case(True, drop_keys=cc_keys)
+    ok5 = rc_neg == 1 and "NEW cc" in out_neg and "FAIL（新增 1 条违规" in out_neg
+    print(f"SIZE-BUDGET: SELF-TEST {'PASS' if ok5 else 'FAIL'}（负控①新增违规：rc={rc_neg}，检出 NEW={'NEW cc' in out_neg}）")
+
+    # 负控②（反向）：基线里多一条不存在的 ⇒ 只算「已消除」⇒ 必须 rc=0，不许误红
+    rc_ghost, out_ghost = _baseline_case(True, extra_keys=[("cc", "app/ghost.py", "gone")])
+    ok6 = rc_ghost == 0 and "已消除 1 条" in out_ghost
+    print(f"SIZE-BUDGET: SELF-TEST {'PASS' if ok6 else 'FAIL'}（负控②消除不阻断：rc={rc_ghost}）")
+
+    # 负控③（同名碰撞，§5.67 M-1）：同一文件里两个同名 `def dup()`，基线只登记一条，
+    # 第二条必须是「新增」——这是 set 去重会漏检的那个方向。
+    dup = (
+        "def dup(a, b):\n"
+        + "".join(f"    if a and b:\n        a = {i}\n" for i in range(16))
+        + "    return a\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "dup.py").write_text(dup, encoding="utf-8")
+        one = [v for v in findings(d, "builtin-ast", [])]
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td) / "app"
+        d.mkdir()
+        (d / "dup.py").write_text(dup + "\n" + dup, encoding="utf-8")
+        two = findings(d, "builtin-ast", [])
+        bp = Path(td) / "b.json"
+        bp.write_text(
+            _json.dumps(
+                {"violations": [
+                    {"kind": v.kind, "file": v.file, "func": v.func, "line": v.line, "value": v.value}
+                    for v in one
+                ]},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc_dup = diff_baseline_report(d, bp)
+        out_dup = buf.getvalue()
+    ok7 = (
+        len(one) >= 1
+        and len(two) == 2 * len(one)
+        and rc_dup == 1
+        and f"新增 {len(one)} 条" in out_dup
+        and "NEW cc" in out_dup
+    )
+    print(
+        f"SIZE-BUDGET: SELF-TEST {'PASS' if ok7 else 'FAIL'}"
+        f"（负控③同名碰撞：单条 {len(one)} / 双条 {len(two)}，rc={rc_dup}，检出 NEW={'NEW cc' in out_dup}）"
+    )
+
+    return 0 if (ok and ok2 and ok3 and ok4 and ok5 and ok6 and ok7) else 1
 
 
 if __name__ == "__main__":
