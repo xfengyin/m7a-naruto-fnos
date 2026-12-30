@@ -12,6 +12,11 @@
   3. 同一集合总字节 ≤ LIMIT_TOTAL_BYTES(96,830) —— 取当前 `templates/index.html` 的字节数
      作为上限：拆出去的静态产物合计不应超过它（内联时就是一个文件）。
 
+**这条上限是「不超」而不是「守恒」**（O-2，§5.61 第 4 条）：`≤` 允许少字节，
+所以**丢字节不会在这里红**。字节守恒由金样守 —— `tests/snapshots/test_snapshot_get_root.py`
+拿阶段 0 冻结的 `golden/get_root_body.html` 逐字节比对，顺序错/丢字节/多字节一律在那里红。
+4-3 拆完 JS 后可按实测体量（CSS 12,714 + JS 58,800 ≈ 71,514 B）把这上限收紧到 ≈75,000。
+
 基线状态：`app/panel/static/` **尚不存在**（阶段 4 才新建），故本门禁在基线上判 PASS；
 三条负控保证它在文件出现后真的生效。
 
@@ -110,12 +115,29 @@ def _inj_total_bytes(tmp: Path) -> None:
         f.write_text(("var x = '" + "a" * 88 + "';\n") * 200, encoding="utf-8")
 
 
+def _inj_bom(tmp: Path) -> None:
+    """O-1 负控：BOM 开头（会让响应体多 3 字节，破坏 GET / 逐字节相同）。"""
+    f = tmp / STATIC_DIR / "js" / "bom_probe.js"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"\xef\xbb\xbfvar a = 1;\n")
+
+
+def _inj_non_utf8(tmp: Path) -> None:
+    """O-1 负控：非 UTF-8 字节（latn-1 的 0xFF 无法解码）。"""
+    f = tmp / STATIC_DIR / "js" / "latin_probe.js"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"var s = '\xff\xfe';\n")
+
+
 def main() -> int:
     if "--self-test" in sys.argv:
         return run_selftest(LABEL, ROOT, _findings, [
             ("单文件 801 行超限", _inj_too_many_lines),
             ("含 CRLF 换行", _inj_crlf),
             ("static 总字节超限", _inj_total_bytes),
+            # O-1（§5.61 第 4 条）：BOM 与非 UTF-8 两个分支此前有实现、无负控
+            ("含 UTF-8 BOM", _inj_bom),
+            ("非 UTF-8 编码", _inj_non_utf8),
         ])
     return emit(LABEL, _findings(ROOT), _anchors(ROOT),
                 "static/** 的 JS/CSS 单文件 ≤800 行、UTF-8 无 BOM/CRLF、总字节 ≤96,830",
