@@ -1,0 +1,317 @@
+{
+  "_comment": "规模阈值**存量**基线（阶段 5 第一步）；CI 用 --diff-baseline 只判新增。只允许减少：每次消除请在同一个 PR 里跑 --write-baseline 刷新本文件",
+  "thresholds": {
+    "file_lines": 800,
+    "func_lines": 80,
+    "cc": 15
+  },
+  "key": "kind|file|func（不含行号：行号随无关改动漂移）",
+  "backend": "builtin-ast",
+  "count": 38,
+  "violations": [
+    {
+      "kind": "cc",
+      "file": "app/engine/enter_game/back_nav.py",
+      "func": "_back_to_detail_page",
+      "line": 18,
+      "value": 25,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/enter_game/launch.py",
+      "func": "_launch_once",
+      "line": 143,
+      "value": 16,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/enter_game/launch.py",
+      "func": "_switch_to_game_window",
+      "line": 316,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/enter_game/launch.py",
+      "func": "_wait_ready",
+      "line": 419,
+      "value": 16,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/enter_game/launch.py",
+      "func": "enter_game",
+      "line": 28,
+      "value": 26,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/game_login.py",
+      "func": "_validate_evidence",
+      "line": 49,
+      "value": 33,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/game_login.py",
+      "func": "observe",
+      "line": 268,
+      "value": 18,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/game_login.py",
+      "func": "run",
+      "line": 189,
+      "value": 18,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/mfa/live.py",
+      "func": "load_explicit_geometry",
+      "line": 108,
+      "value": 18,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/mfa/live.py",
+      "func": "probe_view",
+      "line": 63,
+      "value": 16,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/mfa/runner.py",
+      "func": "_run_tasks_impl",
+      "line": 196,
+      "value": 39,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/mfa/runner.py",
+      "func": "build_resource",
+      "line": 81,
+      "value": 29,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/start_auth/controller.py",
+      "func": "_oauth_guard",
+      "line": 128,
+      "value": 25,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/start_auth/controller.py",
+      "func": "_qr_clip_attempt",
+      "line": 491,
+      "value": 37,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/start_auth/controller.py",
+      "func": "close_login_dialog",
+      "line": 183,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/start_auth/controller.py",
+      "func": "refresh_expired_qr",
+      "line": 222,
+      "value": 26,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/start_auth/qr_files.py",
+      "func": "invalidate_qr_file",
+      "line": 20,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/task/executor.py",
+      "func": "ensure_start_login",
+      "line": 162,
+      "value": 42,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/engine/task/runner.py",
+      "func": "main",
+      "line": 149,
+      "value": 62,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/gen_schema_runtime.py",
+      "func": "build",
+      "line": 271,
+      "value": 60,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/backup.py",
+      "func": "uninstall_all",
+      "line": 32,
+      "value": 18,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/install.py",
+      "func": "cleanup_browser",
+      "line": 533,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/install.py",
+      "func": "fetch_file",
+      "line": 201,
+      "value": 23,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/install.py",
+      "func": "step_browser",
+      "line": 372,
+      "value": 26,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/tasks.py",
+      "func": "start_task",
+      "line": 60,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/update.py",
+      "func": "_release_from_api",
+      "line": 107,
+      "value": 16,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/services/update.py",
+      "func": "_release_from_html",
+      "line": 138,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/views/accounts.py",
+      "func": "invalidate_qr",
+      "line": 16,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/views/settings.py",
+      "func": "get_team",
+      "line": 83,
+      "value": 25,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/views/settings.py",
+      "func": "get_value",
+      "line": 208,
+      "value": 17,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/views/system.py",
+      "func": "_ws_click",
+      "line": 169,
+      "value": 19,
+      "limit": 15
+    },
+    {
+      "kind": "cc",
+      "file": "app/panel/panel_kit/views/system.py",
+      "func": "cdp_screenshot",
+      "line": 214,
+      "value": 21,
+      "limit": 15
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/engine/enter_game/launch.py",
+      "func": "enter_game",
+      "line": 28,
+      "value": 114,
+      "limit": 80
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/engine/mfa/runner.py",
+      "func": "_run_tasks_impl",
+      "line": 196,
+      "value": 139,
+      "limit": 80
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/engine/start_auth/controller.py",
+      "func": "_qr_clip_attempt",
+      "line": 491,
+      "value": 84,
+      "limit": 80
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/engine/task/executor.py",
+      "func": "ensure_start_login",
+      "line": 162,
+      "value": 156,
+      "limit": 80
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/engine/task/runner.py",
+      "func": "main",
+      "line": 149,
+      "value": 348,
+      "limit": 80
+    },
+    {
+      "kind": "func-lines",
+      "file": "app/panel/gen_schema_runtime.py",
+      "func": "build",
+      "line": 271,
+      "value": 115,
+      "limit": 80
+    }
+  ]
+}
