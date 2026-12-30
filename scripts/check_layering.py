@@ -490,20 +490,34 @@ def findings(root: Path) -> list[str]:
     # 名单来自 tests/ci-stub-names.json（26 桩，patch 名单与之同集合）与 panel.py 的模块级绑定，
     # 避免把 panel_kit 内部私有辅助写成 host.X、再靠再导出自证（自证式循环导出）。
     patched = set(_load_panel_stub_names(root))
+    # §5.54 第 3 条：测试直接读/写的 panel 属性（panel._write_game_state 等）免入 O1 回归面。
+    test_direct_names = {"_profile_has_login", "_write_game_state"}
+    # 只收「下划线开头的私有辅助」：公开函数在 panel_kit 之间走 host 是合法通路（不能 import panel），
+    # 不属本判据；私有辅助本可裸名互调，一旦走 host 就必然要求再导出 —— 那才是自证式循环。
     kit_private = set()
     for kp in kit_files:
         kn = tree_of(kp)
-        kit_private |= {n.name for n in kn.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        kit_private |= {n.name for n in kn.body
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("_")}
     bridge = host_own
     for py in kit_files:
         for node in ast.walk(tree_of(py)):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
                     and node.value.id == "host":
                 x = node.attr
-                if x in patched or x in globals_of_panel or x in bridge:
+                # §5.54 第 3 条：私有辅助必须排在 globals_of_panel 之前判。
+                # 自证式循环的定义是「私有辅助走 host → P-6 要求再导出 → 于是再导出」；
+                # 若先判 globals_of_panel，再导出即放行，本分支永远执行不到（fail-open）。
+                if x in test_direct_names:
                     continue
-                if x in kit_private:
+                elif x in patched:
+                    continue
+                elif x in bridge:
+                    continue
+                elif x in kit_private:
                     out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 是 panel_kit 私有辅助（自证式循环导出，应裸名）")
+                elif x in globals_of_panel:
+                    continue
                 else:
                     out.append(f"{rel(root, py)}:{node.lineno}: host.{x} 不在 26 桩/patch/host 依赖白名单内")
 
@@ -581,6 +595,19 @@ def _inject_top_io(tmp: Path, rel_path: str) -> None:
 def _inject_io_call(tmp: Path, rel_path: str, imports: list[str], call: str) -> None:
     """F6 负控：在 L1–L3 模块顶层注入一条黑名单调用（含所需 import）。"""
     _inject_lines(tmp, rel_path, imports + [call])
+
+
+def _inject_p7_disease(tmp: Path) -> None:
+    """病态负控：私有辅助被再导出 + 模块内以 host.<私有>() 调用（自证式循环的完整形态）。
+
+    ① 在 panel.py 顶层 import 该私有名 → 它进入 globals_of_panel（等价于 3b-3 的过度再导出）；
+    ② 在 panel_kit 内以 host.<私有>() 调用它 → 若 P-7 把 globals_of_panel 判在 kit_private 之前，
+       就会被「已再导出」放行（fail-open），本负控即失效并变绿。
+    """
+    _inject_lines(tmp, "panel/panel.py",
+                  ["from panel_kit.services.accounts_state import _write_game_auth  # noqa: F401"])
+    _inject_lines(tmp, "panel/panel_kit/routes.py",
+                  ["from panel_kit import host", "_p7_disease_probe = host._write_game_auth"])
 
 
 def main() -> int:
@@ -684,6 +711,10 @@ def main() -> int:
             ("P-7 白名单外 host.X",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
                                      ["from panel_kit import host", "_o1 = host.not_in_allowlist_probe"])),
+            # §5.54 第 3 条：病态形态——私有辅助**已再导出** + 模块内 host._x() 调用。
+            # 原两条负控注入的是「未再导出」变体（P-6 本就会报），恰好绕开病态，
+            # 导致 P-7 fail-open 时自测仍全绿。
+            ("P-7 自证式循环·已再导出（病态）", _inject_p7_disease),
             # §5.47 第 2 条 M3/M4：嵌套类体、`from os.path import join` 裸调用都必须被规则②判到
             ("P-5 嵌套类体 os.environ",
              lambda t: _inject_lines(t, "panel/panel_kit/routes.py",
