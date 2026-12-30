@@ -31,6 +31,10 @@ assets/ 全为图片，扩展不改变结论）；③残留词/允许词常量�
   · **编码守卫（G-3）**：`ENCODING_SCOPES`（static/ + templates/）下后缀属于 ENCODING_SUFFIXES
     的文件，必须 UTF-8 且**无 BOM、无 CR/CRLF**。理由：阶段 4 起这些字节会被拼进 `GET /`
     响应体，CRLF 每行 +1 字节、BOM +3 字节，都会破坏「GET / 逐字节相同」而此前无人报警。
+  · **资产引用完整性**：只判 **`templates/` 顶层**的 `.html`（实现是 `f.parent == templ`）——
+    `templates/partials/**` 等子目录里的 `assets/...` 引用**不在检查范围**（O-3，§5.61 第 4 条：
+    代码 `:139` 有注释、docstring 原先没有，正是 §5.56 要防的盲区）。阶段 4 不拆 HTML，
+    故暂无实际风险；若将来拆 partials 并让其中引用资产，需先扩这条判据。
   · **不做的事**：本门禁**不**校验 JS/CSS 的行数预算与总字节（那是 check_frontend_budget.py 的
     职责），也不读 `static/` 之外的构建产物。
 
